@@ -140,3 +140,10 @@ func (r *Registry) HolderOf(ip netip.Addr) (core.DeviceBinding, bool) {
 	}
 	return r.active[id], true
 }
+
+// CheckBinding 检查一份设备绑定的内容是否合规（网络、地址、字段、三把公钥互不相同）。
+// 内存登记簿与持久化登记簿（internal/admin）共用同一套规则。
+func CheckBinding(network string, prefix netip.Prefix, b core.DeviceBinding) error {
+	_, err := (&Registry{network: network, prefix: prefix}).check(b)
+	return err
+}

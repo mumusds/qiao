@@ -1,0 +1,29 @@
+# 网关控制服务。先完成 qiao-install gateway 再启用。
+# 尚待内网真机验证：同 qiaod.service。
+[Unit]
+Description=qiao gateway control service
+Documentation=https://github.com/mumusds/qiao
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/qiao/gateway/gateway.json
+
+[Service]
+Type=simple
+User=qiao-gateway
+Group=qiao-gateway
+ExecStart=/usr/local/bin/qiao-gateway serve --dir /var/lib/qiao/gateway
+Restart=on-failure
+RestartSec=2
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/qiao/gateway
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

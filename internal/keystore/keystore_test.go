@@ -153,3 +153,33 @@ func TestKeyDoesNotFormatPrivateBytes(t *testing.T) {
 		t.Error("销毁后仍能签名")
 	}
 }
+
+func TestTunnelKeyRoundTrip(t *testing.T) {
+	k, err := GenerateTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := SealTunnel(k, []byte("pw"), testKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := OpenTunnel(blob, []byte("pw"))
+	if err != nil || !bytes.Equal(k.Public(), k2.Public()) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := OpenTunnel(blob, []byte("no")); !errors.Is(err, ErrWrongSecret) {
+		t.Errorf("错误秘密: %v", err)
+	}
+	// 隧道密钥文件不能当签名密钥打开，签名密钥文件也不能当隧道密钥打开。
+	if _, err := Open(blob, []byte("pw"), core.PurposeDeviceAuth); !errors.Is(err, ErrPurposeChange) {
+		t.Errorf("隧道密钥当签名密钥: %v", err)
+	}
+	sk, _ := Generate(core.PurposeDeviceAuth)
+	sblob, _ := Seal(sk, []byte("pw"), testKDF)
+	if _, err := OpenTunnel(sblob, []byte("pw")); !errors.Is(err, ErrPurposeChange) {
+		t.Errorf("签名密钥当隧道密钥: %v", err)
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", k, k, k), fmt.Sprintf("%x", k.priv.Bytes())) {
+		t.Error("格式化输出了隧道私钥")
+	}
+}

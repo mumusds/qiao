@@ -1,0 +1,383 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/identity"
+	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/preflight"
+	"github.com/mumusds/qiao/internal/store"
+	"github.com/mumusds/qiao/internal/tunnel/nebcert"
+)
+
+// 可信管理端的本地状态：三把角色密钥、根证书、签发登记簿。它运行在非网关主机上。
+
+var (
+	ErrExists       = errors.New("admin: 该目录已初始化为另一个网段的网络")
+	ErrFingerprint  = errors.New("admin: 操作者提供的指纹与申请中的公钥不符")
+	ErrNotInit      = errors.New("admin: 该目录尚未初始化")
+	ErrCandidateIP  = errors.New("admin: 候选地址不可分配")
+	ErrAlreadyOther = errors.New("admin: 这把授权公钥已登记为另一台设备且已撤销")
+)
+
+// 默认值见 docs/dev/10。
+const (
+	CALifetime          = 10 * 365 * 24 * time.Hour
+	DefaultCertLifetime = 30 * 24 * time.Hour
+)
+
+const (
+	fileTrust     = "trust.json"
+	fileIssuer    = "issuer.key"
+	filePolicy    = "policy.key"
+	fileFreshness = "freshness.key"
+	fileDB        = "admin.db"
+)
+
+var migrations = []store.Migration{{Version: 1, SQL: `
+create table devices(
+  device_id   text primary key,
+  auth_key    blob not null unique,
+  virtual_ip  text not null,
+  name        text not null,
+  state       text not null check(state in ('active','revoked')),
+  binding     blob not null,
+  cert_pem    text not null,
+  created_at  integer not null,
+  revoked_at  integer
+) strict;
+-- 同一网络同一地址至多一台活跃设备（ID-01、T04）。检查与写入在同一事务内，这个索引兜底。
+create unique index devices_active_ip on devices(virtual_ip) where state = 'active';
+-- 出现过的全部公钥，永不删除：撤销的设备不能带着旧密钥回来，一把密钥不能属于两台设备或两种用途。
+create table used_keys(pubkey blob primary key, device_id text not null) strict;
+`}}
+
+// Admin 是打开后的可信管理端。
+type Admin struct {
+	Trust  *core.TrustBundle
+	issuer *keystore.Key
+	db     *store.DB
+	now    func() time.Time
+	// CertLifetime 是签发的设备证书有效期；只能短于 nebcert.MaxDeviceCertLifetime。
+	CertLifetime time.Duration
+}
+
+// Init 创建一个新网络：生成三把角色密钥与根证书，写出信任根。
+// 可重入：目录里已有同一网段的网络时原样返回它的信任根，不重新生成任何密钥。
+func Init(ctx context.Context, dir string, overlay netip.Prefix, secret []byte, kdf keystore.KDFParams, now func() time.Time) (*core.TrustBundle, error) {
+	if now == nil {
+		now = time.Now
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, fileTrust)); err == nil {
+		t, err := core.ParseTrustBundle(data)
+		if err != nil {
+			return nil, err
+		}
+		if t.Overlay != overlay.String() {
+			return nil, fmt.Errorf("%w: 已有 %s，本次要求 %s。更换网段需要新建网络并让设备重新入网", ErrExists, t.Overlay, overlay)
+		}
+		return t, nil
+	}
+	if _, err := preflight.ParseOverlay(overlay.String()); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	idRaw := make([]byte, 8)
+	if _, err := rand.Read(idRaw); err != nil {
+		return nil, err
+	}
+	t := &core.TrustBundle{NetworkID: "net-" + hex.EncodeToString(idRaw), Generation: 1, Overlay: overlay.String()}
+	keys := map[string]core.Purpose{fileIssuer: core.PurposeIdentityIssue, filePolicy: core.PurposePolicy, fileFreshness: core.PurposeFreshness}
+	made := map[core.Purpose]*keystore.Key{}
+	for file, purpose := range keys {
+		path := filepath.Join(dir, file)
+		k, err := keystore.Load(path, secret, purpose) // 上次中断后留下的密钥继续用
+		if errors.Is(err, os.ErrNotExist) {
+			if k, err = keystore.Generate(purpose); err != nil {
+				return nil, err
+			}
+			blob, err := keystore.Seal(k, secret, kdf)
+			if err != nil {
+				return nil, err
+			}
+			if err := keystore.Save(path, blob); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, fmt.Errorf("读取 %s: %w", file, err)
+		}
+		made[purpose] = k
+	}
+	issuer := made[core.PurposeIdentityIssue]
+	start := now().Add(-time.Minute)
+	ca, err := nebcert.NewCA(t.NetworkID, overlay, issuer.Public(), start, start.Add(CALifetime), issuer.Sign)
+	if err != nil {
+		return nil, err
+	}
+	caPEM, err := ca.MarshalPEM()
+	if err != nil {
+		return nil, err
+	}
+	t.IssuerKey, t.PolicyKey, t.FreshnessKey, t.CACertPEM = issuer.Public(), made[core.PurposePolicy].Public(), made[core.PurposeFreshness].Public(), string(caPEM)
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	data, _ := json.MarshalIndent(t, "", "  ")
+	// 信任根最后写：它存在即表示初始化完成。
+	if err := writeFileAtomic(filepath.Join(dir, fileTrust), data, 0o644); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Open 打开已初始化的管理端，解锁签发密钥。
+func Open(ctx context.Context, dir string, secret []byte, now func() time.Time) (*Admin, error) {
+	if now == nil {
+		now = time.Now
+	}
+	data, err := os.ReadFile(filepath.Join(dir, fileTrust))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotInit
+	}
+	if err != nil {
+		return nil, err
+	}
+	t, err := core.ParseTrustBundle(data)
+	if err != nil {
+		return nil, err
+	}
+	issuer, err := keystore.Load(filepath.Join(dir, fileIssuer), secret, core.PurposeIdentityIssue)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(issuer.Public(), t.IssuerKey) {
+		return nil, fmt.Errorf("admin: 签发密钥文件与信任根不符")
+	}
+	db, err := store.Open(ctx, filepath.Join(dir, fileDB), migrations)
+	if err != nil {
+		return nil, err
+	}
+	return &Admin{Trust: t, issuer: issuer, db: db, now: now, CertLifetime: DefaultCertLifetime}, nil
+}
+
+func (a *Admin) Close() error { return a.db.Close() }
+
+// SignRequest 为一次对网关管理接口的调用签发凭据。
+func (a *Admin) SignRequest(action string, body []byte) ([]byte, error) {
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	d := core.Digest(body)
+	return core.Sign(a.issuer, core.IssuerRequest{NetworkID: a.Trust.NetworkID, Action: action, Nonce: nonce, IssuedAt: a.now().Unix(), BodyDigest: d[:]})
+}
+
+// Review 是签发前展示给操作者核对的内容。它全部来自设备签名的申请原文，不取网关的转述。
+type Review struct {
+	Name        string
+	CandidateIP string
+	Fingerprint string // 授权公钥完整指纹：与设备屏幕上显示的值逐位核对
+	Request     *core.EnrollmentRequest
+}
+
+// Inspect 验证申请原文的签名并给出待核对的内容。网关转来的名称、指纹一概不用。
+func (a *Admin) Inspect(rawRequest []byte, candidateIP string) (*Review, error) {
+	req, err := core.VerifyEnrollment(rawRequest, a.Trust.NetworkID)
+	if err != nil {
+		return nil, err
+	}
+	name, _, err := identity.NormalizeName(req.RequestedName)
+	if err != nil {
+		return nil, err
+	}
+	ip, err := netip.ParseAddr(candidateIP)
+	if err != nil || !preflight.Assignable(a.Trust.Prefix(), ip) {
+		return nil, fmt.Errorf("%w: %q", ErrCandidateIP, candidateIP)
+	}
+	return &Review{Name: name, CandidateIP: ip.String(), Fingerprint: core.KeyFingerprint(req.AuthPublicKey), Request: req}, nil
+}
+
+// Issued 是一次签发的结果。
+type Issued struct {
+	DeviceID string
+	Binding  []byte
+	CertPEM  []byte
+}
+
+// Approve 核对指纹后签发设备证书与设备绑定，并在登记簿里原子登记。
+// expectFingerprint 是操作者从设备屏幕上带外读到的完整指纹；与申请里的公钥不符则拒绝
+// （公钥被网关调包时就在这里失败，ID-01）。同一申请重复批准是幂等的。
+func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, expectFingerprint string) (*Issued, error) {
+	rv, err := a.Inspect(rawRequest, candidateIP)
+	if err != nil {
+		return nil, err
+	}
+	if !core.EqualFingerprint(rv.Fingerprint, expectFingerprint) {
+		return nil, ErrFingerprint
+	}
+	req := rv.Request
+	var out *Issued
+	err = a.db.Update(ctx, func(tx *sql.Tx) error {
+		var id, state, ip, certPEM string
+		var binding []byte
+		err := tx.QueryRowContext(ctx, `select device_id, state, virtual_ip, binding, cert_pem from devices where auth_key = ?`, req.AuthPublicKey).Scan(&id, &state, &ip, &binding, &certPEM)
+		if err == nil {
+			if state != "active" {
+				return ErrAlreadyOther
+			}
+			if ip != rv.CandidateIP {
+				return fmt.Errorf("%w: 该设备已登记在 %s", identity.ErrIPInUse, ip)
+			}
+			out = &Issued{DeviceID: id, Binding: binding, CertPEM: []byte(certPEM)}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var holder string
+		if err := tx.QueryRowContext(ctx, `select device_id from devices where virtual_ip = ? and state = 'active'`, rv.CandidateIP).Scan(&holder); err == nil {
+			return fmt.Errorf("%w: %s 由 %s 持有", identity.ErrIPInUse, rv.CandidateIP, holder)
+		}
+		for _, k := range [][]byte{req.TunnelPublicKey, req.AuthPublicKey, req.AuditPublicKey} {
+			var owner string
+			if err := tx.QueryRowContext(ctx, `select device_id from used_keys where pubkey = ?`, k).Scan(&owner); err == nil {
+				return fmt.Errorf("%w: 已登记于 %s", identity.ErrKeyReuse, owner)
+			}
+		}
+		idRaw := make([]byte, 12)
+		if _, err := rand.Read(idRaw); err != nil {
+			return err
+		}
+		deviceID := "dev-" + hex.EncodeToString(idRaw)
+		now := a.now()
+		life := a.CertLifetime
+		if life <= 0 || life > nebcert.MaxDeviceCertLifetime {
+			life = DefaultCertLifetime
+		}
+		ca, err := nebcert.ParseCA([]byte(a.Trust.CACertPEM))
+		if err != nil {
+			return err
+		}
+		start := now.Add(-time.Minute).Truncate(time.Second)
+		c, err := nebcert.Issue(ca, a.issuer.Sign, nebcert.Request{DeviceID: deviceID, VirtualIP: netip.MustParseAddr(rv.CandidateIP),
+			TunnelPublicKey: req.TunnelPublicKey, NotBefore: start, NotAfter: start.Add(life)})
+		if err != nil {
+			return err
+		}
+		pem, err := c.MarshalPEM()
+		if err != nil {
+			return err
+		}
+		fp, err := c.Fingerprint()
+		if err != nil {
+			return err
+		}
+		b := core.DeviceBinding{NetworkID: a.Trust.NetworkID, DeviceID: deviceID, VirtualIP: rv.CandidateIP,
+			TunnelPublicKey: req.TunnelPublicKey, AuthPublicKey: req.AuthPublicKey, AuditPublicKey: req.AuditPublicKey,
+			CertFingerprint: fp, BindingVersion: 1, NameVersion: 1, NotBefore: c.NotBefore().Unix(), NotAfter: c.NotAfter().Unix()}
+		if err := identity.CheckBinding(a.Trust.NetworkID, a.Trust.Prefix(), b); err != nil {
+			return err
+		}
+		raw, err := core.Sign(a.issuer, b)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into devices(device_id, auth_key, virtual_ip, name, state, binding, cert_pem, created_at) values(?,?,?,?,'active',?,?,?)`,
+			deviceID, req.AuthPublicKey, rv.CandidateIP, rv.Name, raw, string(pem), now.Unix()); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
+				return fmt.Errorf("%w: %v", identity.ErrIPInUse, err)
+			}
+			return err
+		}
+		for _, k := range [][]byte{req.TunnelPublicKey, req.AuthPublicKey, req.AuditPublicKey} {
+			if _, err := tx.ExecContext(ctx, `insert into used_keys(pubkey, device_id) values(?,?)`, k, deviceID); err != nil {
+				return fmt.Errorf("%w: %v", identity.ErrKeyReuse, err)
+			}
+		}
+		out = &Issued{DeviceID: deviceID, Binding: raw, CertPEM: pem}
+		return nil
+	})
+	return out, err
+}
+
+// Revoke 撤销一台活跃设备并释放地址。它的 device_id 与公钥留在已用集合里。
+// 撤销状态对象的签发与下发属于 M1-C / M2-A；这里只维护登记簿。
+func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
+	return a.db.Update(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `update devices set state='revoked', revoked_at=? where device_id=? and state='active'`, a.now().Unix(), deviceID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return identity.ErrUnknownDevice
+		}
+		return nil
+	})
+}
+
+// Device 是登记簿里的一行。
+type Device struct {
+	DeviceID, VirtualIP, Name, State, Fingerprint string
+}
+
+// Devices 列出登记簿。
+func (a *Admin) Devices(ctx context.Context) ([]Device, error) {
+	var out []Device
+	err := a.db.View(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `select device_id, virtual_ip, name, state, auth_key from devices order by created_at, device_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d Device
+			var key []byte
+			if err := rows.Scan(&d.DeviceID, &d.VirtualIP, &d.Name, &d.State, &key); err != nil {
+				return err
+			}
+			d.Fingerprint = core.KeyFingerprint(key)
+			out = append(out, d)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

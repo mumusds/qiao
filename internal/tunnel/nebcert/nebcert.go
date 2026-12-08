@@ -122,3 +122,56 @@ func broadcast(p netip.Prefix) netip.Addr {
 	}
 	return netip.AddrFrom4(a)
 }
+
+// Info 是从一张已校验的设备证书里取出的、本项目关心的字段。
+type Info struct {
+	DeviceID        string
+	IP              netip.Addr
+	TunnelPublicKey []byte
+	Fingerprint     string
+	NotBefore       time.Time
+	NotAfter        time.Time
+}
+
+// ParseCA 解析 PEM 形式的根证书。
+func ParseCA(caPEM []byte) (cert.Certificate, error) {
+	ca, _, err := cert.UnmarshalCertificateFromPEM(caPEM)
+	if err != nil {
+		return nil, fmt.Errorf("nebcert: 根证书: %w", err)
+	}
+	if !ca.IsCA() {
+		return nil, fmt.Errorf("%w: 不是根证书", ErrBadRequest)
+	}
+	return ca, nil
+}
+
+// VerifyDevice 用根证书校验一张 PEM 形式的设备证书（签名、有效期、网段约束），
+// 并检查它符合本项目的签发约束。now 之时证书必须有效。
+func VerifyDevice(caPEM, certPEM []byte, now time.Time) (*Info, error) {
+	ca, err := ParseCA(caPEM)
+	if err != nil {
+		return nil, err
+	}
+	c, _, err := cert.UnmarshalCertificateFromPEM(certPEM)
+	if err != nil {
+		return nil, fmt.Errorf("nebcert: 设备证书: %w", err)
+	}
+	if err := Conforms(c); err != nil {
+		return nil, err
+	}
+	if !c.CheckSignature(ca.PublicKey()) {
+		return nil, fmt.Errorf("%w: 不是由该根证书签发", ErrNonConforming)
+	}
+	if c.Expired(now) || ca.Expired(now) {
+		return nil, fmt.Errorf("%w: 证书或根证书不在有效期内", ErrNonConforming)
+	}
+	if len(ca.Networks()) != 1 || !ca.Networks()[0].Contains(c.Networks()[0].Addr()) || c.Networks()[0].Bits() != ca.Networks()[0].Bits() {
+		return nil, fmt.Errorf("%w: 地址不在根证书网段内", ErrNonConforming)
+	}
+	fp, err := c.Fingerprint()
+	if err != nil {
+		return nil, err
+	}
+	return &Info{DeviceID: c.Name(), IP: c.Networks()[0].Addr(), TunnelPublicKey: c.PublicKey(), Fingerprint: fp,
+		NotBefore: c.NotBefore(), NotAfter: c.NotAfter()}, nil
+}

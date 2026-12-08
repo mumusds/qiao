@@ -1,22 +1,227 @@
-// qiao-admin：可信管理工具：身份签发、策略签名、受限状态签名器、发布签名（ID-02、POL-05/07、SC-03）。
+// qiao-admin：可信管理端。建网、核对指纹后签发设备身份、维护签发登记簿（ID-01、ID-02）。
 //
-// 当前为目录骨架，仅输出版本信息。业务实现按 docs/dev/07-里程碑与任务卡.md 逐卡加入。
+// 它持有签发、策略、新鲜度三把角色密钥，必须运行在网关以外的主机上。
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"time"
 
+	"github.com/mumusds/qiao/internal/admin"
+	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/version"
 )
 
 const program = "qiao-admin"
 
-func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
-		fmt.Println(version.String(program))
-		return
+const usage = `用法：qiao-admin <命令> [选项]
+
+  init      建立一个新网络：生成角色密钥、根证书与信任根文件
+  pending   列出网关上等待批准的入网申请
+  approve   核对设备指纹后签发，并把结果交给网关
+  reject    拒绝一条入网申请
+  devices   列出签发登记簿
+  revoke    撤销一台设备（登记簿内；撤销对象的发布在后续里程碑）
+
+公共选项：--dir 状态目录  --unlock-file 解锁秘密文件  --unlock-local 把秘密存在状态目录内
+`
+
+type common struct {
+	dir, unlockFile, bootstrap *string
+	unlockLocal                *bool
+}
+
+func commonFlags(fs *flag.FlagSet) common {
+	return common{
+		dir:         fs.String("dir", cli.DefaultAdminDir, "管理端状态目录"),
+		unlockFile:  fs.String("unlock-file", "", "解锁秘密文件（仅属主可读）"),
+		unlockLocal: fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）"),
+		bootstrap:   fs.String("bootstrap", "", "网关安装时生成的引导文件；首次使用后会记住"),
 	}
-	fmt.Fprintf(os.Stderr, "%s：尚未实现（骨架阶段）。使用 --version 查看版本。\n", program)
-	os.Exit(2)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(cli.ExitUsage)
+	}
+	ctx := context.Background()
+	cmd, args := os.Args[1], os.Args[2:]
+	fs := flag.NewFlagSet(program+" "+cmd, flag.ExitOnError)
+	c := commonFlags(fs)
+	var err error
+	switch cmd {
+	case "--version", "version":
+		fmt.Println(version.String(program))
+	case "init":
+		overlay := fs.String("overlay", preflight.DefaultOverlay, "组网 IPv4 网段")
+		fs.Parse(args)
+		err = cmdInit(ctx, c, *overlay)
+	case "pending":
+		fs.Parse(args)
+		err = cmdPending(ctx, c)
+	case "approve":
+		id := fs.String("id", "", "入网申请编号")
+		fp := fs.String("fingerprint", "", "设备屏幕上显示的完整指纹")
+		fs.Parse(args)
+		err = cmdApprove(ctx, c, *id, *fp)
+	case "reject":
+		id := fs.String("id", "", "入网申请编号")
+		reason := fs.String("reason", "", "原因（会显示给申请设备）")
+		fs.Parse(args)
+		err = withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
+			if *id == "" {
+				return errors.New("需要 --id")
+			}
+			return gw.Reject(ctx, a, control.RejectPayload{EnrollmentID: *id, Reason: *reason})
+		})
+	case "devices":
+		fs.Parse(args)
+		err = withAdmin(ctx, c, func(a *admin.Admin) error {
+			ds, err := a.Devices(ctx)
+			for _, d := range ds {
+				fmt.Printf("%s\t%s\t%s\t%s\t%s\n", d.DeviceID, d.VirtualIP, d.State, d.Name, d.Fingerprint)
+			}
+			return err
+		})
+	case "revoke":
+		dev := fs.String("device", "", "设备编号")
+		fs.Parse(args)
+		err = withAdmin(ctx, c, func(a *admin.Admin) error { return a.Revoke(ctx, *dev) })
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(cli.ExitUsage)
+	}
+	if err != nil {
+		cli.Die(program, cli.ExitFailed, err)
+	}
+}
+
+func cmdInit(ctx context.Context, c common, overlayIn string) error {
+	overlay, err := preflight.ParseOverlay(overlayIn)
+	if err != nil {
+		return err
+	}
+	secret, local, err := cli.Unlock(*c.dir, *c.unlockFile, *c.unlockLocal)
+	if err != nil {
+		return err
+	}
+	trust, err := admin.Init(ctx, *c.dir, overlay, secret, keystore.DefaultKDF, time.Now)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("网络标识：%s\n组网网段：%s（网关 %s，可容纳 %d 台设备）\n", trust.NetworkID, trust.Overlay, preflight.GatewayAddr(overlay), preflight.UsableDevices(overlay))
+	fmt.Printf("信任根文件：%s\n信任根指纹：%s\n", filepath.Join(*c.dir, "trust.json"), trust.Fingerprint())
+	fmt.Println("把信任根文件拷到网关主机用于 qiao-install gateway；指纹要经另一条途径（当面、电话）交给每个安装设备的人核对。")
+	if local {
+		fmt.Println("注意：解锁秘密存放在状态目录内，角色密钥的保护只相当于文件权限。生产环境请改用 --unlock-file 指向受保护的位置。")
+	}
+	return nil
+}
+
+func withAdmin(ctx context.Context, c common, fn func(*admin.Admin) error) error {
+	secret, _, err := cli.Unlock(*c.dir, *c.unlockFile, false)
+	if err != nil {
+		return err
+	}
+	a, err := admin.Open(ctx, *c.dir, secret, time.Now)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	return fn(a)
+}
+
+// 网关地址与 TLS 公钥指纹取自引导文件。引导文件里的信任根必须就是本管理端的信任根。
+// 管理端不因此信任网关：网关转来的申请一律按设备签名与带外指纹核对。
+func withGateway(ctx context.Context, c common, fn func(*admin.Admin, *control.Client) error) error {
+	return withAdmin(ctx, c, func(a *admin.Admin) error {
+		saved := filepath.Join(*c.dir, "gateway.json")
+		src := saved
+		if *c.bootstrap != "" {
+			src = *c.bootstrap
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return fmt.Errorf("需要网关引导文件（--bootstrap）：%w", err)
+		}
+		boot, err := core.ParseBootstrap(data)
+		if err != nil {
+			return err
+		}
+		if boot.Trust.Fingerprint() != a.Trust.Fingerprint() {
+			return errors.New("引导文件属于另一个网络（信任根指纹不同）")
+		}
+		if src != saved {
+			if err := os.WriteFile(saved, data, 0o600); err != nil {
+				return err
+			}
+		}
+		gw, err := control.NewClient(boot.GatewayURL, boot.GatewayPin)
+		if err != nil {
+			return err
+		}
+		return fn(a, gw)
+	})
+}
+
+func cmdPending(ctx context.Context, c common) error {
+	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
+		items, err := gw.Pending(ctx, a)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			fmt.Println("没有等待批准的申请。")
+			return nil
+		}
+		for _, it := range items {
+			rv, err := a.Inspect(it.Request, it.CandidateIP)
+			if err != nil {
+				fmt.Printf("%s\t（申请无效，建议拒绝：%v）\n", it.EnrollmentID, err)
+				continue
+			}
+			fmt.Printf("编号 %s\n  名称 %s\n  候选地址 %s\n  指纹 %s\n", it.EnrollmentID, rv.Name, rv.CandidateIP, rv.Fingerprint)
+		}
+		fmt.Println("批准前，请与设备屏幕上显示的指纹逐位核对；指纹以设备一侧为准。")
+		return nil
+	})
+}
+
+func cmdApprove(ctx context.Context, c common, id, fp string) error {
+	if id == "" || fp == "" {
+		return errors.New("需要 --id 与 --fingerprint（从设备屏幕带外读到的完整指纹）")
+	}
+	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
+		items, err := gw.Pending(ctx, a)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			if it.EnrollmentID != id {
+				continue
+			}
+			iss, err := a.Approve(ctx, it.Request, it.CandidateIP, fp)
+			if err != nil {
+				return err
+			}
+			if err := gw.Issue(ctx, a, control.IssuePayload{EnrollmentID: id, Binding: iss.Binding, CertPEM: string(iss.CertPEM)}); err != nil {
+				return fmt.Errorf("已在登记簿登记，但交给网关失败（可原样重试）：%w", err)
+			}
+			out, _ := json.Marshal(map[string]string{"device_id": iss.DeviceID, "enrollment_id": id})
+			fmt.Println(string(out))
+			return nil
+		}
+		return fmt.Errorf("网关上没有编号为 %s 的待批申请", id)
+	})
 }

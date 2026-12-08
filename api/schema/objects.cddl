@@ -49,3 +49,11 @@ freshness-proof = {           ; qiao.freshness-proof.v1，用途 freshness
   5: unix-seconds, 6: unix-seconds,
   7: content-ref, 8: content-ref, 9: content-ref,   ; 策略、成员、撤销
 }
+
+issuer-request = {            ; qiao.issuer-request.v1，用途 identity-issue：签发端调用网关管理接口的一次性凭据
+  1: tstr,                    ; network_id
+  2: tstr,                    ; 动作，如 "enroll.issue"
+  3: bstr .size (16..64),     ; 一次性随机数
+  4: unix-seconds,            ; issued_at
+  5: digest,                  ; 请求正文的 SHA-256
+}

@@ -128,13 +128,17 @@ func deriveAEAD(secret, salt []byte, p KDFParams) (cipher.AEAD, error) {
 
 // Seal 用解锁秘密加密密钥，返回密钥文件内容。
 func Seal(k *Key, secret []byte, p KDFParams) ([]byte, error) {
+	return sealRaw(string(k.purpose), k.Public(), k.priv.Seed(), secret, p)
+}
+
+func sealRaw(purpose string, pub, priv, secret []byte, p KDFParams) ([]byte, error) {
 	if len(secret) == 0 {
 		return nil, ErrEmptySecret
 	}
 	if !p.ok() {
 		return nil, ErrWeakParams
 	}
-	f := sealedFile{Version: fileVersion, Purpose: string(k.purpose), Public: k.Public(), KDF: p, Salt: make([]byte, saltLen)}
+	f := sealedFile{Version: fileVersion, Purpose: purpose, Public: pub, KDF: p, Salt: make([]byte, saltLen)}
 	if _, err := rand.Read(f.Salt); err != nil {
 		return nil, err
 	}
@@ -150,59 +154,67 @@ func Seal(k *Key, secret []byte, p KDFParams) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.Ciphertext = aead.Seal(nil, f.Nonce, k.priv.Seed(), ad)
+	f.Ciphertext = aead.Seal(nil, f.Nonce, priv, ad)
 	em, _ := cbor.CoreDetEncOptions().EncMode()
 	return em.Marshal(f)
 }
 
 // Open 解封密钥文件内容。want 是调用方预期的用途，不符则拒绝。
 func Open(blob, secret []byte, want core.Purpose) (*Key, error) {
-	if len(secret) == 0 {
-		return nil, ErrEmptySecret
-	}
-	if len(blob) > maxFileSize {
-		return nil, ErrBadFile
-	}
-	dm, err := cbor.DecOptions{DupMapKey: cbor.DupMapKeyEnforcedAPF, ExtraReturnErrors: cbor.ExtraDecErrorUnknownField, IndefLength: cbor.IndefLengthForbidden}.DecMode()
+	pub, seed, err := openRaw(blob, secret, string(want))
 	if err != nil {
 		return nil, err
-	}
-	var f sealedFile
-	if err := dm.Unmarshal(blob, &f); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBadFile, err)
-	}
-	if f.Version != fileVersion || len(f.Salt) != saltLen || len(f.Public) != ed25519.PublicKeySize {
-		return nil, ErrBadFile
-	}
-	if !f.KDF.ok() {
-		return nil, ErrWeakParams
-	}
-	if core.Purpose(f.Purpose) != want {
-		return nil, fmt.Errorf("%w: 文件为 %q，预期 %q", ErrPurposeChange, f.Purpose, want)
-	}
-	aead, err := deriveAEAD(secret, f.Salt, f.KDF)
-	if err != nil {
-		return nil, err
-	}
-	if len(f.Nonce) != aead.NonceSize() {
-		return nil, ErrBadFile
-	}
-	ad, err := aad(&f)
-	if err != nil {
-		return nil, err
-	}
-	seed, err := aead.Open(nil, f.Nonce, f.Ciphertext, ad)
-	if err != nil {
-		return nil, ErrWrongSecret
 	}
 	if len(seed) != ed25519.SeedSize {
 		return nil, ErrBadFile
 	}
 	priv := ed25519.NewKeyFromSeed(seed)
-	if !priv.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(f.Public)) {
+	if !priv.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(pub)) {
 		return nil, ErrBadFile
 	}
 	return &Key{purpose: want, priv: priv}, nil
+}
+
+func openRaw(blob, secret []byte, want string) (pub, priv []byte, err error) {
+	if len(secret) == 0 {
+		return nil, nil, ErrEmptySecret
+	}
+	if len(blob) > maxFileSize {
+		return nil, nil, ErrBadFile
+	}
+	dm, err := cbor.DecOptions{DupMapKey: cbor.DupMapKeyEnforcedAPF, ExtraReturnErrors: cbor.ExtraDecErrorUnknownField, IndefLength: cbor.IndefLengthForbidden}.DecMode()
+	if err != nil {
+		return nil, nil, err
+	}
+	var f sealedFile
+	if err := dm.Unmarshal(blob, &f); err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrBadFile, err)
+	}
+	if f.Version != fileVersion || len(f.Salt) != saltLen || len(f.Public) != 32 {
+		return nil, nil, ErrBadFile
+	}
+	if !f.KDF.ok() {
+		return nil, nil, ErrWeakParams
+	}
+	if f.Purpose != want {
+		return nil, nil, fmt.Errorf("%w: 文件为 %q，预期 %q", ErrPurposeChange, f.Purpose, want)
+	}
+	aead, err := deriveAEAD(secret, f.Salt, f.KDF)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(f.Nonce) != aead.NonceSize() {
+		return nil, nil, ErrBadFile
+	}
+	ad, err := aad(&f)
+	if err != nil {
+		return nil, nil, err
+	}
+	priv, err = aead.Open(nil, f.Nonce, f.Ciphertext, ad)
+	if err != nil {
+		return nil, nil, ErrWrongSecret
+	}
+	return f.Public, priv, nil
 }
 
 // Save 把密钥文件内容原子地写到 path，权限 0600。已存在则拒绝，避免静默覆盖现有身份。
@@ -288,3 +300,5 @@ func ReadSecretFile(path string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+func cborUnmarshal(b []byte, v any) error { return cbor.Unmarshal(b, v) }

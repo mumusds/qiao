@@ -1,0 +1,151 @@
+package enroll
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/identity"
+)
+
+// Handler 返回控制接口的 HTTP 处理器。日志只记动作与结果，不记邀请码、申请原文或凭据。
+func (s *Service) Handler(l *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+control.PathHealth, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, control.Health{NetworkID: s.trust.NetworkID, Time: s.now().Unix()})
+	})
+	mux.HandleFunc("POST "+control.PathEnroll, func(w http.ResponseWriter, r *http.Request) {
+		var req control.EnrollRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		e, err := s.Enroll(r.Context(), req.Invite, req.Request)
+		if err != nil {
+			l.Info("入网申请被拒", "reason", codeOf(err))
+			writeErr(w, err)
+			return
+		}
+		l.Info("入网申请", "enrollment", e.ID, "state", string(e.State))
+		writeJSON(w, http.StatusOK, statusOf(e))
+	})
+	admin := func(path, action string, fn func(r *http.Request, payload []byte) (any, error)) {
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			var env control.AdminEnvelope
+			if !readJSON(w, r, &env) {
+				return
+			}
+			if err := s.CheckAdmin(r.Context(), env.Auth, action, env.Payload); err != nil {
+				l.Warn("管理调用凭据无效", "action", action)
+				writeErr(w, err)
+				return
+			}
+			out, err := fn(r, env.Payload)
+			if err != nil {
+				l.Info("管理调用失败", "action", action, "reason", codeOf(err))
+				writeErr(w, err)
+				return
+			}
+			l.Info("管理调用", "action", action)
+			if out == nil {
+				out = struct{}{}
+			}
+			writeJSON(w, http.StatusOK, out)
+		})
+	}
+	admin(control.PathAdminPending, control.ActionPending, func(r *http.Request, _ []byte) (any, error) {
+		list, err := s.Pending(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		resp := control.PendingResponse{Items: []control.PendingItem{}}
+		for _, e := range list {
+			resp.Items = append(resp.Items, control.PendingItem{EnrollmentID: e.ID, CandidateIP: e.VirtualIP, Request: e.Request, CreatedAt: e.CreatedAt.Unix()})
+		}
+		return resp, nil
+	})
+	admin(control.PathAdminIssue, control.ActionIssue, func(r *http.Request, payload []byte) (any, error) {
+		var p control.IssuePayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return nil, ErrBadRequest
+		}
+		return nil, s.Issue(r.Context(), p.EnrollmentID, p.Binding, []byte(p.CertPEM))
+	})
+	admin(control.PathAdminReject, control.ActionReject, func(r *http.Request, payload []byte) (any, error) {
+		var p control.RejectPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return nil, ErrBadRequest
+		}
+		return nil, s.Reject(r.Context(), p.EnrollmentID, p.Reason)
+	})
+	return mux
+}
+
+func statusOf(e *Enrollment) control.EnrollStatus {
+	st := control.EnrollStatus{EnrollmentID: e.ID, State: string(e.State), Name: e.Name, VirtualIP: e.VirtualIP, Reason: e.Reason}
+	if e.State == StateIssued {
+		st.Binding, st.CertPEM = e.Binding, e.CertPEM
+	}
+	return st
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, control.MaxBody))
+	if err != nil || json.Unmarshal(data, v) != nil {
+		writeJSON(w, http.StatusBadRequest, control.APIError{Code: control.CodeBadRequest, Message: "请求体无法解析或过大"})
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func codeOf(err error) string {
+	_, ae := toAPIError(err)
+	return ae.Code
+}
+
+func toAPIError(err error) (int, control.APIError) {
+	var nt *NameTakenError
+	switch {
+	case errors.As(err, &nt):
+		return http.StatusConflict, control.APIError{Code: control.CodeNameTaken, Message: nt.Error(), Suggestion: nt.Suggestion}
+	case errors.Is(err, ErrInviteInvalid):
+		return http.StatusForbidden, control.APIError{Code: control.CodeInviteInvalid, Message: ErrInviteInvalid.Error()}
+	case errors.Is(err, ErrAdminAuth):
+		return http.StatusUnauthorized, control.APIError{Code: control.CodeAdminAuth, Message: ErrAdminAuth.Error()}
+	case errors.Is(err, ErrNotFound):
+		return http.StatusNotFound, control.APIError{Code: control.CodeNotFound, Message: ErrNotFound.Error()}
+	case errors.Is(err, ErrState):
+		return http.StatusConflict, control.APIError{Code: control.CodeState, Message: err.Error()}
+	case errors.Is(err, ErrPoolFull):
+		return http.StatusConflict, control.APIError{Code: control.CodePoolFull, Message: ErrPoolFull.Error()}
+	case errors.Is(err, ErrBadRequest), errors.Is(err, identity.ErrIssuedMismatch), isVerifyErr(err):
+		return http.StatusBadRequest, control.APIError{Code: control.CodeBadRequest, Message: err.Error()}
+	}
+	// 内部错误的细节不回给调用方。
+	return http.StatusInternalServerError, control.APIError{Code: control.CodeInternal, Message: "网关内部错误"}
+}
+
+func isVerifyErr(err error) bool {
+	for _, e := range []error{core.ErrMalformed, core.ErrBadSignature, core.ErrUnknownKey, core.ErrWrongPurpose, core.ErrWrongNetwork,
+		core.ErrNotCanonical, core.ErrTooLarge, core.ErrWrongMsgType, core.ErrUnsupportedAlg} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	status, ae := toAPIError(err)
+	writeJSON(w, status, ae)
+}

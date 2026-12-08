@@ -24,6 +24,7 @@ const (
 	MsgRevocationState   MsgType = "qiao.revocation-state.v1"
 	MsgFreshnessProof    MsgType = "qiao.freshness-proof.v1"
 	MsgEnrollmentRequest MsgType = "qiao.enrollment-request.v1"
+	MsgIssuerRequest     MsgType = "qiao.issuer-request.v1"
 )
 
 // msgPurpose 规定每种消息只能由哪种用途的密钥签署。未登记的消息类型一律拒绝。
@@ -34,6 +35,7 @@ var msgPurpose = map[MsgType]Purpose{
 	MsgRevocationState:   PurposePolicy,
 	MsgFreshnessProof:    PurposeFreshness,
 	MsgEnrollmentRequest: PurposeDeviceAuth,
+	MsgIssuerRequest:     PurposeIdentityIssue,
 }
 
 // PurposeOf 返回签署某消息类型所需的密钥用途。

@@ -1,0 +1,48 @@
+{
+  "ok": false,
+  "phase": "enrolled",
+  "network_id": "net-a445e9ad489e4547",
+  "name": "开发笔记本",
+  "virtual_ip": "10.77.0.2",
+  "overlay": "10.77.0.0/24",
+  "default_route_v4": "eth0",
+  "default_route_v6": "无",
+  "checks": [
+    {
+      "id": "enrollment",
+      "status": "pass",
+      "detail": "已注册为 开发笔记本（10.77.0.2），设备绑定与证书验证通过"
+    },
+    {
+      "id": "key-permissions",
+      "status": "pass",
+      "detail": "状态目录与 3 个秘密文件仅属主可访问"
+    },
+    {
+      "id": "overlay-conflict",
+      "status": "pass",
+      "detail": "组网网段 10.77.0.0/24 与本机已有网络没有重叠"
+    },
+    {
+      "id": "gateway",
+      "status": "pass",
+      "detail": "网关控制通路可达，TLS 公钥与登记值一致"
+    },
+    {
+      "id": "tun",
+      "status": "fail",
+      "detail": "隧道接口 qiao0 不存在（qiaod 未运行？）",
+      "fix": "启动 qiaod"
+    },
+    {
+      "id": "guard",
+      "status": "pass",
+      "detail": "出站保护已装入内核：组网地址的流量不走隧道就丢弃"
+    },
+    {
+      "id": "routes",
+      "status": "skip",
+      "detail": "隧道接口不正常，未检查路由"
+    }
+  ]
+}
