@@ -40,7 +40,16 @@ if [ -z "$BIN" ]; then
     && go build -o "$BIN/nebula" github.com/slackhq/nebula/cmd/nebula \
     && go build -o "$BIN/nebula-cert" github.com/slackhq/nebula/cmd/nebula-cert )
 fi
-"$BIN/nebula" -version | tee "$OUT/nebula-version.txt"
+# 节点程序默认用本仓库裁剪后的隧道代码（ADR 0009）；设 M0A_UPSTREAM=1 改用未裁剪的上游程序作对照。
+# nebula-cert 只用来生成测试证书，仍取上游原版，不进发行包。
+if [ "${M0A_UPSTREAM:-0}" = 1 ]; then
+  NODE="$BIN/nebula"
+  "$BIN/nebula" -version | tee "$OUT/nebula-version.txt"
+else
+  NODE="$WORK/tunneld"
+  ( cd "$ROOT" && GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" go build -o "$NODE" ./test/tools/tunneld )
+  echo "节点程序: third_party/nebula（裁剪自上游 $NEBULA_VERSION）" | tee "$OUT/nebula-version.txt"
+fi
 
 # 2. 实验网与测试证书（仅测试用，随临时目录丢弃）
 "$ROOT/scripts/lab/up.sh" >/dev/null
@@ -81,7 +90,7 @@ ip -n "$(lab_ns a)" route add blackhole "$(lab_ip b)/32"
 ip -n "$(lab_ns b)" route add blackhole "$(lab_ip a)/32"
 
 for n in g a b; do
-  ip netns exec "$(lab_ns "$n")" "$BIN/nebula" -config "$WORK/$n.yml" > "$OUT/nebula-$n.log" 2>&1 &
+  ip netns exec "$(lab_ns "$n")" "$NODE" -config "$WORK/$n.yml" > "$OUT/nebula-$n.log" 2>&1 &
   PIDS+=($!)
 done
 sleep 3

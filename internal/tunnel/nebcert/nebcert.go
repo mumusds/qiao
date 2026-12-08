@@ -13,7 +13,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/slackhq/nebula/cert"
+	"github.com/mumusds/qiao/third_party/nebula/cert"
 )
 
 var (

@@ -1,0 +1,528 @@
+diff -ruN a/bits.go b/bits.go
+--- a/bits.go
++++ b/bits.go
+@@ -7,7 +7,7 @@
+ 	"math"
+ 	mathbits "math/bits"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ )
+ 
+ const bitsPerWord = 64
+diff -ruN a/connection_manager_test.go b/connection_manager_test.go
+--- a/connection_manager_test.go
++++ b/connection_manager_test.go
+@@ -7,7 +7,7 @@
+ 	"testing"
+ 	"time"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"github.com/mumusds/qiao/third_party/nebula/overlay/overlaytest"
+diff -ruN a/connection_state_test.go b/connection_state_test.go
+--- a/connection_state_test.go
++++ b/connection_state_test.go
+@@ -8,7 +8,7 @@
+ 	"time"
+ 
+ 	"github.com/flynn/noise"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	ct "github.com/mumusds/qiao/third_party/nebula/cert_test"
+ 	"github.com/mumusds/qiao/third_party/nebula/handshake"
+diff -ruN a/control.go b/control.go
+--- a/control.go
++++ b/control.go
+@@ -11,7 +11,6 @@
+ 	"syscall"
+ 
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+-	"github.com/mumusds/qiao/third_party/nebula/commands"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+ 	"github.com/mumusds/qiao/third_party/nebula/overlay"
+ )
+@@ -48,14 +47,8 @@
+ 
+ 	f                      *Interface
+ 	l                      *slog.Logger
+-	commands               *commands.Registry
+ 	ctx                    context.Context
+ 	cancel                 context.CancelFunc
+-	sshStart               func()
+-	statsStart             func()
+-	dnsStart               func()
+-	hostDNSStart           func()
+-	hostDNSRestore         func()
+ 	lighthouseStart        func()
+ 	networkChangeStart     func(rebind func())
+ 	connectionManagerStart func(context.Context)
+@@ -100,18 +93,6 @@
+ 	}
+ 
+ 	// Call all the delayed funcs that waited patiently for the interface to be created.
+-	if c.sshStart != nil {
+-		go c.sshStart()
+-	}
+-	if c.statsStart != nil {
+-		go c.statsStart()
+-	}
+-	if c.dnsStart != nil {
+-		go c.dnsStart()
+-	}
+-	if c.hostDNSStart != nil {
+-		go c.hostDNSStart()
+-	}
+ 	if c.networkChangeStart != nil {
+ 		go c.networkChangeStart(c.RebindUDPServer)
+ 	}
+@@ -186,9 +167,6 @@
+ 
+ // restoreHostDNS restores the host's DNS configuration if we changed it.
+ func (c *Control) restoreHostDNS() {
+-	if c.hostDNSRestore != nil {
+-		c.hostDNSRestore()
+-	}
+ }
+ 
+ // Wait blocks until nebula has fully stopped, either via Stop or an internal fatal error,
+@@ -390,13 +368,6 @@
+ 	return
+ }
+ 
+-// Commands returns the registry the daemon's surfaces serve from. It is the live
+-// registry, not a copy: a command registered on it is served to every ssh session that
+-// starts afterwards. Clone it to run commands without that reach.
+-func (c *Control) Commands() *commands.Registry {
+-	return c.commands
+-}
+-
+ func (c *Control) Device() overlay.Device {
+ 	return c.f.inside
+ }
+diff -ruN a/firewall.go b/firewall.go
+--- a/firewall.go
++++ b/firewall.go
+@@ -17,7 +17,7 @@
+ 	"time"
+ 
+ 	"github.com/gaissmai/bart"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"github.com/mumusds/qiao/third_party/nebula/firewall"
+diff -ruN a/handshake_manager.go b/handshake_manager.go
+--- a/handshake_manager.go
++++ b/handshake_manager.go
+@@ -12,7 +12,7 @@
+ 	"sync"
+ 	"time"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	"github.com/mumusds/qiao/third_party/nebula/handshake"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+diff -ruN a/handshake_manager_test.go b/handshake_manager_test.go
+--- a/handshake_manager_test.go
++++ b/handshake_manager_test.go
+@@ -8,7 +8,7 @@
+ 
+ 	"github.com/flynn/noise"
+ 	"github.com/gaissmai/bart"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	ct "github.com/mumusds/qiao/third_party/nebula/cert_test"
+ 	"github.com/mumusds/qiao/third_party/nebula/handshake"
+diff -ruN a/hostmap.go b/hostmap.go
+--- a/hostmap.go
++++ b/hostmap.go
+@@ -13,7 +13,7 @@
+ 	"time"
+ 
+ 	"github.com/gaissmai/bart"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+@@ -657,10 +657,6 @@
+ // unlockedAddHostInfo assumes you have a write-lock and will add a hostinfo object to the hostmap Indexes and RemoteIndexes maps.
+ // If an entry exists for the Hosts table (vpnIp -> hostinfo) then the provided hostinfo will be made primary
+ func (hm *HostMap) unlockedAddHostInfo(hostinfo *HostInfo, f *Interface) {
+-	if f.dnsServer != nil {
+-		remoteCert := hostinfo.ConnectionState.peerCert
+-		f.dnsServer.Add(remoteCert.Certificate.Name()+".", hostinfo.vpnAddrs)
+-	}
+ 	for _, addr := range hostinfo.vpnAddrs {
+ 		hm.unlockedInnerAddHostInfo(addr, hostinfo, f)
+ 	}
+diff -ruN a/interface.go b/interface.go
+--- a/interface.go
++++ b/interface.go
+@@ -14,7 +14,7 @@
+ 	"time"
+ 
+ 	"github.com/gaissmai/bart"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/util"
+ 
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+@@ -37,7 +37,6 @@
+ 	pki                *PKI
+ 	Cipher             string
+ 	Firewall           *Firewall
+-	DnsServer          *dnsServer
+ 	HandshakeManager   *HandshakeManager
+ 	lightHouse         *LightHouse
+ 	connectionManager  *connectionManager
+@@ -77,7 +76,6 @@
+ 	firewall              *Firewall
+ 	connectionManager     *connectionManager
+ 	handshakeManager      *HandshakeManager
+-	dnsServer             *dnsServer
+ 	createTime            time.Time
+ 	lightHouse            *LightHouse
+ 	myBroadcastAddrsTable *bart.Lite
+@@ -230,7 +228,6 @@
+ 		outside:               c.Outside,
+ 		inside:                c.Inside,
+ 		firewall:              c.Firewall,
+-		dnsServer:             c.DnsServer,
+ 		handshakeManager:      c.HandshakeManager,
+ 		createTime:            time.Now(),
+ 		lightHouse:            c.lightHouse,
+@@ -658,33 +655,6 @@
+ 	}
+ }
+ 
+-// statsEmitter updates the interface's gauges, the stats server runs it on its capture loop.
+-func (f *Interface) statsEmitter() func() {
+-	udpStats := udp.NewUDPStatsEmitter(f.writers)
+-
+-	certExpirationGauge := metrics.GetOrRegisterGauge("certificate.ttl_seconds", nil)
+-	certInitiatingVersion := metrics.GetOrRegisterGauge("certificate.initiating_version", nil)
+-	certMaxVersion := metrics.GetOrRegisterGauge("certificate.max_version", nil)
+-
+-	return func() {
+-		f.firewall.EmitStats()
+-		f.handshakeManager.EmitStats()
+-		udpStats()
+-
+-		certState := f.pki.getCertState()
+-		defaultCrt := certState.GetDefaultCertificate()
+-		certExpirationGauge.Update(int64(defaultCrt.NotAfter().Sub(time.Now()) / time.Second))
+-		certInitiatingVersion.Update(int64(defaultCrt.Version()))
+-
+-		// Report the max certificate version we are capable of using
+-		if certState.v2Cert != nil {
+-			certMaxVersion.Update(int64(certState.v2Cert.Version()))
+-		} else {
+-			certMaxVersion.Update(int64(certState.v1Cert.Version()))
+-		}
+-	}
+-}
+-
+ func (f *Interface) GetHostInfo(vpnIp netip.Addr) *HostInfo {
+ 	return f.hostMap.QueryVpnAddr(vpnIp)
+ }
+diff -ruN a/lighthouse.go b/lighthouse.go
+--- a/lighthouse.go
++++ b/lighthouse.go
+@@ -15,7 +15,7 @@
+ 	"time"
+ 
+ 	"github.com/gaissmai/bart"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/cert"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+diff -ruN a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -12,12 +12,10 @@
+ 	"strings"
+ 	"time"
+ 
+-	"github.com/mumusds/qiao/third_party/nebula/commands"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"github.com/mumusds/qiao/third_party/nebula/cpupick"
+ 	"github.com/mumusds/qiao/third_party/nebula/noiseutil"
+ 	"github.com/mumusds/qiao/third_party/nebula/overlay"
+-	"github.com/mumusds/qiao/third_party/nebula/sshd"
+ 	"github.com/mumusds/qiao/third_party/nebula/udp"
+ 	"github.com/mumusds/qiao/third_party/nebula/util"
+ 	"go.yaml.in/yaml/v3"
+@@ -47,9 +45,6 @@
+ 		buildVersion = moduleVersion()
+ 	}
+ 
+-	// Debug builds (-tags debug) serve pprof on :6060; a no-op otherwise.
+-	startPprofServer(ctx, l)
+-
+ 	// Print the config if in test, the exit comes later
+ 	if configTest {
+ 		b, err := yaml.Marshal(c.Settings)
+@@ -61,35 +56,6 @@
+ 		l.Info(string(b))
+ 	}
+ 
+-	// Host DNS recovery is the one thing that touches the system this early: a previous run that crashed
+-	// may have left the resolver pointed at stale DNS configuration, and we want to clean that up in case
+-	// we're stuck in some kind of crash loop.
+-	//
+-	// A stanza that does not load is fatal, but recovery runs first: the broken stanza may be the
+-	// reason we are crash looping, and nothing else is going to put the host's resolver back.
+-	var hd *hostDNS
+-	var hdErr error
+-	if configTest {
+-		// Avoid actually building a manager when we're just validating the config. Doing so might
+-		// cause dnsconfig to log an error on unsupported hosts.
+-		_, hdErr = loadHostDNSConfig(c, c.GetBool("tun.disabled", false))
+-	} else {
+-		// Set up a hostDNS whether it's configured or not, so we can remove stale
+-		// host config in the event of a restart after an unclean shutdown.
+-		hd, hdErr = newHostDNSFromConfig(l, c)
+-		defer func() {
+-			if retcon == nil {
+-				hd.Restore()
+-			}
+-		}()
+-		// Start recovery before everything is up, to give us the best chance of recovering
+-		// in a persistent failure case.
+-		hd.Recover()
+-	}
+-	if hdErr != nil {
+-		return nil, util.ContextualizeIfNeeded("Failed to configure host DNS", hdErr)
+-	}
+-
+ 	pki, err := NewPKIFromConfig(l, c)
+ 	if err != nil {
+ 		return nil, util.ContextualizeIfNeeded("Failed to load PKI from config", err)
+@@ -101,24 +67,6 @@
+ 	}
+ 	l.Info("Firewall started", "firewallHashes", fw.GetRuleHashes())
+ 
+-	// The command registry is shared by every surface that exposes these commands, so a
+-	// command cannot reach one of them without reaching the others.
+-	cmdRegistry := commands.New()
+-
+-	ssh, err := sshd.NewSSHServer(ctx, l.With("subsystem", "sshd"), cmdRegistry)
+-	if err != nil {
+-		return nil, util.ContextualizeIfNeeded("Error while creating SSH server", err)
+-	}
+-	wireSSHReload(l, ssh, c)
+-	var sshStart func()
+-	if c.GetBool("sshd.enabled", false) {
+-		sshStart, err = configSSH(l, ssh, c, nil)
+-		if err != nil {
+-			l.Warn("Failed to configure sshd, ssh debugging will not be available", "error", err)
+-			sshStart = nil
+-		}
+-	}
+-
+ 	////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+ 	// All non system modifying configuration consumption should live above this line
+ 	// tun config, listeners, anything modifying the computer should be below
+@@ -271,11 +219,6 @@
+ 	handshakeManager := NewHandshakeManager(l, hostMap, lightHouse, udpConns[0], handshakeConfig)
+ 	lightHouse.handshakeTrigger = handshakeManager.trigger
+ 
+-	ds, err := newDnsServerFromConfig(ctx, l, pki, hostMap, c)
+-	if err != nil {
+-		l.Warn("Failed to start DNS responder", "error", err)
+-	}
+-
+ 	pinThreads := c.GetBool("tun.pin_threads", true)
+ 	cpuAffinity := parseCpuAffinity(c, l, routines)
+ 	if pinThreads && routines > 1 && len(cpuAffinity) == 0 && !configTest {
+@@ -313,7 +256,6 @@
+ 		Outside:               udpConns[0],
+ 		pki:                   pki,
+ 		Firewall:              fw,
+-		DnsServer:             ds,
+ 		HandshakeManager:      handshakeManager,
+ 		connectionManager:     connManager,
+ 		lightHouse:            lightHouse,
+@@ -334,7 +276,6 @@
+ 	}
+ 
+ 	var ifce *Interface
+-	var emitStats func()
+ 	if !configTest {
+ 		ifce, err = NewInterface(ctx, ifConfig)
+ 		if err != nil {
+@@ -364,38 +305,23 @@
+ 
+ 		punchy.Start(ctx, ifce, hostMap, lightHouse)
+ 
+-		// On the stats server's loop, so the gauges follow the interval it accepted
+-		emitStats = ifce.statsEmitter()
+-	}
+-
+-	stats, err := newStatsServerFromConfig(ctx, l, c, buildVersion, configTest, emitStats)
+-	if err != nil {
+-		return nil, util.ContextualizeIfNeeded("Failed to start stats emitter", err)
+ 	}
+ 
+ 	if configTest {
+ 		return nil, nil
+ 	}
+ 
+-	attachCommands(l, c, cmdRegistry, ifce)
+-
+ 	networkChanges := udp.NewNetworkChangeMonitor(ctx, l, c)
+ 
+ 	return &Control{
+ 		state:                  StateReady,
+ 		f:                      ifce,
+-		commands:               cmdRegistry,
+ 		l:                      l,
+ 		ctx:                    ctx,
+ 		cancel:                 cancel,
+-		sshStart:               sshStart,
+-		statsStart:             stats.Start,
+-		dnsStart:               ds.Start,
+ 		lighthouseStart:        lightHouse.StartUpdateWorker,
+ 		networkChangeStart:     networkChanges.Start,
+ 		connectionManagerStart: connManager.Start,
+-		hostDNSStart:           hd.Start,
+-		hostDNSRestore:         hd.Restore,
+ 	}, nil
+ }
+ 
+diff -ruN a/main_test.go b/main_test.go
+--- a/main_test.go
++++ b/main_test.go
+@@ -111,38 +111,6 @@
+ 	require.Nil(t, ctrl, "a config test hands back nothing to stop, so it must stop itself")
+ }
+ 
+-// TestMain_configTestRejectsABadDNSStanza pins that a dns stanza that does not load stops Main, in a config test
+-// as at startup. That makes the config test the place an operator hears about it before deploying it.
+-func TestMain_configTestRejectsABadDNSStanza(t *testing.T) {
+-	l := test.NewLogger()
+-	caPath, certPath, keyPath := writeTestPKI(t, t.TempDir())
+-
+-	c := config.NewC(l)
+-	require.NoError(t, c.LoadString(fmt.Sprintf(`
+-pki:
+-  ca: %s
+-  cert: %s
+-  key: %s
+-dns:
+-  enabled: true
+-  nameservers: [nope]
+-  search_domains: [mesh.example.com]
+-firewall:
+-  outbound:
+-    - port: any
+-      proto: any
+-      host: any
+-  inbound:
+-    - port: any
+-      proto: any
+-      host: any
+-`, caPath, certPath, keyPath)))
+-
+-	ctrl, err := Main(c, true, "config-test", l, nil)
+-	require.ErrorContains(t, err, "entry 1 in dns.nameservers is not an IP address")
+-	assert.Nil(t, ctrl)
+-}
+-
+ // writeTestPKI writes a CA and a cert signed by it to dir, and returns their paths for a pki stanza.
+ func writeTestPKI(t *testing.T, dir string) (caPath, certPath, keyPath string) {
+ 	t.Helper()
+diff -ruN a/message_metrics.go b/message_metrics.go
+--- a/message_metrics.go
++++ b/message_metrics.go
+@@ -3,7 +3,7 @@
+ import (
+ 	"fmt"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+ )
+ 
+diff -ruN a/outside_relay_test.go b/outside_relay_test.go
+--- a/outside_relay_test.go
++++ b/outside_relay_test.go
+@@ -8,7 +8,7 @@
+ 
+ 	"github.com/flynn/noise"
+ 	"github.com/gaissmai/bart"
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+ 	"github.com/mumusds/qiao/third_party/nebula/noiseutil"
+ 	"github.com/mumusds/qiao/third_party/nebula/overlay/batch"
+diff -ruN a/overlay/tun_disabled.go b/overlay/tun_disabled.go
+--- a/overlay/tun_disabled.go
++++ b/overlay/tun_disabled.go
+@@ -8,7 +8,7 @@
+ 	"net/netip"
+ 	"strings"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/iputil"
+ 	"github.com/mumusds/qiao/third_party/nebula/overlay/tio"
+ 	"github.com/mumusds/qiao/third_party/nebula/routing"
+diff -ruN a/pki.go b/pki.go
+--- a/pki.go
++++ b/pki.go
+@@ -294,10 +294,9 @@
+ 		dhFunc = noise.DH25519
+ 	case cert.Curve_P256:
+ 		if pkcs11backed {
+-			dhFunc = noiseutil.DHP256PKCS11
+-		} else {
+-			dhFunc = noiseutil.DHP256
++			return nil, errors.New("pki: pkcs11 backed keys are not supported in this build")
+ 		}
++		dhFunc = noiseutil.DHP256
+ 	default:
+ 		return nil, fmt.Errorf("unsupported curve: %s", curve)
+ 	}
+@@ -551,8 +550,7 @@
+ 			return nil, curve, false, fmt.Errorf("error while unmarshaling pki.key %s: %s", privPathOrPEM, err)
+ 		}
+ 	} else if strings.HasPrefix(privPathOrPEM, "pkcs11:") {
+-		rawKey = []byte(privPathOrPEM)
+-		return rawKey, cert.Curve_P256, true, nil
++		return nil, curve, false, errors.New("pki: pkcs11 backed keys are not supported in this build")
+ 	} else {
+ 		pemPrivateKey, err = os.ReadFile(privPathOrPEM)
+ 		if err != nil {
+diff -ruN a/punchy.go b/punchy.go
+--- a/punchy.go
++++ b/punchy.go
+@@ -7,7 +7,7 @@
+ 	"sync/atomic"
+ 	"time"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"github.com/mumusds/qiao/third_party/nebula/header"
+ 	"github.com/mumusds/qiao/third_party/nebula/udp"
+diff -ruN a/udp/udp_linux.go b/udp/udp_linux.go
+--- a/udp/udp_linux.go
++++ b/udp/udp_linux.go
+@@ -13,7 +13,7 @@
+ 	"syscall"
+ 	"unsafe"
+ 
+-	"github.com/rcrowley/go-metrics"
++	"github.com/mumusds/qiao/third_party/nebula/metrics"
+ 	"github.com/mumusds/qiao/third_party/nebula/config"
+ 	"golang.org/x/sys/unix"
+ )

@@ -17,7 +17,7 @@ REUSE-01 的交付物，由任务卡 M0-A 建立（2026-12-08）。此后每次�
 | 许可证 | MIT，`LICENSE` 在模块根 | 源码 |
 | 最低 Go | 1.27.3；本仓库用 1.27.4 | 运行 |
 | Noise 库 | `github.com/flynn/noise` v1.1.0 | 源码 |
-| 引入方式 | **Go module 依赖**，不提取源码（理由见第 3 节） | — |
+| 引入方式 | **裁剪提取源码**到 `third_party/nebula/`（[ADR 0009](../adr/0009-裁剪提取Nebula而非整体嵌入.md)，M0-D 完成）；`go.mod` 不依赖上游模块。删除清单、补丁与校验见 [`third_party/nebula/CHANGES.md`](../../third_party/nebula/CHANGES.md) | — |
 | 上游公告负责人 | 发行者指定（SC-05） | — |
 
 ## 2. 责任定位
@@ -59,7 +59,7 @@ REUSE-01 的交付物，由任务卡 M0-A 建立（2026-12-08）。此后每次�
 
 | 方案 | 做法 | 评价 |
 |---|---|---|
-| **A（采纳）整体嵌入** | 通过 `nebula.Main` 运行完整的上游数据面，用配置和 `Control` 驱动；本项目只生成配置、规则、证书，并在其外侧加策略层 | 握手、数据帧、反重放、重握手、中继全部保持上游原样，满足 REUSE-01“保留完整组合” |
+| **A（M0-A 采纳，运行方式仍沿用；引入方式已由 ADR 0009 改为裁剪提取）整体嵌入** | 通过 `nebula.Main` 运行完整的上游数据面，用配置和 `Control` 驱动；本项目只生成配置、规则、证书，并在其外侧加策略层 | 握手、数据帧、反重放、重握手、中继全部保持上游原样，满足 REUSE-01“保留完整组合” |
 | B 只用 `handshake` 等子包 | 自己写会话、反重放、数据帧、中继 | 等于自行拼接协议，正是规格 3.2 禁止的做法 |
 
 不需要提取源码到 `third_party/`：没有要裁剪或打补丁的地方，不需要的宿主功能可以用配置关闭（见 G6）。
@@ -79,7 +79,7 @@ REUSE-01 的交付物，由任务卡 M0-A 建立（2026-12-08）。此后每次�
 
 **不复用**：`cmd/nebula`、`cmd/nebula-service`、`cmd/nebula-cert` 的进程入口（实验中用过原版程序观测行为，产品不打包）；`sshd`、DNS 服务、统计上报等宿主功能；`service` 包（gvisor 用户态网络栈）。
 
-根包实际链接的第三方模块见 [evidence/M0-A/root-package-linked-modules.txt](../evidence/M0-A/root-package-linked-modules.txt)，共 28 个，其中包含 Prometheus 客户端、`miekg/dns`、gvisor（1 个包）。这些随整体嵌入一并链接，要进 SBOM 并在 M1-B 核对运行期没有因此产生出站连接。
+根包实际链接的第三方模块见 [evidence/M0-A/root-package-linked-modules.txt](../evidence/M0-A/root-package-linked-modules.txt)，共 28 个，其中包含 Prometheus 客户端、`miekg/dns`、gvisor（1 个包）。这是裁剪前的数字。M0-D 裁剪后为 13 个，Prometheus 客户端、`miekg/dns` 等已去掉，见 [evidence/M0-D](../evidence/M0-D/README.md)。剩余模块要进 SBOM 并在 M1-B 核对运行期没有因此产生出站连接。
 
 ## 4. 密码套件记录
 
@@ -114,7 +114,7 @@ IX 的第 1 条消息在任何 DH 之前发送，其中发起方的静态公钥�
 
 ## 6. 与规格的差距
 
-整体嵌入后，下面这些上游行为与规格不一致，必须由本项目在上游**外侧**补上。都不需要改上游代码。
+下面这些上游行为与规格不一致，必须由本项目补上。M0-A 时的方案是全部在上游外侧处理；按 ADR 0009 提取源码之后，G1、G3 也可以在调用处直接加检查（只加不减，登记到 `CHANGES.md`），具体做法在 M1-B、M1-C 定。表中“处理方案”一列是 M0-A 的外侧方案，仍然可用。
 
 | # | 上游行为 | 冲突的要求 | 处理方案 | 归属 |
 |---|---|---|---|---|

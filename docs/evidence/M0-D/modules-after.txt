@@ -1,0 +1,13 @@
+dario.cat/mergo
+filippo.io/bigmod
+github.com/DefinedNet/netlink
+github.com/flynn/noise
+github.com/gaissmai/bart
+github.com/gogo/protobuf
+github.com/vishvananda/netns
+go.yaml.in/yaml/v3
+golang.org/x/crypto
+golang.org/x/net
+golang.org/x/sys
+google.golang.org/protobuf
+gvisor.dev/gvisor

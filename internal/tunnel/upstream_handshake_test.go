@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/flynn/noise"
-	"github.com/slackhq/nebula/cert"
-	ct "github.com/slackhq/nebula/cert_test"
-	"github.com/slackhq/nebula/handshake"
-	"github.com/slackhq/nebula/header"
-	"github.com/slackhq/nebula/noiseutil"
+	"github.com/mumusds/qiao/third_party/nebula/cert"
+	ct "github.com/mumusds/qiao/third_party/nebula/cert_test"
+	"github.com/mumusds/qiao/third_party/nebula/handshake"
+	"github.com/mumusds/qiao/third_party/nebula/header"
+	"github.com/mumusds/qiao/third_party/nebula/noiseutil"
 )
 
 type testPeer struct {

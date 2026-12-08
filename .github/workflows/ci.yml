@@ -16,3 +16,5 @@ jobs:
       - run: make race
       - run: make build
       - run: make docs-check
+      - run: make upstream-check
+      - run: make upstream-test

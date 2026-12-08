@@ -8,7 +8,11 @@ PKG     := github.com/mumusds/qiao/internal/version
 LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT)
 CMDS    := qiao-gateway qiaod qiaoctl qiao-admin qiao-install
 
-.PHONY: all build test race lint fmt check-env lab-up lab-down lab-status docs-check clean
+# 本项目自己的包。third_party/ 下是提取的上游代码，单独测试、不重新排版。
+OWN      := ./cmd/... ./internal/... ./test/...
+UPSTREAM := ./third_party/nebula/...
+
+.PHONY: all build test race lint fmt check-env lab-up lab-down lab-status docs-check clean upstream-check upstream-test
 
 all: lint test build
 
@@ -19,18 +23,25 @@ build: ## 构建全部二进制到 bin/
 		go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$$c ./cmd/$$c || exit 1; \
 	done
 
-test: ## 单元测试
-	go test ./...
+test: ## 单元测试（本项目的包）
+	go test $(OWN)
+
+upstream-test: ## 提取的上游代码自带的测试，含端到端测试。udp 包有两项测试需要本机支持 IPv6
+	go test $(UPSTREAM)
+	go test -tags e2e_testing ./third_party/nebula/e2e/...
+
+upstream-check: ## 校验 third_party/nebula 可由上游固定版本机械重建，且协议相关文件未被改动
+	scripts/upstream/check.sh
 
 race: ## 带竞争检测的测试（需要 cgo 与 C 编译器）
-	CGO_ENABLED=1 go test -race ./...
+	CGO_ENABLED=1 go test -race $(OWN)
 
 lint: ## gofmt 与 go vet
-	@out=$$(gofmt -l . ); if [ -n "$$out" ]; then echo "需要 gofmt:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l cmd internal test); if [ -n "$$out" ]; then echo "需要 gofmt:"; echo "$$out"; exit 1; fi
 	go vet ./...
 
 fmt:
-	gofmt -w .
+	gofmt -w cmd internal test
 
 check-env: ## 检查本机开发依赖
 	@scripts/check-env.sh

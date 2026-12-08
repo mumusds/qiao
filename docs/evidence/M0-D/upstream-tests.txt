@@ -1,0 +1,28 @@
+ok  	github.com/mumusds/qiao/third_party/nebula	1.205s
+ok  	github.com/mumusds/qiao/third_party/nebula/cert	1.213s
+ok  	github.com/mumusds/qiao/third_party/nebula/cert/p256	0.009s
+ok  	github.com/mumusds/qiao/third_party/nebula/config	0.022s
+ok  	github.com/mumusds/qiao/third_party/nebula/cpupick	0.046s
+ok  	github.com/mumusds/qiao/third_party/nebula/firewall	0.011s
+ok  	github.com/mumusds/qiao/third_party/nebula/handshake	0.028s
+ok  	github.com/mumusds/qiao/third_party/nebula/header	0.085s
+ok  	github.com/mumusds/qiao/third_party/nebula/iputil	0.015s
+ok  	github.com/mumusds/qiao/third_party/nebula/logging	0.009s
+ok  	github.com/mumusds/qiao/third_party/nebula/nicfinder	0.009s
+ok  	github.com/mumusds/qiao/third_party/nebula/noiseutil	0.012s
+ok  	github.com/mumusds/qiao/third_party/nebula/overlay	0.246s
+ok  	github.com/mumusds/qiao/third_party/nebula/overlay/batch	0.006s
+ok  	github.com/mumusds/qiao/third_party/nebula/overlay/checksum	0.073s
+ok  	github.com/mumusds/qiao/third_party/nebula/overlay/tio	0.071s
+ok  	github.com/mumusds/qiao/third_party/nebula/overlay/tio/virtio	0.066s
+ok  	github.com/mumusds/qiao/third_party/nebula/ratelimit	0.034s
+ok  	github.com/mumusds/qiao/third_party/nebula/routing	0.023s
+--- FAIL: TestStdConnIPv4Only (0.00s)
+    udp_linux_test.go:268: NewListener [::1]:0: unable to open socket: address family not supported by protocol
+--- FAIL: TestWriteBatchNoAllocs (0.00s)
+    --- FAIL: TestWriteBatchNoAllocs/v6 (0.00s)
+        udp_linux_writebatch_alloc_test.go:35: NewListener: unable to open socket: address family not supported by protocol
+FAIL
+FAIL	github.com/mumusds/qiao/third_party/nebula/udp	3.473s
+ok  	github.com/mumusds/qiao/third_party/nebula/util	0.004s
+FAIL

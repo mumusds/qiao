@@ -1,5 +1,5 @@
 qiao
 Copyright 2026 The qiao Authors
 
-本项目计划复用 Nebula（https://github.com/slackhq/nebula，MIT 许可）的部分 Go 包。
+本项目在 third_party/nebula/ 下包含 Nebula（https://github.com/slackhq/nebula，MIT 许可）v1.12.0 的裁剪提取，上游许可证原文见 third_party/nebula/LICENSE，改动清单见 third_party/nebula/CHANGES.md。
 实际引入的文件、提交与许可证声明登记于 docs/upstream/ 与 third_party/。
