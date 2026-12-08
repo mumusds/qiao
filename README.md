@@ -1,0 +1,46 @@
+# qiao
+
+自托管的端到端加密组网：一台公网网关、每台设备一个客户端、一个后台网站。按设备与端口授权，接收端拥有本地最终否决权；业务数据只在通信两端解密，能直连就直连，直连不可达时才经自有网关转发密文。
+
+> **状态：骨架阶段。** 文档、开发环境与目录结构已就绪，尚无业务实现。下一步是任务卡 M0-A。
+
+## 组件
+
+| 二进制 | 作用 |
+|---|---|
+| `qiao-gateway` | 网关服务端与内嵌后台网站 |
+| `qiaod` | 客户端系统服务 |
+| `qiaoctl` | 客户端命令行 |
+| `qiao-admin` | 可信管理工具（签发、策略签名、状态签名、发布） |
+| `qiao-install` | 安装器与预检 |
+| `qiao-tray` | 桌面托盘（Python，`desktop/`） |
+
+## 快速开始
+
+需要 Ubuntu 24.04 x86-64、Go（工具链会按 `go.mod` 自动获取 1.27.4）、make。
+
+```bash
+make check-env
+```
+
+```bash
+make all
+```
+
+```bash
+./bin/qiaoctl --version
+```
+
+本地四节点实验网（需 root）：
+
+```bash
+sudo make lab-up
+```
+
+## 文档
+
+从 [docs/README.md](docs/README.md) 开始。验收基线是 [docs/spec](docs/spec/加密组网项目开发需求规格说明书-v1.5.md) 下的 v1.5 规格，不得修改。
+
+## 许可证
+
+[Apache-2.0](LICENSE)。安全问题报告方式见 [SECURITY.md](SECURITY.md)。

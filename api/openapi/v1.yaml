@@ -1,0 +1,8 @@
+# qiao 控制接口 v1（占位）。
+# 规格第 9 节要求提交带版本的 OpenAPI：每个接口须标明认证方式、允许角色、幂等性、限制、错误码及审计事件。
+# 接口清单见 docs/dev/02-架构与模块设计.md，M1 各任务卡实现时在此填充。
+openapi: 3.1.0
+info:
+  title: qiao control API
+  version: 0.0.0-skeleton
+paths: {}

@@ -1,0 +1,13 @@
+/bin/
+/dist/
+*.test
+*.out
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.pem
+/lab-data/
+__pycache__/
+.vscode/
+.idea/
