@@ -139,6 +139,17 @@ IX 的第 1 条消息在任何 DH 之前发送，其中发起方的静态公钥�
 
 链接进各命令的上游包清单在 [`linked-packages.txt`](linked-packages.txt)（`qiaod` 与 `qiao-gateway` 相同，22 个）；`qiaoctl`、`qiao-admin`、`qiao-install` 只链接证书包。`paths_lab.sh` 第 10 步用 `go list -deps` 逐项比对（X01）。
 
+### 6.2 M1-C 之后的状态
+
+| # | 状态 | 实际做法与验证 |
+|---|---|---|
+| G3 | 已补（轮询核对，非握手时） | `Tunnel.SetPeerCerts` 给出每个对端已验证绑定里的证书指纹；`Tunnel.Path`（每个探测周期）取会话证书比对，不符即拆会话。对端还要通过成员快照与撤销状态过滤才进入许可集（`endpoint.LoadWorld`）。握手那一刻不核对——那要改受保护的握手文件。局限记在 [ADR 0011](../adr/0011-授权对象与对端控制通道.md) |
+| G4 | 已补 | 入站规则默认空；每条规则是“对端 /32 + 协议 + 端口”，只在六项判定通过时生成。验证：`grants_lab.sh` 第 1 步 |
+| G5 | 已补，耗时已实测 | 收紧不等重载：`Tunnel.Block` 与 `SetRules` 的第一步都是直接换闸门（原子指针），之后才重载上游规则。实验网 100 轮：从阻断命令开始到返回 P95 约 30～40 毫秒，命令返回后没有数据再被交付（数值见 M1-C 交接记录）。验证：`TestSetRulesOrderAndBlock`、`grants_lab.sh` 第 3 步 |
+| G8 | 已补 | 授权时限、决定序号（拒绝水位）、状态证明截止全部在 `internal/grants` 与 `cmd/qiaod` 的策略层；到期或撤回时先收闸门再改规则。验证：`internal/grants/book_test.go`、`grants_lab.sh` 第 4～6 步 |
+
+M1-C 没有改动 `third_party/nebula`。
+
 ## 7. 我们必须补的测试
 
 | 测试 | 状态 |

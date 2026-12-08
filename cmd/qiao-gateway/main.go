@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,6 +39,7 @@ const usage = `用法：qiao-gateway <命令> [选项]
 
   serve    运行网关控制服务
   invite   生成一次性邀请码，写入 --out 指定的新文件（仅属主可读）
+  policy-status  每台设备的策略三态：已发布 / 已送达 / 设备确认已在本机生效（GW-03）；--json
 `
 
 func open(ctx context.Context, dir string) (*conf.Config, *core.TrustBundle, *store.DB, error) {
@@ -73,6 +75,12 @@ func main() {
 		unlockFile := fs.String("unlock-file", "", "解锁秘密文件（网关隧道密钥）")
 		fs.Parse(os.Args[2:])
 		err = serve(*dir, *unlockFile)
+	case "policy-status":
+		asJSON := fs.Bool("json", false, "输出 JSON")
+		fs.Parse(os.Args[2:])
+		if err := policyStatus(*dir, *asJSON); err != nil {
+			cli.Die(program, cli.ExitFailed, err)
+		}
 	case "invite":
 		ttl := fs.Duration("ttl", enroll.DefaultInviteTTL, "有效期，最长 7 天")
 		out := fs.String("out", "", "写入邀请码的新文件")
@@ -217,4 +225,52 @@ func startTunnel(dir, unlockFile string, cfg *conf.Config, trust *core.TrustBund
 	t.SetQueryFilter(syn.Allowed)
 	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled())
 	return t, nil
+}
+
+// policyStatus 显示每台设备的策略三态。“已送达”是网关自己的记录；“已生效”只来自设备签名的确认，
+// 网关不能代替设备声称规则已生效（GW-03）。
+func policyStatus(dir string, asJSON bool) error {
+	ctx := context.Background()
+	_, trust, db, err := open(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	syn, err := gwsync.NewService(ctx, db, trust, time.Now)
+	if err != nil {
+		return err
+	}
+	list, err := syn.Status(ctx)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		gwsync.DeviceStatus
+		State string `json:"state"`
+	}
+	rows := make([]row, 0, len(list))
+	for _, d := range list {
+		st := "applied"
+		switch {
+		case d.Delivered < d.Published:
+			st = "not_delivered" // 设备离线或尚未同步
+		case d.AckVersion < d.Published:
+			st = "delivered" // 已送达，设备还没有确认
+		case !d.AckApplied:
+			st = "failed"
+		}
+		rows = append(rows, row{d, st})
+	}
+	if asJSON {
+		return json.NewEncoder(os.Stdout).Encode(rows)
+	}
+	text := map[string]string{"applied": "已生效（设备签名确认）", "delivered": "已送达，未确认", "not_delivered": "未送达", "failed": "设备报告未生效"}
+	for _, r := range rows {
+		fmt.Printf("%s\t发布 %d\t送达 %d\t确认 %d\t%s", r.DeviceID, r.Published, r.Delivered, r.AckVersion, text[r.State])
+		if r.State == "failed" {
+			fmt.Printf("：%s", r.AckReason)
+		}
+		fmt.Println()
+	}
+	return nil
 }

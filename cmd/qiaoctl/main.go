@@ -1,4 +1,4 @@
-// qiaoctl：端点命令行（OPS-02）。本里程碑提供 status 与 doctor。
+// qiaoctl：端点命令行（OPS-02）。状态、自检，以及端口授权的申请、批准、拒绝与立即阻断（POL-02、POL-04）。
 //
 // 退出码稳定：0 正常；1 有检查未通过或操作失败；2 参数错误；3 入网等待批准。
 package main
@@ -9,10 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
@@ -27,8 +23,15 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--tun 接口] [--json]
 
   status   显示本机入网状态与指纹
   peers    显示有规则的对端与当前数据路径（直连 / 经自有网关中继 / 无可用路径）
-  allow    在本机同意一条入站访问：--from 设备编号 --proto tcp|udp --port 端口；
-           --remove 撤回；不带参数时列出。中央策略允许且本机同意，入站才生效
+  request  出口：申请访问另一台设备的端口
+             --to 设备编号或组网地址 --port 端口 [--proto tcp|udp] [--for 1h|8h|24h|permanent] [--draft]
+             --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消；不带参数时列出
+  inbox    入口：列出别的设备对本机的访问申请与现状
+  approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]（实际时长取申请、所选、中央上限中最短的）
+  deny     拒绝一条待处理的入站申请：--id 编号
+  withdraw 立即阻断一条已批准的入站访问：--id 编号（新旧连接立即停止，不依赖网关或对端）
+  rules    显示与本机有关的规则、此刻是否放行及理由
+  simulate 判定一次访问此刻能否通过：--direction out|in --peer 设备编号或组网地址 --port 端口 [--proto tcp|udp]
   doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达
 `
 
@@ -99,8 +102,13 @@ func main() {
 			if len(st.Peers) == 0 {
 				fmt.Println("没有对端：策略里没有涉及本机的规则。")
 			}
-			for _, r := range st.Pending {
-				fmt.Printf("待本机同意：%s 访问本机 %s/%d（qiaoctl allow）\n", r.Peer, r.Proto, r.Port)
+			if st.ProofValidUntil == 0 || st.ProofProblem != "" {
+				fmt.Printf("中央状态证明不可用：%s。业务访问全部暂停。\n", dash(st.ProofProblem))
+			}
+			for _, r := range st.Inbound {
+				if r.State == "pending" {
+					fmt.Printf("待本机处理：%s 申请访问本机 %s/%d（qiaoctl inbox）\n", r.PeerName, r.Proto, r.Port)
+				}
 			}
 			if stale {
 				fmt.Println("注意：以上状态已超过 30 秒未更新，qiaod 可能没有运行。")
@@ -109,56 +117,14 @@ func main() {
 		if stale {
 			os.Exit(cli.ExitFailed)
 		}
-	case "allow":
-		from := fs.String("from", "", "对端设备编号")
-		proto := fs.String("proto", "tcp", "tcp 或 udp")
-		port := fs.Int("port", 0, "本机端口")
-		remove := fs.Bool("remove", false, "撤回这条同意")
-		fs.Parse(os.Args[2:])
-		if err := allow(*dir, *from, *proto, *port, *remove); err != nil {
+	case "request", "inbox", "approve", "deny", "withdraw", "rules", "simulate":
+		if err := grantCmd(cmd, fs, dir, asJSON); err != nil {
 			cli.Die(program, cli.ExitFailed, err)
 		}
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
 	}
-}
-
-// allow 维护本机允许清单，并通知 qiaod 立即重算规则。需要对状态目录有写权限（root）。
-func allow(dir, from, proto string, port int, remove bool) error {
-	a, err := endpoint.LoadLocalAllow(dir)
-	if err != nil {
-		return err
-	}
-	if from == "" {
-		for _, e := range a.Allow {
-			fmt.Printf("%s\t%s/%d\n", e.From, e.Proto, e.Port)
-		}
-		return nil
-	}
-	if (proto != "tcp" && proto != "udp") || port < 1 || port > 65535 {
-		return fmt.Errorf("协议须为 tcp 或 udp，端口须在 1～65535")
-	}
-	entry := endpoint.LocalAllowEntry{From: from, Proto: proto, Port: uint16(port)}
-	kept := a.Allow[:0]
-	for _, e := range a.Allow {
-		if e != entry {
-			kept = append(kept, e)
-		}
-	}
-	a.Allow = kept
-	if !remove {
-		a.Allow = append(a.Allow, entry)
-	}
-	if err := endpoint.SaveLocalAllow(dir, a); err != nil {
-		return err
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, "qiaod.pid")); err == nil {
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
-			syscall.Kill(pid, syscall.SIGHUP)
-		}
-	}
-	return nil
 }
 
 func dash(s string) string {

@@ -16,9 +16,10 @@ LoadCredential=unlock:/etc/qiao/client.unlock
 ExecStart=/usr/local/bin/qiaod --dir /var/lib/qiao/client --tun qiao0 --unlock-file %d/unlock
 Restart=on-failure
 RestartSec=2
-# 需要创建隧道接口与装入 nftables 规则；其余能力全部去掉。
-CapabilityBoundingSet=CAP_NET_ADMIN
-AmbientCapabilities=CAP_NET_ADMIN
+# 需要创建隧道接口与装入 nftables 规则（NET_ADMIN），以及把对端控制端口的套接字绑定到隧道接口
+#（SO_BINDTODEVICE，旧内核要求 NET_RAW）；其余能力全部去掉。
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

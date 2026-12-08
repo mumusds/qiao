@@ -80,6 +80,9 @@ gw_install --tunnel-listen "$GIP:4242" --tunnel-cert "$W/gw.crt" >/dev/null
 ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/g.unlock" 2>"$W/gw.log" >/dev/null &
 PIDS+=($!)
 for _ in $(seq 50); do in_ns "$A" bash -c "exec 3<>/dev/tcp/$GIP/8443" 2>/dev/null && break; sleep 0.1; done
+# 状态签名器（M1-C 起）：在管理端主机 S 上常驻，为当前成员与策略签发短期证明并交给网关。
+ip netns exec "$S" "$BIN/qiao-admin" signer --dir "$W/s" --unlock-file "$W/s.unlock" --bootstrap "$W/g/bootstrap.json" 2>"$W/signer.log" >/dev/null &
+PIDS+=($!)
 
 # G 上对“目的为组网网段、从物理链路进来”的包计数：应始终为 0。
 in_ns "$G" nft -f - <<NFT
@@ -131,6 +134,8 @@ enroll_node() { # 节点 名称 → 入网并起端点服务
   cmp -s "$W/$n.before.r6" "$W/$n.after.r6" && ok "IPv6 路由表不变" || bad "IPv6 路由表变了"
   cmp -s "$W/$n.before.dns" "$W/$n.after.dns" && ok "DNS 配置不变" || bad "DNS 配置变了"
   in_ns "$ns" ip -4 route show default | grep -q "via $GIP dev eth0" && ok "IPv4 默认路由仍走原路径" || bad "默认路由被改动"
+  # 自 M1-C 起 doctor 还检查中央状态证明：等状态签名器的证明经同步到达本机。
+  for _ in $(seq 150); do [ "$(in_ns "$ns" "$BIN/qiaoctl" rules --dir "$d" --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["proof_valid_until"])' 2>/dev/null || echo 0)" != 0 ] && break; sleep 0.2; done
   in_ns "$ns" "$BIN/qiaoctl" doctor --dir "$d" --json >"$OUT/doctor-$n.json" && ok "doctor 全部通过（退出码 0）" || { bad "doctor"; cat "$OUT/doctor-$n.json" >>"$LOG"; }
 }
 

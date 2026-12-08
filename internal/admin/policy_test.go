@@ -28,6 +28,7 @@ var (
 
 type fixture struct {
 	t   *testing.T
+	dir string // 管理端状态目录（状态签名器从这里打开）
 	adm *admin.Admin
 	now time.Time
 }
@@ -45,7 +46,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { adm.Close() })
-	f.adm = adm
+	f.adm, f.dir = adm, dir
 	return f
 }
 
@@ -238,11 +239,27 @@ func TestCurrentPolicyEmpty(t *testing.T) {
 	}
 }
 
+// curVer 是当前策略版本。每签发或撤销一台设备，策略都会随成员快照出一个新版本（POL-07），
+// 所以下面的断言都相对它来写。
+func (f *fixture) curVer() (uint64, []byte) {
+	f.t.Helper()
+	raw, err := f.adm.CurrentPolicy(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if raw == nil {
+		return 0, nil
+	}
+	return f.snapshot(raw).Version, raw
+}
+
 func TestSignPolicyResolvesByIDOrName(t *testing.T) {
 	f := newFixture(t)
 	a, _ := f.device("甲", "10.77.0.2")
 	b, _ := f.device("乙", "10.77.0.3")
 	c, _ := f.device("丙", "10.77.0.4")
+	v0, raw0 := f.curVer()
+	d0 := core.Digest(raw0)
 
 	raw, ver, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{
 		{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22},  // 都用名称
@@ -253,11 +270,11 @@ func TestSignPolicyResolvesByIDOrName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ver != 1 {
-		t.Errorf("首个版本号是 %d", ver)
+	if ver != v0+1 {
+		t.Errorf("版本号是 %d，应为 %d", ver, v0+1)
 	}
 	p := f.snapshot(raw)
-	if p.Version != 1 || p.Generation != f.adm.Trust.Generation || len(p.ParentDigest) != 0 || p.IssuedAt != f.now.Unix() {
+	if p.Version != v0+1 || p.Generation != f.adm.Trust.Generation || !bytes.Equal(p.ParentDigest, d0[:]) || p.IssuedAt != f.now.Unix() || p.MembershipVersion == 0 {
 		t.Errorf("首版头部不对: 版本 %d 世代 %d 父摘要 %d 字节", p.Version, p.Generation, len(p.ParentDigest))
 	}
 	type key struct {
@@ -358,8 +375,9 @@ func TestSignPolicyVersioning(t *testing.T) {
 	r1 := admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22}
 	r2 := admin.PolicyRule{Src: b, Dst: a, Proto: "udp", Port: 53}
 
+	v0, _ := f.curVer()
 	raw1, v1, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{r1, r2}})
-	if err != nil || v1 != 1 {
+	if err != nil || v1 != v0+1 {
 		t.Fatalf("首版: %d %v", v1, err)
 	}
 
@@ -372,37 +390,37 @@ func TestSignPolicyVersioning(t *testing.T) {
 		"用名称": {{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22}, r2},
 	} {
 		raw, ver, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: rules})
-		if err != nil || ver != 1 || !bytes.Equal(raw, raw1) {
+		if err != nil || ver != v1 || !bytes.Equal(raw, raw1) {
 			t.Errorf("%s: 规则未变却得到版本 %d（%v）", name, ver, err)
 		}
 	}
 
 	// 规则集变了：版本加一，父摘要指向上一版原文。
 	raw2, v2, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{r1}})
-	if err != nil || v2 != 2 {
+	if err != nil || v2 != v1+1 {
 		t.Fatalf("第二版: %d %v", v2, err)
 	}
 	p2 := f.snapshot(raw2)
 	d1 := core.Digest(raw1)
-	if p2.Version != 2 || !bytes.Equal(p2.ParentDigest, d1[:]) || p2.IssuedAt != f.now.Unix() || len(p2.Rules) != 1 {
+	if p2.Version != v2 || !bytes.Equal(p2.ParentDigest, d1[:]) || p2.IssuedAt != f.now.Unix() || len(p2.Rules) != 1 {
 		t.Errorf("第二版头部不对: 版本 %d 规则 %d 条", p2.Version, len(p2.Rules))
 	}
 
 	// 清空规则也是一次变更：必须产生新版本，否则收回访问的操作发不出去。
 	raw3, v3, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{})
-	if err != nil || v3 != 3 {
+	if err != nil || v3 != v2+1 {
 		t.Fatalf("清空规则: %d %v", v3, err)
 	}
 	if p3 := f.snapshot(raw3); len(p3.Rules) != 0 {
 		t.Errorf("清空后仍有 %d 条规则", len(p3.Rules))
 	}
-	if raw, ver, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{}}); err != nil || ver != 3 || !bytes.Equal(raw, raw3) {
+	if raw, ver, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{}}); err != nil || ver != v3 || !bytes.Equal(raw, raw3) {
 		t.Errorf("再次签署空规则集: 版本 %d %v", ver, err)
 	}
 
 	// 恢复成第一版的规则集：仍是新版本，不复用旧版本号。
 	raw4, v4, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{r1, r2}})
-	if err != nil || v4 != 4 || bytes.Equal(raw4, raw1) {
+	if err != nil || v4 != v3+1 || bytes.Equal(raw4, raw1) {
 		t.Fatalf("恢复旧规则集: %d %v", v4, err)
 	}
 	cur, err := f.adm.CurrentPolicy(ctx)

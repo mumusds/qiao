@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
@@ -36,6 +38,9 @@ type Config struct {
 	Tun             io.ReadWriteCloser // 该接口的文件
 	MTU             int
 
+	// ControlPort 非零时，SetRules 自动为每个许可对端放行这个 TCP 端口（双向），供对端控制消息使用。
+	ControlPort uint16
+
 	// 网关：
 	Relay bool
 
@@ -52,6 +57,8 @@ type Tunnel struct {
 	conf *config.C
 	gate *gate
 	base renderInput
+
+	certs atomic.Pointer[map[netip.Addr]string]
 
 	mu      sync.Mutex
 	lastRaw string // 最近一次交给上游的配置；相同就不重载
@@ -119,45 +126,110 @@ func Start(cfg Config) (*Tunnel, error) {
 
 // SetRules 换上新的许可集与放行规则（仅端点）。
 //
-// peers 是可以互相发包的对端地址（网关地址自动排除：端点与网关之间没有业务流量）；
-// in 是放行的入站（对端 → 本机端口），out 是放行的出站（本机 → 对端端口）。
-// 收紧与放宽的先后顺序由调用方通过两次调用来安排；M1-C 的授权状态机会用到。
+// peers 是与本机有中央规则的对端地址：只有它们可以被探测与建连（差距 G1），
+// 并自动获得双向的控制端口（Config.ControlPort）；in 是放行的入站（对端 → 本机端口），
+// out 是放行的出站（本机 → 对端端口）。
+//
+// 顺序（POL-04、差距 G5）：先把闸门收到“旧规则 ∩ 新规则”——被移除的范围立即停止交付，
+// 包括已建立的流；再重载上游规则；成功后才把闸门换成新规则，新增的范围此时才开放。
+// 重载失败时闸门停在交集上（只紧不松）并返回错误，调用方不得签发生效回执。
 func (t *Tunnel) SetRules(peers []netip.Addr, in, out []Rule) error {
 	if t.cfg.Gateway {
 		return errors.New("tunnel: 网关没有放行规则")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	self := t.cfg.Self
+	if t.cfg.ControlPort != 0 {
+		in, out = append([]Rule(nil), in...), append([]Rule(nil), out...)
+		for _, p := range peers {
+			c := Rule{Peer: p, Proto: "tcp", Port: t.cfg.ControlPort}
+			in, out = append(in, c), append(out, c)
+		}
+	}
+	want := &gateState{self: self, peers: map[netip.Addr]struct{}{}, in: ruleKeys(self, in), out: ruleKeys(self, out)}
+	for _, p := range peers {
+		if p.Is4() && p != self {
+			want.peers[p] = struct{}{}
+		}
+	}
+	old := t.gate.state.Load()
+	tight := &gateState{self: self, peers: map[netip.Addr]struct{}{}, in: intersect(old.in, want.in), out: intersect(old.out, want.out)}
+	for p := range old.peers {
+		if _, ok := want.peers[p]; ok {
+			tight.peers[p] = struct{}{}
+		}
+	}
+	t.gate.state.Store(tight) // 收紧立即生效
+
 	next := t.base
 	next.in, next.out = in, out
 	raw, err := render(next)
 	if err != nil {
 		return err
 	}
-	if raw == t.lastRaw {
-		// 规则没变：不重载。闸门许可集仍然照常更新（见下）。
-		return t.swapGate(peers, next)
+	if raw != t.lastRaw {
+		if res := t.conf.ReloadConfigString(raw); res.Err != nil {
+			return fmt.Errorf("tunnel: 重载规则: %w", res.Err)
+		}
+		t.lastRaw = raw
 	}
-	// 先把闸门收到新旧许可集的交集之内是不必要的：闸门只按地址，规则才是精确判定。
-	// 这里先换规则再换闸门；被移除的对端另由 CloseTunnel 拆除会话。
-	if res := t.conf.ReloadConfigString(raw); res.Err != nil {
-		return fmt.Errorf("tunnel: 重载规则: %w", res.Err)
-	}
-	t.lastRaw = raw
-	return t.swapGate(peers, next)
-}
-
-func (t *Tunnel) swapGate(peers []netip.Addr, next renderInput) error {
-	old := t.gate.state.Load().peers
-	t.gate.set(t.cfg.Self, peers)
-	cur := t.gate.state.Load().peers
-	for p := range old {
-		if _, ok := cur[p]; !ok {
+	t.base = next
+	t.gate.state.Store(want) // 放宽在规则就位之后
+	for p := range old.peers {
+		if _, ok := want.peers[p]; !ok {
 			t.ctrl.CloseTunnel(p, false)
 		}
 	}
-	t.base = next
 	return nil
+}
+
+// Block 立即在闸门上封住一个范围：此后该范围的新旧流都不再交付。它不落盘、不重载规则，
+// 只是“先封”这一步；调用方随后持久化决定并用 SetRules 下发完整规则。
+func (t *Tunnel) Block(inbound bool, r Rule) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	old := t.gate.state.Load()
+	k := flowKey{r.Peer, protoNum(r.Proto), r.Port}
+	nw := &gateState{self: old.self, peers: old.peers, in: old.in, out: old.out}
+	src := old.out
+	if inbound {
+		src = old.in
+	}
+	m := make(map[flowKey]struct{}, len(src))
+	for key := range src {
+		if key != k {
+			m[key] = struct{}{}
+		}
+	}
+	if inbound {
+		nw.in = m
+	} else {
+		nw.out = m
+	}
+	t.gate.state.Store(nw)
+}
+
+// IsOpen 读回闸门的实际状态：某个范围此刻是否放行。签发生效回执之前用它核实。
+func (t *Tunnel) IsOpen(inbound bool, r Rule) bool {
+	st := t.gate.state.Load()
+	k := flowKey{r.Peer, protoNum(r.Proto), r.Port}
+	m := st.out
+	if inbound {
+		m = st.in
+	}
+	_, ok := m[k]
+	return ok
+}
+
+// SetPeerCerts 给出每个对端当前有效的隧道证书指纹（来自已验证的设备绑定）。
+// Path 发现某个会话出示的证书不是登记的那一张时拆除会话（差距 G3；ID-01、CRY-02）。
+func (t *Tunnel) SetPeerCerts(fp map[netip.Addr]string) {
+	m := make(map[netip.Addr]string, len(fp))
+	for k, v := range fp {
+		m[k] = v
+	}
+	t.certs.Store(&m)
 }
 
 // SetQueryFilter 设置网关按许可关系应答候选地址查询的判定函数（仅网关）。nil 表示全部拒绝。
@@ -195,6 +267,14 @@ func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	if err := nebcert.Conforms(h.Cert); err != nil || len(h.VpnAddrs) != 1 || h.VpnAddrs[0] != peer {
 		t.ctrl.CloseTunnel(peer, false)
 		return PathInfo{State: PathNone}
+	}
+	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
+		fp, err := h.Cert.Fingerprint()
+		if want, ok := (*certs)[peer]; !ok || err != nil || !strings.EqualFold(fp, want) {
+			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行。
+			t.ctrl.CloseTunnel(peer, false)
+			return PathInfo{State: PathNone}
+		}
 	}
 	switch {
 	case h.CurrentRemote.IsValid():

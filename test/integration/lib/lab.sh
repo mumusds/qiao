@@ -1,0 +1,122 @@
+# 实验网集成脚本的公共部分（M1-B 起各卡共用）。由各脚本 source；调用前须已设置 OUT、LOG。
+# 约定：S 管理端兼状态签名器，G 网关，A、B、C 端点；全部用编译出的命令操作。
+LIB=test/integration/lib
+source scripts/lab/env.sh
+lab_require_root
+
+W="$(mktemp -d)"
+BIN="$W/bin"
+export GOTOOLCHAIN=auto
+for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
+
+G="$(lab_ns g)"; S="$(lab_ns s)"; A="$(lab_ns a)"; B="$(lab_ns b)"; C="$(lab_ns c)"
+GIP="$(lab_ip g)"; AIP="$(lab_ip a)"; BIP="$(lab_ip b)"; CIP="$(lab_ip c)"
+declare -A NSOF=([a]="$A" [b]="$B" [c]="$C") DEV VIP QPID
+PIDS=()
+FAILS=0
+SYNC_INTERVAL="${SYNC_INTERVAL:-3s}"
+SIGNER_ARGS=(${SIGNER_ARGS:-})
+say() { echo "$*" | tee -a "$LOG"; }
+ok() { say "  通过  $*"; }
+bad() { say "  未通过 $*"; FAILS=$((FAILS + 1)); }
+note() { say "  记录  $*"; }
+in_ns() { local ns="$1"; shift; ip netns exec "$ns" "$@"; }
+rc() { set +e; "$@" >"$W/last.out" 2>&1; local r=$?; set -e; echo $r; }
+jget() { python3 -c 'import json,sys;d=json.load(sys.stdin)
+for k in sys.argv[1].split("."): d=d[int(k)] if k.isdigit() else d[k]
+print(d)' "$1"; }
+ms() { date +%s%3N; }
+ctl() { local n="$1"; shift; local cmd="$1"; shift; in_ns "${NSOF[$n]}" "$BIN/qiaoctl" "$cmd" --dir "$W/$n" "$@"; }  # 节点 命令 参数…
+
+lab_cleanup() {
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null || true; done
+  ip link set "qlab-g" up 2>/dev/null || true
+  for ns in "$A" "$B" "$C" "$G"; do
+    in_ns "$ns" nft delete table inet qiao_guard 2>/dev/null || true
+    in_ns "$ns" nft delete table inet lab_block 2>/dev/null || true
+  done
+}
+trap lab_cleanup EXIT
+lab_cleanup
+
+ADM=(in_ns "$S" "$BIN/qiao-admin")
+AF=(--dir "$W/s" --unlock-file "$W/unlock")
+
+start_gw() {
+  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>>"$W/gw.log" >/dev/null &
+  GWPID=$!; PIDS+=($GWPID)
+  for _ in $(seq 50); do in_ns "$S" bash -c "exec 3<>/dev/tcp/$GIP/8443" 2>/dev/null && break; sleep 0.1; done
+}
+stop_gw() { kill "$GWPID" 2>/dev/null || true; wait "$GWPID" 2>/dev/null || true; }
+start_signer() { # 状态签名器在 S 上常驻
+  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>>"$W/signer.log" >/dev/null &
+  SIGPID=$!; PIDS+=($SIGPID)
+}
+stop_signer() { kill "$SIGPID" 2>/dev/null || true; wait "$SIGPID" 2>/dev/null || true; }
+
+# lab_setup：建网、装网关（含隧道身份）、起网关。
+lab_setup() {
+  printf 'unlock-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/unlock"; chmod 600 "$W/unlock"
+  "${ADM[@]}" init "${AF[@]}" >"$W/init.out"
+  FP="$(sed -n 's/^信任根指纹：//p' "$W/init.out")"
+  GWI=(in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g" --unlock-file "$W/unlock")
+  "${GWI[@]}" --trust "$W/s/trust.json" --trust-fingerprint "$FP" --listen "$GIP:8443" --public-url "https://$GIP:8443" --tunnel-listen "$GIP:4242" >"$W/gwi.out"
+  "${ADM[@]}" gateway-cert "${AF[@]}" --pub "$W/g/gateway-tunnel.pub" --out "$W/gw.crt" >"$W/gwcert.out"
+  "${GWI[@]}" --tunnel-cert "$W/gw.crt" >"$W/gwi2.out"
+  start_gw
+}
+enroll() { # 节点
+  local n="$1" ns="${NSOF[$1]}" d="$W/$1"
+  in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$d.invite" >/dev/null
+  local inst=(in_ns "$ns" "$BIN/qiao-install" client --dir "$d" --unlock-file "$W/unlock")
+  [ "$(rc "${inst[@]}" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$d.invite" --name "node-$n")" = 3 ] || { bad "$n 提交申请"; cat "$W/last.out"; }
+  local st; st="$(ctl "$n" status --json || true)"
+  "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$st" | jget enrollment_id)" --fingerprint "$(echo "$st" | jget fingerprint)" >/dev/null
+  [ "$(rc "${inst[@]}")" = 0 ] || { bad "$n 领取身份"; cat "$W/last.out"; }
+  st="$(ctl "$n" status --json)"
+  DEV[$n]="$(echo "$st" | jget device_id)"; VIP[$n]="$(echo "$st" | jget virtual_ip)"
+}
+start_qiaod() { # 节点
+  local n="$1" ns="${NSOF[$1]}"
+  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" --unlock-file "$W/unlock" --listen "$(lab_ip "$n"):4242" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s 2>>"$W/$n.qiaod.log" >/dev/null &
+  QPID[$n]=$!; PIDS+=(${QPID[$n]}); echo "${QPID[$n]}" >"$W/$n.pid"
+  for _ in $(seq 50); do in_ns "$ns" ip link show qiao0 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
+}
+stop_qiaod() { kill "${QPID[$1]}" 2>/dev/null || true; wait "${QPID[$1]}" 2>/dev/null || true; }
+publish() { "${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$1" >>"$LOG"; }
+
+send() { in_ns "${NSOF[$1]}" python3 "$LIB/tcp.py" send "$2" "$3" "$4" "${5:-2}"; }  # 节点 目的 端口 内容 [超时]
+path() { ctl "$1" peers --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+print(next((p["path"] for p in d["peers"] if p["ip"]==sys.argv[1]), "absent"))' "$2" 2>/dev/null || echo "error"; }  # 节点 对端地址
+wait_path() { # 节点 对端地址 期望 最长秒 → 打印耗时毫秒
+  local t0; t0=$(ms)
+  for _ in $(seq $(( $4 * 5 ))); do [ "$(path "$1" "$2")" = "$3" ] && { echo $(( $(ms) - t0 )); return 0; }; sleep 0.2; done
+  echo -1; return 1
+}
+wait_send() { # 节点 目的 端口 最长秒 → 打印耗时毫秒
+  local t0; t0=$(ms)
+  for _ in $(seq $(( $4 * 10 ))); do send "$1" "$2" "$3" probe 1 >/dev/null 2>&1 && { echo $(( $(ms) - t0 )); return 0; }; sleep 0.1; done
+  echo -1; return 1
+}
+
+# ---------- 授权流程 ----------
+row() { # 节点 out|in 申请编号 字段 → 值（没有则空）
+  local cmd=request; [ "$2" = in ] && cmd=inbox
+  ctl "$1" "$cmd" --json 2>/dev/null | python3 -c 'import json,sys
+for r in json.load(sys.stdin):
+    if r["request_id"]==sys.argv[1]: print(str(r[sys.argv[2]]).lower() if isinstance(r[sys.argv[2]],bool) else r[sys.argv[2]])' "$3" "$4" 2>/dev/null || true
+}
+wait_row() { # 节点 out|in 编号 字段 期望 最长秒
+  for _ in $(seq $(( $6 * 10 ))); do [ "$(row "$1" "$2" "$3" "$4")" = "$5" ] && return 0; sleep 0.1; done
+  return 1
+}
+request() { ctl "$1" request --to "$2" --port "$3" --json "${@:4}" | jget request_id; }  # 来源节点 目的设备 端口 [其他参数] → 申请编号
+# grant：来源申请、目的批准、来源收到回执。成功时打印申请编号。
+grant() { # 来源节点 目的节点 端口 [批准时长]
+  local id; id="$(request "$1" "${DEV[$2]}" "$3" --for "${4:-8h}")"
+  wait_row "$2" in "$id" state pending 15 || { echo "$id"; return 1; }
+  ctl "$2" approve --id "$id" --for "${4:-8h}" >/dev/null || { echo "$id"; return 1; }
+  wait_row "$1" out "$id" effective true 15 || { echo "$id"; return 1; }
+  echo "$id"
+}

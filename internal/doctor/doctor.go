@@ -111,7 +111,7 @@ func Run(ctx context.Context, o Options) *Report {
 	r.checkConflicts(overlay, o.Tun)
 	r.checkGateway(ctx, boot.GatewayURL, boot.GatewayPin, boot.Trust.NetworkID, o.Timeout)
 	if en == nil {
-		for _, id := range []string{"tun", "guard", "routes", "data-path"} {
+		for _, id := range []string{"tun", "guard", "routes", "data-path", "state-proof"} {
 			r.add(id, Skip, "入网完成后才检查", "")
 		}
 		return r.finish()
@@ -121,6 +121,7 @@ func Run(ctx context.Context, o Options) *Report {
 	r.checkGuard(ctx, o.Nft, o.Tun, overlay)
 	r.checkRoutes(o.Tun, overlay, tunOK)
 	r.checkDataPath(o.Dir, o.Now)
+	r.checkProof(o.Dir, o.Now)
 	return r.finish()
 }
 
@@ -388,5 +389,29 @@ func (r *Report) checkDataPath(dir string, now time.Time) {
 			"检查本机到网关隧道端口（UDP）的网络")
 	default:
 		r.add("data-path", Pass, "到网关隧道的会话正常。"+strings.Join(parts, "；"), "")
+	}
+}
+
+// checkProof 报告中央状态证明（POL-05）。没有有效证明时业务访问全部暂停，这是设计行为，
+// 但使用者需要知道原因在签名器或网关一侧，而不是本机规则。
+func (r *Report) checkProof(dir string, now time.Time) {
+	st, err := endpoint.LoadStatus(dir)
+	if err != nil || now.Sub(time.Unix(st.UpdatedAt, 0)) > endpoint.StatusFreshFor {
+		r.add("state-proof", Skip, "读不到 qiaod 的最新状态", "启动 qiaod")
+		return
+	}
+	fix := "确认状态签名器（管理端的 qiao-admin signer）在运行且能连到网关，本机能连到网关；恢复后自动续上"
+	left := time.Unix(st.ProofValidUntil, 0).Sub(now)
+	switch {
+	case st.ProofValidUntil == 0 || left <= 0:
+		why := st.ProofProblem
+		if why == "" {
+			why = "证明已过截止时间"
+		}
+		r.add("state-proof", Fail, "没有有效的中央状态证明，业务访问全部暂停："+why, fix)
+	case st.Unfinished != "":
+		r.add("state-proof", Fail, "最近一次规则下发未完成，相关范围保持阻断："+st.Unfinished, "查看 qiaod 日志；问题消除后自动重试")
+	default:
+		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效，还剩 %s（提交序号 %d）；到期前由同步自动续取", left.Round(time.Second), st.ProofSequence), "")
 	}
 }

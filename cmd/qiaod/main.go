@@ -1,7 +1,8 @@
 // qiaod：端点系统服务（CL-01、CL-02、GW-02、NET-01）。
 //
 // 启动顺序固定：验证身份 → 装出站保护并读回 → 建隧道接口、配上本机组网地址 → 起隧道数据面
-// → 周期性向网关同步策略、换算规则。数据路径由数据面自动选择：直连优先，直连不通时经自有网关
+// → 打开授权库、在隧道接口上监听对端控制端口 → 周期性向网关同步中央状态、按六项判定换算规则（loop.go）。
+// 启动时数据面一条业务规则都没有：每条授权都要重新验证后才开放（POL-04）。数据路径由数据面自动选择：直连优先，直连不通时经自有网关
 // 中继，直连恢复后自动切回；没有手动开关。
 //
 // 退出时不拆除出站保护：服务停了，组网地址的流量应当被丢弃而不是走明文。
@@ -24,8 +25,10 @@ import (
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/endpoint"
+	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/hostnet"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/peerctl"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/tunnel"
 	"github.com/mumusds/qiao/internal/version"
@@ -37,6 +40,7 @@ type options struct {
 	dir, tun, unlockFile, listen string
 	mtu                          int
 	syncEvery, probeEvery        time.Duration
+	controlPort                  int
 }
 
 func main() {
@@ -53,6 +57,7 @@ func main() {
 	fs.StringVar(&o.listen, "listen", fmt.Sprintf("0.0.0.0:%d", tunnel.DefaultPort), "隧道的 UDP 监听地址")
 	fs.DurationVar(&o.syncEvery, "sync-interval", 15*time.Second, "向网关同步策略的间隔")
 	fs.DurationVar(&o.probeEvery, "probe-interval", 5*time.Second, "检查各对端数据路径的间隔")
+	fs.IntVar(&o.controlPort, "control-port", peerctl.DefaultPort, "组网地址上保留给对端控制消息（申请、决定、回执）的 TCP 端口；全网须一致")
 	fs.Parse(os.Args[1:])
 	if err := run(o); err != nil {
 		cli.Die(program, cli.ExitFailed, err)
@@ -77,6 +82,9 @@ func run(o options) error {
 	}
 	if boot.GatewayTunnel == "" {
 		return fmt.Errorf("引导信息里没有网关隧道地址：请用网关重新生成的引导文件更新本机")
+	}
+	if o.controlPort < 1 || o.controlPort > 65535 {
+		return fmt.Errorf("--control-port 须在 1～65535")
 	}
 	listen, err := netip.ParseAddrPort(o.listen)
 	if err != nil {
@@ -124,7 +132,7 @@ func run(o options) error {
 	}
 	tn, err := tunnel.Start(tunnel.Config{CAPEM: []byte(boot.Trust.CACertPEM), CertPEM: en.CertPEM, Key: tunKey,
 		Self: ip, Overlay: overlay, Listen: listen, GatewayUnderlay: boot.GatewayTunnel,
-		TunName: o.tun, Tun: f, MTU: o.mtu, Logger: log})
+		TunName: o.tun, Tun: f, MTU: o.mtu, ControlPort: uint16(o.controlPort), Logger: log})
 	if err != nil {
 		f.Close()
 		return err
@@ -138,110 +146,22 @@ func run(o options) error {
 	}
 	defer os.Remove(pidFile)
 
-	st := &endpoint.Status{Gateway: "unreachable", Peers: []endpoint.PeerStatus{}}
-	since := map[string]endpoint.PeerStatus{}
-	var view *endpoint.View
-
-	// apply 从本机落盘的、重新验证过的对象算出规则并交给数据面。出错时规则为空（拒绝一切）。
-	apply := func() {
-		v, err := endpoint.LoadView(o.dir, en, time.Now())
-		if err != nil {
-			log.Warn("载入规则时有问题", "error", err)
-		}
-		peers := make([]netip.Addr, 0, len(v.Peers))
-		for _, p := range v.Peers {
-			peers = append(peers, p.IP)
-		}
-		conv := func(rs []endpoint.Rule) []tunnel.Rule {
-			out := make([]tunnel.Rule, 0, len(rs))
-			for _, r := range rs {
-				out = append(out, tunnel.Rule{Peer: r.Peer, Proto: r.Proto, Port: r.Port})
-			}
-			return out
-		}
-		if err := tn.SetRules(peers, conv(v.In), conv(v.Out)); err != nil {
-			log.Error("下发规则失败，保持原规则", "error", err)
-			return
-		}
-		view = v
+	book, err := grants.Open(ctx, filepath.Join(o.dir, "grants.db"), authKey, time.Now)
+	if err != nil {
+		return err
 	}
-	// 同步在自己的协程里做：网关不可达时一次同步要等到超时，不能让它拖住路径探测与规则下发。
-	// 结果经 synced 交回主循环；主循环是唯一改动 st 与规则的地方。
-	synced := make(chan error, 1)
-	syncBusy := false
-	startSync := func() {
-		if syncBusy {
-			return
-		}
-		syncBusy = true
-		go func() {
-			sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			synced <- endpoint.Sync(sctx, o.dir, en, authKey, gw, time.Now())
-		}()
+	defer book.Close()
+	ln, err := hostnet.ListenTCPOnDevice(ctx, o.tun, netip.AddrPortFrom(ip, uint16(o.controlPort)))
+	if err != nil {
+		return fmt.Errorf("监听对端控制端口失败：%w", err)
 	}
-	onSynced := func(err error) {
-		syncBusy = false
-		if err != nil {
-			st.LastSyncError = err.Error()
-			if len(st.LastSyncError) > 200 {
-				st.LastSyncError = st.LastSyncError[:200]
-			}
-			return
+	d := &daemon{o: o, log: log, en: en, auth: authKey, gw: gw, tn: tn, book: book, self: ip,
+		st:    &endpoint.Status{Gateway: "unreachable", Peers: []endpoint.PeerStatus{}},
+		since: map[string]endpoint.PeerStatus{}, msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
+	go func() {
+		if err := peerctl.Serve(ctx, ln, d.onPeerConn); err != nil && ctx.Err() == nil {
+			log.Error("对端控制端口停止服务", "error", err)
 		}
-		st.LastSyncOK, st.LastSyncError = time.Now().Unix(), ""
-	}
-	probe := func() {
-		now := time.Now().Unix()
-		tn.Probe(tn.GatewayVIP())
-		st.Gateway = "unreachable"
-		if tn.Path(tn.GatewayVIP()).State != tunnel.PathNone {
-			st.Gateway = "connected"
-		}
-		st.Peers = st.Peers[:0]
-		for _, p := range view.Peers {
-			tn.Probe(p.IP)
-			ps := endpoint.PeerStatus{DeviceID: p.DeviceID, IP: p.IP.String(), Path: string(tn.Path(p.IP).State), Since: now}
-			if old, ok := since[p.DeviceID]; ok && old.Path == ps.Path {
-				ps.Since = old.Since
-			} else if ok {
-				log.Info("数据路径变化", "peer", p.DeviceID, "from", old.Path, "to", ps.Path)
-			}
-			since[p.DeviceID] = ps
-			st.Peers = append(st.Peers, ps)
-		}
-		st.UpdatedAt, st.PolicyVersion = now, view.PolicyVersion
-		st.In, st.Out, st.Pending = view.In, view.Out, view.Pending
-		st.DropOutDst, st.DropOutSrc, st.DropInSrc, _ = tn.Drops()
-		if err := endpoint.SaveStatus(o.dir, st); err != nil {
-			log.Warn("写状态文件失败", "error", err)
-		}
-	}
-
-	apply() // 先用本机已有的状态起来：网关不可达时，已验证过的规则仍可用
-	probe()
-	startSync()
-	syncT, probeT := time.NewTicker(o.syncEvery), time.NewTicker(o.probeEvery)
-	defer syncT.Stop()
-	defer probeT.Stop()
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	for {
-		select {
-		case <-ctx.Done():
-			log.Info("端点服务停止；出站保护保留")
-			return nil
-		case <-syncT.C:
-			startSync()
-		case err := <-synced:
-			onSynced(err)
-			apply()
-			probe()
-		case <-hup: // 本机允许清单改动后立即生效
-			apply()
-			probe()
-		case <-probeT.C:
-			probe()
-		}
-	}
+	}()
+	return d.loop(ctx)
 }

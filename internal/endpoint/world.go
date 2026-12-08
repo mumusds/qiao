@@ -1,0 +1,150 @@
+package endpoint
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/fxamacker/cbor/v2"
+
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/freshness"
+	"github.com/mumusds/qiao/internal/grants"
+	"github.com/mumusds/qiao/internal/keystore"
+)
+
+// Loaded 是从本机落盘的签名对象重新验证后得到的当前中央状态。
+type Loaded struct {
+	World *grants.World
+	// Peers 是与本机之间有中央规则的对端（可以建立隧道、交换控制消息），按地址排序。
+	Peers []Peer
+	// PolicyVersion 是本机保存的策略版本；ProofSequence 是已接受证明的提交序号。
+	PolicyVersion, ProofSequence uint64
+	// ProofProblem 非空时说明为什么没有可用的状态证明（此时 World.ValidUntil 为零，业务全部拒绝）。
+	ProofProblem string
+}
+
+// LoadWorld 从状态目录重新验证策略、对端绑定与状态证明，给出判定所需的 World。
+//
+// 没有可用证明（缺失、过期、与内容不匹配、被隔离）时仍返回对端列表——它们之间的隧道与控制消息
+// 不依赖证明，这样拒绝与撤回通知在签名器停机时也送得出去——但 ValidUntil 为零，业务规则一条都不生效。
+// 有可用证明时，对端还必须出现在成员快照里且不在撤销名单上（POL-01、POL-07）。
+func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
+	trust := &en.Bootstrap.Trust
+	w := &grants.World{NetworkID: trust.NetworkID, Generation: trust.Generation, Self: *en.Binding, Peers: map[string]core.DeviceBinding{}}
+	out := &Loaded{World: w, Peers: []Peer{}}
+
+	polRaw, err := os.ReadFile(filepath.Join(dir, filePolicy))
+	if errors.Is(err, os.ErrNotExist) {
+		out.ProofProblem = "还没有同步到策略"
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	var pol core.PolicySnapshot
+	if err := core.Verify(polRaw, trust.NetworkID, trust.Resolver(), &pol); err != nil {
+		return out, fmt.Errorf("endpoint: 本机保存的策略验证失败: %w", err)
+	}
+	out.PolicyVersion = pol.Version
+
+	// 状态证明：整组重新验证。
+	var st *freshness.State
+	read := func(name string) []byte { b, _ := os.ReadFile(filepath.Join(dir, name)); return b }
+	if proof := read(fileProof); proof == nil {
+		out.ProofProblem = "没有状态证明（状态签名器未运行或尚未同步）"
+	} else if v, err := newVerifier(dir, en, now); err != nil {
+		out.ProofProblem = err.Error()
+	} else if st, err = v.Accept(freshness.Bundle{Proof: proof, Policy: polRaw, Membership: read(fileMembership), Revocation: read(fileRevocation)}); err != nil {
+		st = nil
+		out.ProofProblem = "状态证明不可用：" + err.Error()
+	}
+	revoked := map[string]bool{}
+	revokedFP := map[string]bool{}
+	member := map[string][]byte{}
+	if st != nil {
+		out.ProofSequence = st.Proof.Sequence
+		for _, id := range st.Revocation.RevokedDeviceIDs {
+			revoked[id] = true
+		}
+		for _, fp := range st.Revocation.RevokedCertFingerprints {
+			revokedFP[fp] = true
+		}
+		for _, m := range st.Membership.Members {
+			member[m.DeviceID] = m.BindingDigest
+		}
+		selfOK := !revoked[en.Binding.DeviceID] && !revokedFP[en.Binding.CertFingerprint] && member[en.Binding.DeviceID] != nil
+		switch {
+		case !selfOK:
+			out.ProofProblem = "本机不在成员名单里或已被撤销"
+		default:
+			w.ValidUntil = st.ValidUntil
+			if certEnd := time.Unix(en.Binding.NotAfter, 0); certEnd.Before(w.ValidUntil) {
+				w.ValidUntil = certEnd // 取证书与证明两者较早的截止（POL-05）
+			}
+		}
+	}
+
+	var peersRaw [][]byte
+	if data, err := os.ReadFile(filepath.Join(dir, filePeers)); err == nil {
+		if err := cbor.Unmarshal(data, &peersRaw); err != nil {
+			return out, fmt.Errorf("endpoint: 本机保存的对端表损坏")
+		}
+	}
+	byID := map[string]Peer{}
+	ipSeen := map[netip.Addr]bool{}
+	for _, raw := range peersRaw {
+		pb, err := verifyPeer(trust, raw, now)
+		if err != nil || pb.DeviceID == en.Binding.DeviceID {
+			continue
+		}
+		ip, err := netip.ParseAddr(pb.VirtualIP)
+		if err != nil || ipSeen[ip] || pb.VirtualIP == en.Binding.VirtualIP {
+			continue // 同一地址出现两个绑定：不采用后来的
+		}
+		if st != nil {
+			d := core.Digest(raw)
+			if revoked[pb.DeviceID] || revokedFP[pb.CertFingerprint] || !bytes.Equal(member[pb.DeviceID], d[:]) {
+				continue // 已撤销，或不是成员快照登记的那一份绑定
+			}
+		}
+		ipSeen[ip] = true
+		byID[pb.DeviceID] = Peer{DeviceID: pb.DeviceID, IP: ip, Fingerprint: core.KeyFingerprint(pb.AuthPublicKey), CertFingerprint: pb.CertFingerprint}
+		w.Peers[pb.DeviceID] = *pb
+	}
+	self := en.Binding.DeviceID
+	used := map[string]bool{}
+	for _, r := range pol.Rules {
+		if (r.Proto != "tcp" && r.Proto != "udp") || r.DstPort == 0 {
+			continue
+		}
+		if r.SrcDeviceID == self {
+			used[r.DstDeviceID] = true
+		} else if r.DstDeviceID == self {
+			used[r.SrcDeviceID] = true
+		}
+	}
+	for id := range w.Peers {
+		if !used[id] {
+			delete(w.Peers, id) // 与本机没有规则的设备不当作对端
+			continue
+		}
+		out.Peers = append(out.Peers, byID[id])
+	}
+	sort.Slice(out.Peers, func(i, j int) bool { return out.Peers[i].IP.Less(out.Peers[j].IP) })
+	w.Policy = &pol
+	return out, nil
+}
+
+// SignAck 签一份“策略版本在本机的应用结果”（GW-03）。
+func SignAck(auth *keystore.Key, network, deviceID string, version uint64, applied bool, reason string, now time.Time) ([]byte, error) {
+	if len(reason) > 200 {
+		reason = reason[:200]
+	}
+	return core.Sign(auth, core.PolicyAck{NetworkID: network, DeviceID: deviceID, PolicyVersion: version, Applied: applied, Reason: reason, IssuedAt: now.Unix()})
+}

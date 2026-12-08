@@ -2,7 +2,8 @@
 # M1-B：两条数据路径。需要 root 与已启动的实验网（make lab-up）。
 # S 管理端，G 网关（发现 + 中继），A、B、C 端点。全部用编译出的命令操作。
 #
-# 策略：A→B tcp/8080（B 本机同意）、A→B tcp/8081（B 本机未同意）、C 与谁都没有规则。
+# 策略：A→B tcp/8080（A 申请、B 批准）、A→B tcp/8081（A 申请、B 未批准）、C 与谁都没有规则。
+# 授权流程自 M1-C 起是“申请 → 批准 → 生效回执”，并需要状态签名器（在 S 上）的证明。
 # 核对（T03、T26、T32、X01、X02；GW-02、NET-01、PRIV-01）：
 #   1 直连互通；2 切断 A↔B 底层后自动经 G 中继，G 只见密文；3 恢复后自动切回直连；
 #   4 两条路径上端口判定相同；5 只停中继 / G 整机断开，分别观察；6 两条路径都断后恢复；
@@ -10,7 +11,7 @@
 #   9 套件不一致的节点握手失败；10 链接的上游包与清单一致；11 空闲内存。
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-HERE=test/integration/m1b
+LIB=test/integration/lib
 source scripts/lab/env.sh
 lab_require_root
 
@@ -99,12 +100,20 @@ start_qiaod() { # ns 名称
 }
 enroll "$A" a; enroll "$B" b; enroll "$C" c
 start_qiaod "$A" a; start_qiaod "$B" b; start_qiaod "$C" c
+ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" 2>>"$W/signer.log" >/dev/null & PIDS+=($!)
+actl() { local c="$1"; shift; in_ns "$A" "$BIN/qiaoctl" "$c" --dir "$W/a" "$@"; }
+bctl() { local c="$1"; shift; in_ns "$B" "$BIN/qiaoctl" "$c" --dir "$W/b" "$@"; }
+rowf() { python3 -c 'import json,sys
+for r in json.load(sys.stdin):
+    if r["request_id"]==sys.argv[1]: print(str(r[sys.argv[2]]).lower() if isinstance(r[sys.argv[2]],bool) else r[sys.argv[2]])' "$1" "$2" 2>/dev/null || true; }
+wait_in() { for _ in $(seq 150); do [ "$(bctl inbox --json 2>/dev/null | rowf "$1" state)" = "$2" ] && return 0; sleep 0.1; done; return 1; }   # 编号 状态
+wait_out() { for _ in $(seq 150); do [ "$(actl request --json 2>/dev/null | rowf "$1" effective)" = "$2" ] && return 0; sleep 0.1; done; return 1; } # 编号 true|false
 say "  设备：A=${VIP[a]} B=${VIP[b]} C=${VIP[c]}"
-for p in 8080 8081 8082; do ip netns exec "$B" python3 "$HERE/tcp.py" serve "${VIP[b]}" $p & PIDS+=($!); done
-ip netns exec "$A" python3 "$HERE/tcp.py" serve "${VIP[a]}" 8080 & PIDS+=($!)
+for p in 8080 8081 8082; do ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p & PIDS+=($!); done
+ip netns exec "$A" python3 "$LIB/tcp.py" serve "${VIP[a]}" 8080 & PIDS+=($!)
 sleep 0.5
 
-send() { in_ns "$1" python3 "$HERE/tcp.py" send "$2" "$3" "$4" "${5:-2}"; }  # ns 目的 端口 内容 [超时]
+send() { in_ns "$1" python3 "$LIB/tcp.py" send "$2" "$3" "$4" "${5:-2}"; }  # ns 目的 端口 内容 [超时]
 path() { in_ns "$1" "$BIN/qiaoctl" peers --dir "$W/$2" --json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin)
 print(next((p["path"] for p in d["peers"] if p["ip"]==sys.argv[1]), "absent"))' "$3" 2>/dev/null || echo "error"; }
@@ -143,13 +152,13 @@ cat >"$W/policy.json" <<JSON
 ]}
 JSON
 "${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$W/policy.json" >>"$LOG"
-pend() { in_ns "$B" "$BIN/qiaoctl" peers --dir "$W/b" --json 2>/dev/null | jget pending.0.port 2>/dev/null || true; }
-for _ in $(seq 60); do [ "$(pend)" = 8080 ] && break; sleep 0.25; done
-for _ in $(seq 60); do [ "$(path "$A" a "${VIP[b]}")" != absent ] && break; sleep 0.25; done
-[ "$(pend)" = 8080 ] && ok "策略已到 B，但入站规则在 B 本机同意之前不生效（显示为待同意）" || bad "B 的待同意列表"
-send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "B 未同意却连通" || ok "中央策略允许、B 本机未同意：不通"
-in_ns "$B" "$BIN/qiaoctl" allow --dir "$W/b" --from "${DEV[a]}" --proto tcp --port 8080
-sleep 1.5
+for _ in $(seq 100); do [ "$(path "$A" a "${VIP[b]}")" != absent ] && [ "$(actl rules --json | jget proof_valid_until)" != 0 ] && [ "$(bctl rules --json | jget proof_valid_until)" != 0 ] && break; sleep 0.25; done
+ID80="$(actl request --to "${DEV[b]}" --port 8080 --json | jget request_id)"
+ID81="$(actl request --to "${DEV[b]}" --port 8081 --json | jget request_id)"
+wait_in "$ID80" pending && wait_in "$ID81" pending && ok "策略与状态证明已到两端；A 的两条申请到达 B，等 B 在本机处理" || bad "B 的入口没有出现待处理申请"
+send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "B 未批准却连通" || ok "中央策略允许、B 本机未批准：不通"
+bctl approve --id "$ID80" --for permanent >/dev/null
+wait_out "$ID80" true || bad "A 没有收到 8080 的生效回执"
 
 say "== 1 直连"
 t="$(wait_send "$A" "${VIP[b]}" 8080 15)" && ok "A→B tcp/8080 连通（同意后 ${t}ms 内）" || bad "A→B 未连通"
@@ -166,7 +175,7 @@ verdicts() { # 标签：同一授权在当前路径上的判定
 }
 WANT="8080=通 8081=不通 8082=不通 反向8080=不通"
 V_DIRECT="$(verdicts)"
-[ "$V_DIRECT" = "$WANT" ] && ok "直连路径上的判定：$V_DIRECT（8081 策略允许但 B 未同意，8082 无规则，反向无规则）" || bad "直连路径上的判定：$V_DIRECT"
+[ "$V_DIRECT" = "$WANT" ] && ok "直连路径上的判定：$V_DIRECT（8081 策略允许但 B 未批准，8082 无规则，反向无规则）" || bad "直连路径上的判定：$V_DIRECT"
 
 say "== 2 切断 A↔B 底层直连（到 G 的路径保留）"
 block_ab
@@ -195,11 +204,11 @@ kill $FLOW 2>/dev/null || true; wait $FLOW 2>/dev/null || true
 
 say "== 4 撤回在切路后仍有效"
 block_ab; wait_path "$A" a "${VIP[b]}" relay 40 >/dev/null || true; wait_send "$A" "${VIP[b]}" 8080 20 >/dev/null || true
-in_ns "$B" "$BIN/qiaoctl" allow --dir "$W/b" --from "${DEV[a]}" --proto tcp --port 8080 --remove
-sleep 1.5
-send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "B 撤回同意后（中继路径）仍连通" || ok "B 在本机撤回同意：中继路径上新连接立即不通"
-in_ns "$B" "$BIN/qiaoctl" allow --dir "$W/b" --from "${DEV[a]}" --proto tcp --port 8080
-sleep 1.5; wait_send "$A" "${VIP[b]}" 8080 20 >/dev/null && ok "重新同意后恢复" || bad "重新同意后未恢复"
+bctl withdraw --id "$ID80" >/dev/null
+send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "B 撤回后（中继路径）仍连通" || ok "B 在本机撤回：中继路径上新连接立即不通"
+wait_out "$ID80" false && ok "撤回通知经中继路径送达 A" || bad "A 没有收到撤回通知"
+actl request --submit "$ID80" >/dev/null; wait_in "$ID80" pending; bctl approve --id "$ID80" --for permanent >/dev/null
+wait_out "$ID80" true; wait_send "$A" "${VIP[b]}" 8080 20 >/dev/null && ok "A 重新申请、B 重新批准后恢复（仍在中继路径上）" || bad "重新批准后未恢复"
 
 say "== 5a 只停中继（网关控制服务与发现仍在；A↔B 仍被切断直连）"
 kill "$GWPID"; wait "$GWPID" 2>/dev/null || true
@@ -232,7 +241,7 @@ import json,sys
 d=json.load(open(sys.argv[1])); c={x["id"]:x for x in d["checks"]}
 sys.exit(0 if c["gateway"]["status"]=="fail" and c["data-path"]["status"]=="fail" and "直连 1" in c["data-path"]["detail"] and c["enrollment"]["status"]=="pass" else 1)
 PY
-note "G 断开期间没有租约机制：已建直连会一直持续。有效租约截止后的停流属于 M1-C（POL-05）"
+note "G 断开期间设备取不到新的状态证明：已建直连持续到最近一份证明的截止时间（默认至多 15 分钟）为止，见 M1-C 的实验网脚本第 6 步"
 
 say "== 6 两条路径都断，再恢复（G 仍断开）"
 block_ab

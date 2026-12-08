@@ -150,3 +150,43 @@ func (a *Authority) Sequence() uint64 {
 	defer a.mu.Unlock()
 	return a.seq
 }
+
+// Saved 是签名器须持久保存的状态：提交序号与已提交内容的版本和摘要。
+// 重启后原样恢复；序号不得回退，否则端点会把新证明当作回退拒绝。
+type Saved struct {
+	Sequence  uint64    `cbor:"1,keyasint"`
+	Committed bool      `cbor:"2,keyasint"`
+	Versions  [3]uint64 `cbor:"3,keyasint"` // 策略、成员、撤销
+	Digests   [3][]byte `cbor:"4,keyasint"`
+}
+
+// Saved 导出当前状态。调用方须在 Commit 成功之后、Issue 之前把它落盘。
+func (a *Authority) Saved() Saved {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := Saved{Sequence: a.seq, Committed: a.committed}
+	for i, o := range []committedObj{a.policy, a.member, a.revoke} {
+		s.Versions[i] = o.version
+		s.Digests[i] = append([]byte(nil), o.digest[:]...)
+	}
+	return s
+}
+
+// Restore 载入上次保存的状态。只能在尚未提交任何内容的签名器上调用。
+func (a *Authority) Restore(s Saved) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.committed || a.seq != 0 {
+		return errors.New("freshness: 只能在全新的签名器上恢复状态")
+	}
+	objs := []*committedObj{&a.policy, &a.member, &a.revoke}
+	for i, o := range objs {
+		if s.Committed && len(s.Digests[i]) != 32 {
+			return errors.New("freshness: 保存的签名器状态损坏")
+		}
+		o.version = s.Versions[i]
+		copy(o.digest[:], s.Digests[i])
+	}
+	a.seq, a.committed = s.Sequence, s.Committed
+	return nil
+}

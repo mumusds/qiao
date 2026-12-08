@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"encoding/json"
+	"github.com/mumusds/qiao/internal/grants"
 	"os"
 	"path/filepath"
 	"time"
@@ -21,6 +22,14 @@ type PeerStatus struct {
 	Since int64  `json:"since"` // 进入当前状态的时间
 }
 
+// GrantRow 是两栏里的一行及其当前判定。
+type GrantRow struct {
+	grants.Row
+	PeerName  string `json:"peer_ip"` // 对端组网地址
+	Effective bool   `json:"effective"`
+	Reason    string `json:"reason,omitempty"` // 不放行的理由
+}
+
 // Status 是 qiaod 周期性写出的运行状态，供 qiaoctl 读取。不含秘密，不含真实地址。
 // 本机 IPC 在 M1-D 到位后由它取代。
 type Status struct {
@@ -30,9 +39,15 @@ type Status struct {
 	LastSyncOK    int64        `json:"last_sync_ok"`
 	LastSyncError string       `json:"last_sync_error,omitempty"`
 	Peers         []PeerStatus `json:"peers"`
-	In            []Rule       `json:"in"`
-	Out           []Rule       `json:"out"`
-	Pending       []Rule       `json:"pending"`
+	// 状态证明：截止时间（0 = 没有可用证明，业务全部拒绝）、提交序号、不可用的原因。
+	ProofValidUntil int64  `json:"proof_valid_until"`
+	ProofSequence   uint64 `json:"proof_sequence"`
+	ProofProblem    string `json:"proof_problem,omitempty"`
+	// 两栏：出口（本机访问别人）与入口（别人访问本机）。Effective 与 Reason 是本机此刻的真实判定。
+	Outbound []GrantRow `json:"outbound"`
+	Inbound  []GrantRow `json:"inbound"`
+	// Unfinished 非空：最近一次下发规则失败，相关范围保持阻断（POL-04）。
+	Unfinished string `json:"unfinished,omitempty"`
 	// 闸门丢弃计数：发往未获准地址的出站包、源地址不是本机的出站包、来自未获准来源的入站包。
 	DropOutDst uint64 `json:"drop_out_dst"`
 	DropOutSrc uint64 `json:"drop_out_src"`

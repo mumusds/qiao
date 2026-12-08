@@ -225,7 +225,9 @@ func TestEndpointsThroughGateway(t *testing.T) {
 	if got := recv(b.pipe, 500*time.Millisecond); got != "" {
 		t.Fatalf("无规则的 C 送达了 B: %q", got)
 	}
-	c.tun.gate.set(c.ip, []netip.Addr{b.ip}) // 模拟被攻破的 C 去掉了自己的闸门
+	// 模拟被攻破的 C 去掉了自己的闸门
+	c.tun.gate.state.Store(&gateState{self: c.ip, peers: map[netip.Addr]struct{}{b.ip: {}},
+		in: map[flowKey]struct{}{}, out: ruleKeys(c.ip, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}})})
 	c.tun.ctrl.CreateTunnel(b.ip)
 	time.Sleep(2 * time.Second)
 	if c.tun.ctrl.GetHostInfoByVpnAddr(b.ip, false) != nil {
@@ -293,29 +295,67 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 	}
 }
 
+func tcpPacket(src, dst netip.Addr, sport, dport uint16, flags byte) []byte {
+	b := make([]byte, 40)
+	b[0], b[8], b[9] = 0x45, 64, 6
+	binary.BigEndian.PutUint16(b[2:], 40)
+	s, d := src.As4(), dst.As4()
+	copy(b[12:], s[:])
+	copy(b[16:], d[:])
+	binary.BigEndian.PutUint16(b[20:], sport)
+	binary.BigEndian.PutUint16(b[22:], dport)
+	b[32], b[33] = 5<<4, flags
+	return b
+}
+
 func TestGate(t *testing.T) {
 	self, peer, other := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3"), netip.MustParseAddr("10.77.0.9")
 	g := newGate(self)
 	if g.allowOut(udpPacket(self, peer, 1, "")) || g.allowIn(udpPacket(peer, self, 1, "")) {
-		t.Fatal("空许可集放行了包")
+		t.Fatal("空规则放行了包")
 	}
-	g.set(self, []netip.Addr{peer, self})
+	// 本机可以访问 peer 的 tcp/22；peer 可以访问本机的 udp/53。
+	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}},
+		out: ruleKeys(self, []Rule{{Peer: peer, Proto: "tcp", Port: 22}, {Peer: self, Proto: "tcp", Port: 22}}),
+		in:  ruleKeys(self, []Rule{{Peer: peer, Proto: "udp", Port: 53}})})
+	const syn, synack, ack = 0x02, 0x12, 0x10
+	frag := tcpPacket(self, peer, 40000, 22, ack)
+	frag[6] = 0x20 // MF：分片
+	udpFrom := func(src, dst netip.Addr, sport, dport uint16) []byte {
+		p := udpPacket(src, dst, dport, "")
+		binary.BigEndian.PutUint16(p[20:], sport)
+		return p
+	}
+	icmp := udpPacket(self, peer, 1, "")
+	icmp[9] = 1
 	cases := []struct {
 		name string
 		out  bool
 		pkt  []byte
 		want bool
 	}{
-		{"出站到获准对端", true, udpPacket(self, peer, 1, ""), true},
-		{"出站到未获准地址", true, udpPacket(self, other, 1, ""), false},
-		{"出站伪造源", true, udpPacket(other, peer, 1, ""), false},
-		{"出站到自己", true, udpPacket(self, self, 1, ""), false},
+		{"出站：到对端的放行端口", true, tcpPacket(self, peer, 40000, 22, syn), true},
+		{"出站：到对端的其他端口", true, tcpPacket(self, peer, 40000, 23, syn), false},
+		{"出站：同端口但协议不同", true, udpFrom(self, peer, 40000, 22), false},
+		{"出站：到未获准地址", true, tcpPacket(self, other, 40000, 22, syn), false},
+		{"出站：伪造源", true, tcpPacket(other, peer, 40000, 22, syn), false},
+		{"出站：到自己", true, tcpPacket(self, self, 40000, 22, syn), false},
+		{"出站：分片", true, frag, false},
+		{"出站：ICMP", true, icmp, false},
+		{"出站：本机服务的回程", true, udpFrom(self, peer, 53, 40000), true},
+		{"出站：不是服务端口的 UDP", true, udpFrom(self, peer, 54, 40000), false},
 		{"出站 IPv6", true, append([]byte{0x60}, make([]byte, 40)...), false},
 		{"出站截断", true, []byte{0x45, 0, 0}, false},
 		{"出站头长非法", true, append([]byte{0x41}, make([]byte, 30)...), false},
-		{"入站来自获准对端", false, udpPacket(peer, self, 1, ""), true},
-		{"入站来自未获准地址", false, udpPacket(other, self, 1, ""), false},
-		{"入站目的不是本机", false, udpPacket(peer, other, 1, ""), false},
+		{"出站：TCP 头不完整", true, tcpPacket(self, peer, 40000, 22, syn)[:30], false},
+		{"入站：到本机的放行端口", false, udpFrom(peer, self, 40000, 53), true},
+		{"入站：到本机的其他端口", false, udpFrom(peer, self, 40000, 54), false},
+		{"入站：本机发起连接的回程", false, tcpPacket(peer, self, 22, 40000, synack), true},
+		{"入站：回程方向的后续数据", false, tcpPacket(peer, self, 22, 40000, ack), true},
+		{"入站：对端借服务端口向本机新建连接", false, tcpPacket(peer, self, 22, 8080, syn), false},
+		{"入站：对端访问本机 22（规则只是本机 → 对端）", false, tcpPacket(peer, self, 40000, 22, syn), false},
+		{"入站：来自未获准地址", false, udpFrom(other, self, 40000, 53), false},
+		{"入站：目的不是本机", false, udpFrom(peer, other, 40000, 53), false},
 		{"入站空包", false, nil, false},
 	}
 	for _, c := range cases {
@@ -326,6 +366,45 @@ func TestGate(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: 得到 %v", c.name, got)
 		}
+	}
+}
+
+// 收紧立即生效、放宽在规则就位之后；Block 只动闸门。
+func TestSetRulesOrderAndBlock(t *testing.T) {
+	ca := newLoopCA(t)
+	gk, gcrt := ca.issue("gateway", "10.77.0.1")
+	gwAddr := freePort(t)
+	g, err := Start(Config{Gateway: true, CAPEM: ca.pem, CertPEM: gcrt, Key: gk, Self: netip.MustParseAddr("10.77.0.1"), Overlay: overlayNet, Listen: gwAddr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Stop)
+	a := startEndpoint(t, ca, "dev-a", "10.77.0.2", gwAddr)
+	b := netip.MustParseAddr("10.77.0.3")
+	r22, r80 := Rule{Peer: b, Proto: "tcp", Port: 22}, Rule{Peer: b, Proto: "tcp", Port: 80}
+	if err := a.tun.SetRules([]netip.Addr{b}, []Rule{r22}, []Rule{r22, r80}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.tun.IsOpen(true, r22) || !a.tun.IsOpen(false, r22) || !a.tun.IsOpen(false, r80) || a.tun.IsOpen(true, r80) {
+		t.Fatal("读回的闸门状态与下发的规则不符")
+	}
+	a.tun.Block(true, r22)
+	if a.tun.IsOpen(true, r22) || !a.tun.IsOpen(false, r22) {
+		t.Fatal("Block 应当只封住指定方向的指定范围")
+	}
+	// 下一次下发不含 r80：下发后只剩 out r22。
+	if err := a.tun.SetRules([]netip.Addr{b}, nil, []Rule{r22}); err != nil {
+		t.Fatal(err)
+	}
+	if a.tun.IsOpen(false, r80) || a.tun.IsOpen(true, r22) || !a.tun.IsOpen(false, r22) {
+		t.Fatal("收紧后的闸门状态不对")
+	}
+	// 对端从许可集里移除：一切关闭。
+	if err := a.tun.SetRules(nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.tun.IsOpen(false, r22) {
+		t.Fatal("清空规则后仍放行")
 	}
 }
 

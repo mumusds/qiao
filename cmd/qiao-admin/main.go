@@ -10,15 +10,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mumusds/qiao/internal/admin"
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/freshness"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/version"
@@ -33,9 +37,12 @@ const usage = `用法：qiao-admin <命令> [选项]
   approve   核对设备指纹后签发，并把结果交给网关
   reject    拒绝一条入网申请
   devices   列出签发登记簿
-  revoke    撤销一台设备（登记簿内；撤销对象的发布在后续里程碑）
+  revoke    撤销一台设备：登记簿与签名的撤销状态同时更新，由状态签名器随下一份证明发布
   gateway-cert  为网关的隧道公钥签发证书（--pub 文件 --out 文件）
   policy        签署并发布策略（--file 规则文件）；不带 --file 时显示当前策略
+  signer        状态签名器（常驻）：周期性为当前“策略 + 成员 + 撤销”签发短期证明并交给网关。
+                它停止后，全网业务访问在最近一份证明的截止时间停止。
+                --lifetime 证明寿命（默认 15m，上限 15m）  --interval 签发间隔（默认寿命的三分之一）
 
 公共选项：--dir 状态目录  --unlock-file 解锁秘密文件  --unlock-local 把秘密存在状态目录内
 `
@@ -149,9 +156,15 @@ func main() {
 			if err := gw.PublishPolicy(ctx, a, raw); err != nil {
 				return fmt.Errorf("策略第 %d 版已签署并保存在本地，但交给网关失败（可原样重试）：%w", ver, err)
 			}
-			fmt.Printf("策略第 %d 版已发布，共 %d 条规则。入站规则还需目的设备在本机同意后才生效。\n", ver, len(pf.Rules))
+			fmt.Printf("策略第 %d 版已签署并交给网关，共 %d 条规则。\n状态签名器（qiao-admin signer）为它签发证明后设备才会采用；之后由来源设备申请、目的设备批准，访问才生效。\n", ver, len(pf.Rules))
 			return nil
 		})
+	case "signer":
+		life := fs.Duration("lifetime", freshness.DefaultMaxProofLifetime, "每份证明的寿命（POL-05；不超过 15 分钟）")
+		every := fs.Duration("interval", 0, "签发间隔；0 表示寿命的三分之一")
+		once := fs.Bool("once", false, "签发并推送一次后退出")
+		fs.Parse(args)
+		err = cmdSigner(ctx, c, *life, *every, *once)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
@@ -295,7 +308,114 @@ func showPolicy(ctx context.Context, a *admin.Admin) error {
 	}
 	fmt.Printf("策略第 %d 版，%d 条规则：\n", p.Version, len(p.Rules))
 	for _, r := range p.Rules {
-		fmt.Printf("  %s → %s  %s/%d\n", r.SrcDeviceID, r.DstDeviceID, r.Proto, r.DstPort)
+		fmt.Printf("  %s  %s → %s  %s/%d  上限 %s  授权世代 %d\n", r.RuleID, r.SrcDeviceID, r.DstDeviceID, r.Proto, r.DstPort, maxText(r.MaxSeconds), r.GrantGeneration)
 	}
 	return nil
+}
+
+func maxText(sec uint64) string {
+	if sec == 0 {
+		return "永久"
+	}
+	return (time.Duration(sec) * time.Second).String()
+}
+
+// cmdSigner 是状态签名器的常驻模式（POL-05）。它只加载 freshness 密钥，不加载签发与策略密钥；
+// 每一轮从登记簿读出当前三份对象、重新验签、提交并签发一份全网证明，交给网关转发。
+// 网关不需要信任它的上传：每份对象自带签名，网关与设备各自验证。
+// 读不到权威状态时不签——这就是“停止续租”，设备会在上一份证明的截止时间停止业务访问。
+func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bool) error {
+	if life <= 0 || life > freshness.DefaultMaxProofLifetime {
+		return fmt.Errorf("--lifetime 须在 0 与 %s 之间", freshness.DefaultMaxProofLifetime)
+	}
+	if every <= 0 {
+		every = life / 3
+	}
+	if every >= life {
+		return errors.New("--interval 须小于 --lifetime，否则证明会在续签之前到期")
+	}
+	// 签名器不得与网关同机：网关被控时不应同时拿到签发新鲜度证明的能力（部署参数“状态签名器承载点”）。
+	if _, err := os.Stat(filepath.Join(cli.DefaultGatewayDir, "gateway.json")); err == nil {
+		return errors.New("本机装有网关（" + cli.DefaultGatewayDir + "）：状态签名器必须运行在网关以外的主机上")
+	}
+	secret, _, err := cli.Unlock(*c.dir, *c.unlockFile, false)
+	if err != nil {
+		return err
+	}
+	sg, err := admin.OpenSigner(ctx, *c.dir, secret, time.Now, freshness.DefaultMaxProofLifetime)
+	if err != nil {
+		return err
+	}
+	defer sg.Close()
+	saved := filepath.Join(*c.dir, "gateway.json")
+	src := saved
+	if *c.bootstrap != "" {
+		src = *c.bootstrap
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("需要网关引导文件（--bootstrap）：%w", err)
+	}
+	boot, err := core.ParseBootstrap(data)
+	if err != nil {
+		return err
+	}
+	if boot.Trust.Fingerprint() != sg.Trust.Fingerprint() {
+		return errors.New("引导文件属于另一个网络（信任根指纹不同）")
+	}
+	gw, err := control.NewClient(boot.GatewayURL, boot.GatewayPin)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	round := func() error {
+		b, err := sg.Issue(ctx, life)
+		if err != nil {
+			return fmt.Errorf("未签发：%w", err)
+		}
+		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := gw.PushState(pctx, control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation}); err != nil {
+			return fmt.Errorf("已签发，但交给网关失败：%w", err)
+		}
+		return nil
+	}
+	if once {
+		return round()
+	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	log.Info("状态签名器已启动", "network", sg.Trust.NetworkID, "lifetime", life.String(), "interval", every.String())
+	// 按周期续签；另外每两秒看一眼登记簿，状态变了（新策略、撤销）就立刻签发，不等周期。
+	poll := time.NewTicker(2 * time.Second)
+	defer poll.Stop()
+	var lastKey string
+	var lastOK time.Time
+	for {
+		key, kerr := sg.StateKey(ctx)
+		if kerr != nil {
+			log.Warn("读不到登记簿：不签发", "error", kerr)
+		} else if key != lastKey || time.Since(lastOK) >= every {
+			if err := round(); err != nil {
+				if ctx.Err() == nil {
+					log.Warn("本轮证明没有送达", "error", err)
+				}
+				lastOK = time.Now().Add(-every + 2*time.Second) // 失败后下一次轮询就重试
+				if errors.Is(err, admin.ErrNoState) {
+					lastKey = key
+				}
+			} else {
+				if key != lastKey {
+					log.Info("已为新的权威状态签发证明")
+				}
+				lastKey, lastOK = key, time.Now()
+			}
+		}
+		select {
+		case <-ctx.Done():
+			log.Info("状态签名器停止：设备将在最近一份证明的截止时间停止业务访问")
+			return nil
+		case <-poll.C:
+		}
+	}
 }

@@ -63,7 +63,7 @@ create table devices(
 create unique index devices_active_ip on devices(virtual_ip) where state = 'active';
 -- 出现过的全部公钥，永不删除：撤销的设备不能带着旧密钥回来，一把密钥不能属于两台设备或两种用途。
 create table used_keys(pubkey blob primary key, device_id text not null) strict;
-`}, {Version: 2, SQL: migrationsV2}}
+`}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {
@@ -344,13 +344,14 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 			}
 		}
 		out = &Issued{DeviceID: deviceID, Binding: raw, CertPEM: pem}
-		return nil
+		_, _, err = a.signState(ctx, tx, nil) // 成员变了：同一事务里更新成员快照与策略
+		return err
 	})
 	return out, err
 }
 
 // Revoke 撤销一台活跃设备并释放地址。它的 device_id 与公钥留在已用集合里。
-// 撤销状态对象的签发与下发属于 M1-C / M2-A；这里只维护登记簿。
+// 撤销状态、成员快照与策略在同一事务里重签；由状态签名器随下一份证明下发。
 func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
 	return a.db.Update(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `update devices set state='revoked', revoked_at=? where device_id=? and state='active'`, a.now().Unix(), deviceID)
@@ -360,7 +361,8 @@ func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return identity.ErrUnknownDevice
 		}
-		return nil
+		_, _, err = a.signState(ctx, tx, nil) // 同一事务里更新成员、撤销与策略
+		return err
 	})
 }
 

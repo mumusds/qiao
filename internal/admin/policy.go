@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"sort"
 	"time"
 
 	"github.com/mumusds/qiao/internal/core"
@@ -107,6 +106,8 @@ type PolicyRule struct {
 	Dst   string `json:"dst"`
 	Proto string `json:"proto"`
 	Port  int    `json:"port"`
+	// Max 是这条规则下单次批准的最长时长（如 1h、8h、24h、30m）；空或 permanent 表示不设上限（UX-06）。
+	Max string `json:"max,omitempty"`
 }
 
 // PolicyFile 是 qiao-admin policy publish 读取的文件。
@@ -172,41 +173,21 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 			continue
 		}
 		seen[id] = true
-		rules = append(rules, core.Rule{RuleID: id, GrantGeneration: 1, SrcDeviceID: src, DstDeviceID: dst, Proto: r.Proto, DstPort: uint16(r.Port)})
+		maxSec, ok := map[string]uint64{"": 0, "permanent": 0}[r.Max]
+		if !ok {
+			// 中央上限只会把批准截短，所以除常用的 1h、8h、24h 外也接受任意不短于一秒的时长（如 30m、90s）。
+			d, perr := time.ParseDuration(r.Max)
+			if perr != nil || d < time.Second || d%time.Second != 0 {
+				return nil, 0, fmt.Errorf("%w: 第 %d 条的 max 须为 permanent 或整秒的时长（如 1h、8h、24h、30m）", ErrPolicy, i+1)
+			}
+			maxSec = uint64(d / time.Second)
+		}
+		rules = append(rules, core.Rule{RuleID: id, SrcDeviceID: src, DstDeviceID: dst, Proto: r.Proto, DstPort: uint16(r.Port), MaxSeconds: maxSec})
 	}
-	sort.Slice(rules, func(i, j int) bool { return rules[i].RuleID < rules[j].RuleID })
-
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
-		var curVer uint64
-		var cur []byte
-		qerr := tx.QueryRowContext(ctx, `select version, raw from policies order by version desc limit 1`).Scan(&curVer, &cur)
-		if qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
-			return qerr
-		}
-		var parent []byte
-		if cur != nil {
-			var p core.PolicySnapshot
-			if err := core.Verify(cur, a.Trust.NetworkID, a.Trust.Resolver(), &p); err != nil {
-				return fmt.Errorf("admin: 本地保存的当前策略验证失败: %w", err)
-			}
-			if rulesEqual(p.Rules, rules) {
-				raw, version = cur, curVer
-				return nil
-			}
-			d := core.Digest(cur)
-			parent = d[:]
-		}
-		snap := core.PolicySnapshot{StateHeader: core.StateHeader{NetworkID: a.Trust.NetworkID, Generation: a.Trust.Generation,
-			Version: curVer + 1, ParentDigest: parent, IssuedAt: a.now().Unix()}, Rules: rules}
-		signed, err := core.Sign(a.policy, snap)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `insert into policies(version, raw, created_at) values(?,?,?)`, snap.Version, signed, a.now().Unix()); err != nil {
-			return err
-		}
-		raw, version = signed, snap.Version
-		return nil
+		var err error
+		raw, version, err = a.signState(ctx, tx, &rules)
+		return err
 	})
 	return raw, version, err
 }

@@ -1,0 +1,1129 @@
+package grants
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/store"
+)
+
+// 本文件是授权状态机（UX-02～UX-07、POL-01～POL-04、CL-03）。
+//
+// 一台设备同时是别人的访问来源（出口，outbound）和别人的访问目的（入口，inbound）。
+// 两张表各自保存本机见过的、验证过的签名对象原文与由它们推出的状态；状态只是索引，
+// 每次判定都回到原文与当前的中央状态重新核对（judge）。
+//
+// 不变式：
+//   - 默认拒绝。judge 的任何一项不成立都是拒绝。
+//   - 目的端是执行点。入口行只有 state=approved 才可能放行；拒绝、撤回对该修订是终态，
+//     想再次获准必须由源端提交新的修订，再由目的端重新批准。
+//   - 来自对端的决定与回执只在 Seq 高于本行已见值时才被采用，所以迟到、重放的旧批准不能恢复权限。
+//   - 批准的起点与绝对截止在第一次批准时确定，之后任何重送、重启、续租都不改它（UX-06）。
+//   - 拒绝或撤回与它的待发通知在同一个事务里落盘（POL-04）。
+
+// Migrations 是授权库的模式。
+var Migrations = []store.Migration{{Version: 1, SQL: `
+CREATE TABLE outbound (
+  request_id TEXT PRIMARY KEY,
+  revision   INTEGER NOT NULL,
+  peer       TEXT NOT NULL,
+  proto      TEXT NOT NULL,
+  port       INTEGER NOT NULL,
+  seconds    INTEGER NOT NULL,
+  rule_id    TEXT NOT NULL DEFAULT '',
+  grant_gen  INTEGER NOT NULL DEFAULT 0,
+  state      TEXT NOT NULL,
+  seq        INTEGER NOT NULL DEFAULT 0,
+  not_before INTEGER NOT NULL DEFAULT 0,
+  not_after  INTEGER NOT NULL DEFAULT 0,
+  expires    INTEGER NOT NULL DEFAULT 0,
+  request_raw BLOB,
+  notice_raw  BLOB,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE TABLE inbound (
+  request_id TEXT PRIMARY KEY,
+  revision   INTEGER NOT NULL,
+  peer       TEXT NOT NULL,
+  proto      TEXT NOT NULL,
+  port       INTEGER NOT NULL,
+  seconds    INTEGER NOT NULL,
+  rule_id    TEXT NOT NULL,
+  grant_gen  INTEGER NOT NULL,
+  state      TEXT NOT NULL,
+  seq        INTEGER NOT NULL DEFAULT 0,
+  not_before INTEGER NOT NULL DEFAULT 0,
+  not_after  INTEGER NOT NULL DEFAULT 0,
+  expires    INTEGER NOT NULL,
+  applied    INTEGER NOT NULL DEFAULT 0,
+  request_raw BLOB NOT NULL,
+  notice_raw  BLOB,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE TABLE outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  peer TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  kind INTEGER NOT NULL,
+  raw BLOB NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE (peer, request_id)
+);
+CREATE TABLE meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+CREATE TABLE intents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  args TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  result TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL
+);
+`}}
+
+// 行状态。
+const (
+	StDraft     = "draft"     // 出口：只在本机，尚未发出
+	StRequested = "requested" // 出口：已发出，等目的端决定
+	StAllowed   = "allowed"   // 出口：已验证目的端的生效回执
+	StPending   = "pending"   // 入口：等本机决定
+	StApproved  = "approved"  // 入口：本机已批准
+	StDenied    = "denied"
+	StWithdrawn = "withdrawn"
+	StCancelled = "cancelled" // 源端取消
+	StExpired   = "expired"
+)
+
+// 对端消息的种类。发送方自报，只用来选解析类型；真正的类型以签名头部为准。
+const (
+	KindRequest  = 1
+	KindDecision = 2
+	KindReceipt  = 3
+)
+
+// 默认值（UX-06）。
+const (
+	DefaultPendingTTL = 24 * time.Hour // 待处理申请的截止
+	DefaultSeconds    = 8 * 3600
+	clockSkew         = 30 * time.Second
+)
+
+var (
+	ErrNotFound   = errors.New("grants: 没有这条记录")
+	ErrState      = errors.New("grants: 当前状态不允许这个操作")
+	ErrNoRule     = errors.New("grants: 中央策略没有覆盖这次访问的规则")
+	ErrNoPeer     = errors.New("grants: 对端身份未知或无效")
+	ErrNotForMe   = errors.New("grants: 对象不是发给本机的，或签名者与内容不符")
+	ErrStale      = errors.New("grants: 对象已过期或是旧版本")
+	ErrDuration   = errors.New("grants: 时长须为 1h、8h、24h 或 permanent，且不超过申请与中央上限")
+	ErrMismatch   = errors.New("grants: 对象与本机记录的申请不一致")
+	ErrNotFresh   = errors.New("grants: 没有有效的中央状态证明")
+	ErrBadRequest = errors.New("grants: 参数不合法")
+)
+
+// World 是判定所依据的、已经验证过的当前中央状态。由调用方（internal/endpoint）
+// 从本机落盘的签名对象重新验证后给出；本包不读文件、不联网。
+type World struct {
+	NetworkID  string
+	Generation uint64
+	Self       core.DeviceBinding
+	Peers      map[string]core.DeviceBinding // 已由签发密钥验证、未撤销、在有效期内
+	Policy     *core.PolicySnapshot          // nil：还没有策略
+	// ValidUntil 是“状态证明与本机证书”两者较早的截止时刻。零值表示没有可用的证明：一律拒绝。
+	ValidUntil time.Time
+}
+
+func (w *World) rule(src, dst, proto string, port uint16) *core.Rule {
+	if w.Policy == nil {
+		return nil
+	}
+	for i := range w.Policy.Rules {
+		r := &w.Policy.Rules[i]
+		if r.SrcDeviceID == src && r.DstDeviceID == dst && r.Proto == proto && r.DstPort == port {
+			return r
+		}
+	}
+	return nil
+}
+
+func (w *World) policyVersion() uint64 {
+	if w.Policy == nil {
+		return 0
+	}
+	return w.Policy.Version
+}
+
+// peerKeys 只信任该对端绑定里的授权公钥。
+func (w *World) peerKeys(id string) core.KeyResolver {
+	b, ok := w.Peers[id]
+	return func(keyID []byte) (core.TrustedKey, bool) {
+		if !ok || len(b.AuthPublicKey) == 0 {
+			return core.TrustedKey{}, false
+		}
+		if string(core.KeyID(core.PurposeDeviceAuth, b.AuthPublicKey)) != string(keyID) {
+			return core.TrustedKey{}, false
+		}
+		return core.TrustedKey{Public: b.AuthPublicKey, Purpose: core.PurposeDeviceAuth}, true
+	}
+}
+
+// Row 是出口或入口的一行。
+type Row struct {
+	RequestID string `json:"request_id"`
+	Revision  uint64 `json:"revision"`
+	Peer      string `json:"peer"` // 对端设备编号
+	Proto     string `json:"proto"`
+	Port      uint16 `json:"port"`
+	Seconds   uint64 `json:"seconds"` // 申请的时长；0 = 永久
+	RuleID    string `json:"rule_id"`
+	GrantGen  uint64 `json:"grant_generation"`
+	State     string `json:"state"`
+	Seq       uint64 `json:"seq"`
+	NotBefore int64  `json:"not_before"`
+	NotAfter  int64  `json:"not_after"` // 0 = 永久
+	Expires   int64  `json:"expires"`   // 待处理截止
+	Applied   bool   `json:"applied"`   // 入口：批准已在本机数据面生效并签了回执
+	Created   int64  `json:"created"`
+	Updated   int64  `json:"updated"`
+
+	requestRaw, noticeRaw []byte
+}
+
+// Book 是一台设备的授权库。
+type Book struct {
+	db     *store.DB
+	signer core.Signer // 本机授权密钥；只读打开时为 nil
+	now    func() time.Time
+
+	mu sync.Mutex
+	// synced 记录本次运行中已与目的端核对过的出口行。重启或与对端的路径断开后清空：
+	// 重新连上以后，先同步对端的最新决定，再恢复出站（POL-04）。
+	synced map[string]bool
+}
+
+// Open 打开授权库。signer 为 nil 时只能读和提交本机操作意图（给 qiaoctl 用）。
+func Open(ctx context.Context, path string, signer core.Signer, now func() time.Time) (*Book, error) {
+	if signer != nil && signer.Purpose() != core.PurposeDeviceAuth {
+		return nil, errors.New("grants: 需要授权签名密钥")
+	}
+	db, err := store.Open(ctx, path, Migrations)
+	if err != nil {
+		return nil, err
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &Book{db: db, signer: signer, now: now, synced: map[string]bool{}}, nil
+}
+
+func (b *Book) Close() error { return b.db.Close() }
+
+const rowCols = `request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, seq, not_before, not_after, expires, created, updated, request_raw, notice_raw`
+
+func scanRow(sc interface{ Scan(...any) error }, r *Row, applied *int) error {
+	dst := []any{&r.RequestID, &r.Revision, &r.Peer, &r.Proto, &r.Port, &r.Seconds, &r.RuleID, &r.GrantGen, &r.State, &r.Seq,
+		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw}
+	if applied != nil {
+		dst = append(dst, applied)
+	}
+	return sc.Scan(dst...)
+}
+
+func getRow(tx *sql.Tx, table, id string) (*Row, error) {
+	r := &Row{}
+	var err error
+	if table == "inbound" {
+		var ap int
+		err = scanRow(tx.QueryRow(`SELECT `+rowCols+`, applied FROM inbound WHERE request_id = ?`, id), r, &ap)
+		r.Applied = ap != 0
+	} else {
+		err = scanRow(tx.QueryRow(`SELECT `+rowCols+` FROM outbound WHERE request_id = ?`, id), r, nil)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return r, err
+}
+
+func listRows(tx *sql.Tx, table string) ([]Row, error) {
+	q := `SELECT ` + rowCols
+	if table == "inbound" {
+		q += `, applied`
+	}
+	rows, err := tx.Query(q + ` FROM ` + table + ` ORDER BY created, request_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Row{}
+	for rows.Next() {
+		var r Row
+		if table == "inbound" {
+			var ap int
+			if err := scanRow(rows, &r, &ap); err != nil {
+				return nil, err
+			}
+			r.Applied = ap != 0
+		} else if err := scanRow(rows, &r, nil); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Outbound 与 Inbound 列出两栏。
+func (b *Book) Outbound(ctx context.Context) (out []Row, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error { out, err = listRows(tx, "outbound"); return err })
+	return
+}
+
+func (b *Book) Inbound(ctx context.Context) (out []Row, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error { out, err = listRows(tx, "inbound"); return err })
+	return
+}
+
+func newID() string {
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		panic(err)
+	}
+	return "req-" + hex.EncodeToString(raw[:])
+}
+
+func validSeconds(s uint64) bool {
+	return s == 0 || s == 3600 || s == 8*3600 || s == 24*3600
+}
+
+func enqueue(tx *sql.Tx, peer, id string, kind int, raw []byte, now int64) error {
+	_, err := tx.Exec(`INSERT INTO outbox (peer, request_id, kind, raw, created) VALUES (?,?,?,?,?)
+		ON CONFLICT (peer, request_id) DO UPDATE SET kind = excluded.kind, raw = excluded.raw, created = excluded.created`,
+		peer, id, kind, raw, now)
+	return err
+}
+
+// ---------- 出口（本机是访问来源）----------
+
+// Draft 新建一条草稿。草稿只在本机，不发给任何人（T27）。
+func (b *Book) Draft(ctx context.Context, peer, proto string, port uint16, seconds uint64) (string, error) {
+	if peer == "" || (proto != "tcp" && proto != "udp") || port == 0 || !validSeconds(seconds) {
+		return "", ErrBadRequest
+	}
+	id, now := newID(), b.now().Unix()
+	err := b.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO outbound (request_id, revision, peer, proto, port, seconds, state, created, updated)
+			VALUES (?,0,?,?,?,?,?,?,?)`, id, peer, proto, port, seconds, StDraft, now, now)
+		return err
+	})
+	return id, err
+}
+
+// Edit 修改一条出口记录的端口或时长。已发出的记录被改回草稿：原来的许可立即不再使用，
+// 需要重新 Submit 并由目的端重新批准（扩权须重审，T28）。
+func (b *Book) Edit(ctx context.Context, id, proto string, port uint16, seconds uint64) error {
+	if (proto != "tcp" && proto != "udp") || port == 0 || !validSeconds(seconds) {
+		return ErrBadRequest
+	}
+	b.mu.Lock()
+	delete(b.synced, id)
+	b.mu.Unlock()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "outbound", id)
+		if err != nil {
+			return err
+		}
+		if r.State == StCancelled {
+			return ErrState
+		}
+		_, err = tx.Exec(`UPDATE outbound SET proto=?, port=?, seconds=?, state=?, not_before=0, not_after=0, notice_raw=NULL, updated=?
+			WHERE request_id=?`, proto, port, seconds, StDraft, b.now().Unix(), id)
+		return err
+	})
+}
+
+// Submit 把草稿（或被拒、过期、撤回后的记录）签成新的修订并放进待发队列。
+// 中央策略里没有覆盖它的规则时拒绝（“待中央处理”）。
+func (b *Book) Submit(ctx context.Context, w *World, id string) error {
+	if b.signer == nil {
+		return ErrState
+	}
+	now := b.now()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "outbound", id)
+		if err != nil {
+			return err
+		}
+		if r.State == StCancelled {
+			return ErrState
+		}
+		if _, ok := w.Peers[r.Peer]; !ok {
+			return ErrNoPeer
+		}
+		rule := w.rule(w.Self.DeviceID, r.Peer, r.Proto, r.Port)
+		if rule == nil {
+			return ErrNoRule
+		}
+		req := core.AccessRequest{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision + 1,
+			SrcDeviceID: w.Self.DeviceID, DstDeviceID: r.Peer, Proto: r.Proto, Port: r.Port, Seconds: r.Seconds,
+			RuleID: rule.RuleID, GrantGeneration: rule.GrantGeneration, IssuedAt: now.Unix(), ExpiresAt: now.Add(DefaultPendingTTL).Unix()}
+		raw, err := core.Sign(b.signer, req)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE outbound SET revision=?, rule_id=?, grant_gen=?, state=?, not_before=0, not_after=0, expires=?,
+			request_raw=?, notice_raw=NULL, updated=? WHERE request_id=?`,
+			req.Revision, rule.RuleID, rule.GrantGeneration, StRequested, req.ExpiresAt, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		return enqueue(tx, r.Peer, id, KindRequest, raw, now.Unix())
+	})
+}
+
+// Cancel 取消一条出口记录。草稿直接删除；已发出的签一份“已取消”的修订通知目的端，
+// 本机立即不再使用这条许可（不等对端确认）。
+func (b *Book) Cancel(ctx context.Context, w *World, id string) error {
+	b.mu.Lock()
+	delete(b.synced, id)
+	b.mu.Unlock()
+	now := b.now()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "outbound", id)
+		if err != nil {
+			return err
+		}
+		if r.State == StDraft && r.Revision == 0 {
+			_, err := tx.Exec(`DELETE FROM outbound WHERE request_id=?`, id)
+			return err
+		}
+		if r.State == StCancelled {
+			return nil
+		}
+		if b.signer == nil {
+			return ErrState
+		}
+		req := core.AccessRequest{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision + 1,
+			SrcDeviceID: w.Self.DeviceID, DstDeviceID: r.Peer, Proto: r.Proto, Port: r.Port, Seconds: r.Seconds,
+			RuleID: orDash(r.RuleID), GrantGeneration: max(r.GrantGen, 1), IssuedAt: now.Unix(), ExpiresAt: now.Add(DefaultPendingTTL).Unix(), Cancelled: true}
+		raw, err := core.Sign(b.signer, req)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE outbound SET revision=?, state=?, request_raw=?, updated=? WHERE request_id=?`,
+			req.Revision, StCancelled, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		return enqueue(tx, r.Peer, id, KindRequest, raw, now.Unix())
+	})
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// ---------- 入口（本机是访问目的）----------
+
+func (b *Book) nextSeq(tx *sql.Tx) (uint64, error) {
+	if _, err := tx.Exec(`INSERT INTO meta (k, v) VALUES ('seq', 1) ON CONFLICT (k) DO UPDATE SET v = v + 1`); err != nil {
+		return 0, err
+	}
+	var v uint64
+	err := tx.QueryRow(`SELECT v FROM meta WHERE k = 'seq'`).Scan(&v)
+	return v, err
+}
+
+// Approve 批准一条待处理的入口申请。seconds 是本机愿意给的时长（0 = 永久）；
+// 实际截止取“申请的时长、本机选择、中央上限”三者中最短的，从现在起算，此后不再改变。
+// 返回后规则尚未生效：调用方把 Effective 的结果写进数据面并读回，再调用 MarkApplied 签回执。
+func (b *Book) Approve(ctx context.Context, w *World, id string, seconds uint64) error {
+	if b.signer == nil {
+		return ErrState
+	}
+	if !validSeconds(seconds) {
+		return ErrDuration
+	}
+	now := b.now()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "inbound", id)
+		if err != nil {
+			return err
+		}
+		if r.State == StApproved {
+			return nil // 重复批准不重置起点与截止
+		}
+		if r.State != StPending {
+			return ErrState // 拒绝、撤回、取消、过期之后，须由源端提交新的修订
+		}
+		if now.Unix() >= r.Expires {
+			return ErrStale // 申请已过待处理截止：不批准；Sweep 会把它标为过期
+		}
+		if ok, why := judgeCentral(w, r.Peer, w.Self.DeviceID, r, now); !ok {
+			return fmt.Errorf("%w：%s", ErrState, why)
+		}
+		rule := w.rule(r.Peer, w.Self.DeviceID, r.Proto, r.Port)
+		life := minDuration(r.Seconds, seconds, rule.MaxSeconds)
+		notAfter := int64(0)
+		if life != 0 {
+			notAfter = now.Unix() + int64(life)
+		}
+		seq, err := b.nextSeq(tx)
+		if err != nil {
+			return err
+		}
+		d := core.Decision{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision,
+			SrcDeviceID: r.Peer, DstDeviceID: w.Self.DeviceID, Proto: r.Proto, Port: r.Port, Action: core.ActionApprove, Seq: seq,
+			NotBefore: now.Unix(), NotAfter: notAfter, RuleID: r.RuleID, GrantGeneration: r.GrantGen,
+			PolicyVersion: w.policyVersion(), IssuedAt: now.Unix()}
+		raw, err := core.Sign(b.signer, d)
+		if err != nil {
+			return err
+		}
+		// 批准决定先落盘（applied=0，等同“待放行”）；回执在生效之后才签。
+		_, err = tx.Exec(`UPDATE inbound SET state=?, seq=?, not_before=?, not_after=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
+			StApproved, seq, d.NotBefore, d.NotAfter, raw, now.Unix(), id)
+		return err
+	})
+}
+
+// minDuration 取若干时长中最短的；0 表示不限。全为 0 时返回 0（永久）。
+func minDuration(vals ...uint64) uint64 {
+	var m uint64
+	for _, v := range vals {
+		if v != 0 && (m == 0 || v < m) {
+			m = v
+		}
+	}
+	return m
+}
+
+// MarkApplied 在批准确实写进数据面并读回核实之后调用：签发生效回执并放进待发队列。
+// 只对仍处于“已批准、未签回执”的行生效；其间若已被拒绝或撤回，什么也不做。
+func (b *Book) MarkApplied(ctx context.Context, w *World, id string) error {
+	if b.signer == nil {
+		return ErrState
+	}
+	now := b.now()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "inbound", id)
+		if err != nil {
+			return err
+		}
+		if r.State != StApproved || r.Applied {
+			return nil
+		}
+		peer, ok := w.Peers[r.Peer]
+		if !ok {
+			return ErrNoPeer
+		}
+		rc := core.Receipt{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision,
+			SrcDeviceID: r.Peer, DstDeviceID: w.Self.DeviceID, SrcIP: peer.VirtualIP, DstIP: w.Self.VirtualIP,
+			Proto: r.Proto, Port: r.Port, Seq: r.Seq, NotBefore: r.NotBefore, NotAfter: r.NotAfter,
+			RuleID: r.RuleID, GrantGeneration: r.GrantGen, PolicyVersion: w.policyVersion(), IssuedAt: now.Unix()}
+		raw, err := core.Sign(b.signer, rc)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE inbound SET applied=1, notice_raw=?, updated=? WHERE request_id=?`, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		return enqueue(tx, r.Peer, id, KindReceipt, raw, now.Unix())
+	})
+}
+
+// Refuse 拒绝（尚未批准）或撤回（已批准）一条入口申请。调用方必须在调用之前先在数据面封住该范围；
+// 这里在同一个事务里落盘拒绝与待发通知。不依赖网关或对端的任何回应。
+func (b *Book) Refuse(ctx context.Context, w *World, id string) error {
+	if b.signer == nil {
+		return ErrState
+	}
+	now := b.now()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "inbound", id)
+		if err != nil {
+			return err
+		}
+		action, state := core.ActionDeny, StDenied
+		switch r.State {
+		case StApproved:
+			action, state = core.ActionWithdraw, StWithdrawn
+		case StPending:
+		case StDenied, StWithdrawn:
+			return nil
+		default:
+			return ErrState
+		}
+		seq, err := b.nextSeq(tx)
+		if err != nil {
+			return err
+		}
+		d := core.Decision{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision,
+			SrcDeviceID: r.Peer, DstDeviceID: w.Self.DeviceID, Proto: r.Proto, Port: r.Port, Action: action, Seq: seq,
+			PolicyVersion: w.policyVersion(), IssuedAt: now.Unix()}
+		raw, err := core.Sign(b.signer, d)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE inbound SET state=?, seq=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
+			state, seq, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		return enqueue(tx, r.Peer, id, KindDecision, raw, now.Unix())
+	})
+}
+
+// ---------- 来自对端的消息 ----------
+
+// Handle 处理对端送来的一条签名对象。from 是传输层认定的对端（隧道会话的证书身份）；
+// 对象的签名者还要与它一致。返回值：
+//
+//	reply    本机对这份申请的最新通知（回执、拒绝或撤回），没有则为 nil；用于对端重连后的同步；
+//	changed  本机的有效规则可能因此变化，调用方须重新计算并下发。
+//
+// 任何检查失败都返回错误且不改变状态。
+func (b *Book) Handle(ctx context.Context, w *World, from string, kind int, raw []byte) (reply []byte, replyKind int, changed bool, err error) {
+	return b.handle(ctx, w, from, kind, raw, false)
+}
+
+// HandleReply 处理“本机刚刚向对端重送申请、对端在同一条连接上给出的应答”。
+// 只有这种应答才能证明“对端此刻的最新状态仍是这份回执”：连接是本机经隧道向对端发起的，
+// 所以应答是新鲜的。经 Handle 送来的、与已采用回执逐字节相同的回执可能是重放，
+// 不能用来通过重连后的核对（POL-04、T06）。
+func (b *Book) HandleReply(ctx context.Context, w *World, from string, kind int, raw []byte) (changed bool, err error) {
+	_, _, changed, err = b.handle(ctx, w, from, kind, raw, true)
+	return changed, err
+}
+
+func (b *Book) handle(ctx context.Context, w *World, from string, kind int, raw []byte, solicited bool) (reply []byte, replyKind int, changed bool, err error) {
+	if _, ok := w.Peers[from]; !ok {
+		return nil, 0, false, ErrNoPeer
+	}
+	switch kind {
+	case KindRequest:
+		return b.handleRequest(ctx, w, from, raw)
+	case KindDecision:
+		changed, err = b.handleDecision(ctx, w, from, raw)
+		return nil, 0, changed, err
+	case KindReceipt:
+		changed, err = b.handleReceipt(ctx, w, from, raw, solicited)
+		return nil, 0, changed, err
+	}
+	return nil, 0, false, ErrBadRequest
+}
+
+func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []byte) (reply []byte, replyKind int, changed bool, err error) {
+	var req core.AccessRequest
+	if err := core.Verify(raw, w.NetworkID, w.peerKeys(from), &req); err != nil {
+		return nil, 0, false, err
+	}
+	if err := req.Validate(); err != nil {
+		return nil, 0, false, err
+	}
+	now := b.now()
+	if req.Generation != w.Generation || req.SrcDeviceID != from || req.DstDeviceID != w.Self.DeviceID {
+		return nil, 0, false, ErrNotForMe
+	}
+	if req.IssuedAt > now.Add(clockSkew).Unix() {
+		return nil, 0, false, ErrStale
+	}
+	err = b.db.Update(ctx, func(tx *sql.Tx) error {
+		cur, err := getRow(tx, "inbound", req.RequestID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if cur != nil {
+			if cur.Peer != from {
+				return ErrNotForMe // 申请编号属于另一台设备
+			}
+			if req.Revision < cur.Revision {
+				return ErrStale
+			}
+			if req.Revision == cur.Revision {
+				// 重送：不改状态，把本机的最新通知回给对方（同步）。
+				if cur.noticeRaw != nil && (cur.State != StApproved || cur.Applied) {
+					reply = cur.noticeRaw
+					replyKind = KindDecision
+					if cur.State == StApproved {
+						replyKind = KindReceipt
+					}
+				}
+				return nil
+			}
+		}
+		// 新申请或新修订。旧修订上的批准随之作废：先把行改回未批准，调用方据此收紧。
+		state := StPending
+		switch {
+		case req.Cancelled:
+			state = StCancelled
+		case now.Unix() >= req.ExpiresAt:
+			return ErrStale
+		default:
+			rule := w.rule(from, w.Self.DeviceID, req.Proto, req.Port)
+			if rule == nil || rule.RuleID != req.RuleID || rule.GrantGeneration != req.GrantGeneration {
+				return ErrNoRule
+			}
+			// 申请的时长超过中央上限时仍然收下：批准时按三者中最短的截止。
+		}
+		changed = cur != nil && cur.State == StApproved
+		if cur == nil {
+			// 取消一条本机没见过的申请也要留下记录：它的修订号是水位，迟到或重放的旧修订不能再被当成新申请。
+			_, err = tx.Exec(`INSERT INTO inbound (request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, expires, request_raw, created, updated)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, req.RequestID, req.Revision, from, req.Proto, req.Port, req.Seconds, req.RuleID,
+				req.GrantGeneration, state, req.ExpiresAt, raw, now.Unix(), now.Unix())
+			return err
+		}
+		_, err = tx.Exec(`UPDATE inbound SET revision=?, proto=?, port=?, seconds=?, rule_id=?, grant_gen=?, state=?, not_before=0, not_after=0,
+			expires=?, applied=0, request_raw=?, notice_raw=NULL, updated=? WHERE request_id=?`,
+			req.Revision, req.Proto, req.Port, req.Seconds, req.RuleID, req.GrantGeneration, state, req.ExpiresAt, raw, now.Unix(), req.RequestID)
+		return err
+	})
+	return reply, replyKind, changed, err
+}
+
+// outRowFor 取出与一份来自目的端的通知对应的出口行，并做与内容无关的通用检查。
+func outRowFor(tx *sql.Tx, w *World, from, id string, rev uint64, src, dst, proto string, port uint16, gen uint64) (*Row, error) {
+	if gen != w.Generation || dst != from || src != w.Self.DeviceID {
+		return nil, ErrNotForMe
+	}
+	r, err := getRow(tx, "outbound", id)
+	if err != nil {
+		return nil, err
+	}
+	if r.Peer != from || r.Proto != proto || r.Port != port {
+		return nil, ErrMismatch
+	}
+	if rev != r.Revision {
+		return nil, ErrStale // 针对旧修订的通知不适用于当前申请
+	}
+	return r, nil
+}
+
+func (b *Book) handleDecision(ctx context.Context, w *World, from string, raw []byte) (changed bool, err error) {
+	var d core.Decision
+	if err := core.Verify(raw, w.NetworkID, w.peerKeys(from), &d); err != nil {
+		return false, err
+	}
+	if err := d.Validate(); err != nil {
+		return false, err
+	}
+	if d.Action == core.ActionApprove {
+		return false, ErrBadRequest // 批准只以生效回执的形式被采用
+	}
+	now := b.now()
+	err = b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := outRowFor(tx, w, from, d.RequestID, d.Revision, d.SrcDeviceID, d.DstDeviceID, d.Proto, d.Port, d.Generation)
+		if err != nil {
+			return err
+		}
+		if d.Seq <= r.Seq {
+			return ErrStale
+		}
+		if r.State == StCancelled || r.State == StDraft {
+			// 本机已不再使用这条申请；只推进水位。
+			_, err := tx.Exec(`UPDATE outbound SET seq=?, updated=? WHERE request_id=?`, d.Seq, now.Unix(), d.RequestID)
+			return err
+		}
+		state := StDenied
+		if d.Action == core.ActionWithdraw {
+			state = StWithdrawn
+		}
+		changed = r.State == StAllowed
+		_, err = tx.Exec(`UPDATE outbound SET state=?, seq=?, not_before=0, not_after=0, notice_raw=?, updated=? WHERE request_id=?`,
+			state, d.Seq, raw, now.Unix(), d.RequestID)
+		return err
+	})
+	if err == nil {
+		b.mu.Lock()
+		b.synced[d.RequestID] = true
+		b.mu.Unlock()
+	}
+	return changed, err
+}
+
+func (b *Book) handleReceipt(ctx context.Context, w *World, from string, raw []byte, solicited bool) (changed bool, err error) {
+	var rc core.Receipt
+	if err := core.Verify(raw, w.NetworkID, w.peerKeys(from), &rc); err != nil {
+		return false, err
+	}
+	if err := rc.Validate(); err != nil {
+		return false, err
+	}
+	now := b.now()
+	same := false
+	err = b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := outRowFor(tx, w, from, rc.RequestID, rc.Revision, rc.SrcDeviceID, rc.DstDeviceID, rc.Proto, rc.Port, rc.Generation)
+		if err != nil {
+			return err
+		}
+		if rc.Seq == r.Seq && r.State == StAllowed && string(r.noticeRaw) == string(raw) {
+			same = true // 与本机已采用的回执逐字节相同：只有作为本机重送申请的应答时，才算核对过对端的最新状态
+			return nil
+		}
+		if rc.Seq <= r.Seq {
+			return ErrStale // 迟到或重放的旧回执不能恢复权限
+		}
+		if r.State != StRequested {
+			// 草稿、已取消：本机没有在等回执。被拒、撤回之后的同一修订也不会再被批准。
+			return ErrStale
+		}
+		if rc.SrcIP != w.Self.VirtualIP || rc.DstIP != w.Peers[from].VirtualIP || rc.RuleID != r.RuleID || rc.GrantGeneration != r.GrantGen {
+			return ErrMismatch
+		}
+		if rc.NotBefore > now.Add(clockSkew).Unix() {
+			return ErrStale
+		}
+		if r.Seconds != 0 && (rc.NotAfter == 0 || uint64(rc.NotAfter-rc.NotBefore) > r.Seconds) {
+			return ErrMismatch // 目的端不能给出比申请更长的时长
+		}
+		if rc.NotAfter != 0 && now.Unix() >= rc.NotAfter {
+			return ErrStale
+		}
+		if rule := w.rule(w.Self.DeviceID, from, r.Proto, r.Port); rule != nil && rule.MaxSeconds != 0 &&
+			(rc.NotAfter == 0 || uint64(rc.NotAfter-rc.NotBefore) > rule.MaxSeconds) {
+			return ErrMismatch // 也不能超过中央上限（目的端本应已经截短；这里再核一次）
+		}
+		changed = true
+		_, err = tx.Exec(`UPDATE outbound SET state=?, seq=?, not_before=?, not_after=?, notice_raw=?, updated=? WHERE request_id=?`,
+			StAllowed, rc.Seq, rc.NotBefore, rc.NotAfter, raw, now.Unix(), rc.RequestID)
+		return err
+	})
+	if err == nil && ((same && solicited) || changed) {
+		b.mu.Lock()
+		was := b.synced[rc.RequestID]
+		b.synced[rc.RequestID] = true
+		b.mu.Unlock()
+		changed = changed || !was
+	}
+	return changed, err
+}
+
+// ---------- 待发队列 ----------
+
+// Outgoing 是一条待发给对端的签名对象。
+type Outgoing struct {
+	ID        int64
+	Peer      string
+	RequestID string
+	Kind      int
+	Raw       []byte
+}
+
+// PendingFor 列出待发给某对端的对象（peer 为空则全部）。
+func (b *Book) PendingFor(ctx context.Context, peer string) (out []Outgoing, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT id, peer, request_id, kind, raw FROM outbox WHERE (? = '' OR peer = ?) ORDER BY id`, peer, peer)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var o Outgoing
+			if err := rows.Scan(&o.ID, &o.Peer, &o.RequestID, &o.Kind, &o.Raw); err != nil {
+				return err
+			}
+			out = append(out, o)
+		}
+		return rows.Err()
+	})
+	return
+}
+
+// Delivered 在对端的传输层确认收到之后把一条待发对象出队。若其间已被更新的对象替换，则不动。
+func (b *Book) Delivered(ctx context.Context, o Outgoing) error {
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM outbox WHERE id = ? AND raw = ?`, o.ID, o.Raw)
+		return err
+	})
+}
+
+// Resync 在与某对端重新连上时调用：该对端的出口行回到“未同步”，并把申请原文重新放进待发队列。
+// 目的端收到重送的申请会回以它的最新通知，本机据此恢复或撤销绿勾。
+func (b *Book) Resync(ctx context.Context, peer string) error {
+	now := b.now().Unix()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		rows, err := listRows(tx, "outbound")
+		if err != nil {
+			return err
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, r := range rows {
+			if r.Peer != peer || r.requestRaw == nil {
+				continue
+			}
+			delete(b.synced, r.RequestID)
+			if r.State == StRequested || r.State == StAllowed {
+				if err := enqueue(tx, peer, r.RequestID, KindRequest, r.requestRaw, now); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// ---------- 判定 ----------
+
+// Effective 是一条当前应当写进数据面的规则。
+type Effective struct {
+	RequestID string
+	Peer      string
+	PeerIP    netip.Addr
+	Proto     string
+	Port      uint16
+	Until     int64 // 0 = 无自身截止（仍受 World.ValidUntil 约束）
+}
+
+// judgeCentral 是六项判定中与“谁同意了”无关的部分（POL-01 前四项）：
+// 本机身份有效、对端身份有效且受信、中央状态足够新、中央规则覆盖且授权世代一致。
+func judgeCentral(w *World, src, dst string, r *Row, now time.Time) (bool, string) {
+	t := now.Unix()
+	if t >= w.Self.NotAfter || t < w.Self.NotBefore-int64(clockSkew.Seconds()) {
+		return false, "本机身份不在有效期内"
+	}
+	peer, ok := w.Peers[r.Peer]
+	if !ok {
+		return false, "对端身份未知、已撤销或不在有效期内"
+	}
+	if t >= peer.NotAfter || t < peer.NotBefore-int64(clockSkew.Seconds()) {
+		return false, "对端身份不在有效期内"
+	}
+	if w.ValidUntil.IsZero() || !now.Before(w.ValidUntil) {
+		return false, "没有有效的中央状态证明"
+	}
+	rule := w.rule(src, dst, r.Proto, r.Port)
+	if rule == nil {
+		return false, "中央策略没有覆盖这次访问的规则"
+	}
+	if rule.RuleID != r.RuleID || rule.GrantGeneration != r.GrantGen {
+		return false, "中央规则已删除后重建（授权世代不同），须重新申请"
+	}
+	return true, ""
+}
+
+func window(r *Row, now time.Time) (bool, string) {
+	t := now.Unix()
+	if r.NotBefore == 0 || t < r.NotBefore-int64(clockSkew.Seconds()) {
+		return false, "批准尚未起效"
+	}
+	if r.NotAfter != 0 && t >= r.NotAfter {
+		return false, "批准已到期"
+	}
+	return true, ""
+}
+
+// JudgeOut 判定一条出口行现在是否放行，并给出不放行的理由。
+func (b *Book) JudgeOut(w *World, r *Row, now time.Time) (bool, string) {
+	if ok, why := judgeCentral(w, w.Self.DeviceID, r.Peer, r, now); !ok {
+		return false, why
+	}
+	switch r.State {
+	case StAllowed:
+	case StDraft:
+		return false, "草稿，尚未提交"
+	case StRequested:
+		return false, "等待对端批准"
+	default:
+		return false, "对端已拒绝或撤回，或申请已取消、过期"
+	}
+	if ok, why := window(r, now); !ok {
+		return false, why
+	}
+	b.mu.Lock()
+	synced := b.synced[r.RequestID]
+	b.mu.Unlock()
+	if !synced {
+		return false, "尚未与对端核对最新决定"
+	}
+	return true, ""
+}
+
+// JudgeIn 判定一条入口行现在是否放行。
+func (b *Book) JudgeIn(w *World, r *Row, now time.Time) (bool, string) {
+	if ok, why := judgeCentral(w, r.Peer, w.Self.DeviceID, r, now); !ok {
+		return false, why
+	}
+	switch r.State {
+	case StApproved:
+	case StPending:
+		return false, "等待本机批准"
+	default:
+		return false, "本机已拒绝或撤回，或申请已取消、过期"
+	}
+	return window(r, now)
+}
+
+// Evaluate 算出当前应当放行的入站与出站规则。它不改数据库。
+func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out []Effective, err error) {
+	var ins, outs []Row
+	err = b.db.View(ctx, func(tx *sql.Tx) error {
+		if ins, err = listRows(tx, "inbound"); err != nil {
+			return err
+		}
+		outs, err = listRows(tx, "outbound")
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	mk := func(r *Row) (Effective, bool) {
+		ip, err := netip.ParseAddr(w.Peers[r.Peer].VirtualIP)
+		if err != nil {
+			return Effective{}, false
+		}
+		return Effective{RequestID: r.RequestID, Peer: r.Peer, PeerIP: ip, Proto: r.Proto, Port: r.Port, Until: r.NotAfter}, true
+	}
+	for i := range ins {
+		if ok, _ := b.JudgeIn(w, &ins[i], now); ok {
+			if e, ok := mk(&ins[i]); ok {
+				in = append(in, e)
+			}
+		}
+	}
+	for i := range outs {
+		if ok, _ := b.JudgeOut(w, &outs[i], now); ok {
+			if e, ok := mk(&outs[i]); ok {
+				out = append(out, e)
+			}
+		}
+	}
+	less := func(s []Effective) func(i, j int) bool {
+		return func(i, j int) bool {
+			if c := s[i].PeerIP.Compare(s[j].PeerIP); c != 0 {
+				return c < 0
+			}
+			if s[i].Proto != s[j].Proto {
+				return s[i].Proto < s[j].Proto
+			}
+			if s[i].Port != s[j].Port {
+				return s[i].Port < s[j].Port
+			}
+			return s[i].RequestID < s[j].RequestID
+		}
+	}
+	sort.Slice(in, less(in))
+	sort.Slice(out, less(out))
+	return in, out, nil
+}
+
+// Unapplied 列出“已批准、应当放行、但还没签回执”的入口行。调用方把规则写进数据面并读回后，
+// 对它们逐个调用 MarkApplied。
+func (b *Book) Unapplied(ctx context.Context, w *World, now time.Time) (ids []string, err error) {
+	rows, err := b.Inbound(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].State == StApproved && !rows[i].Applied {
+			if ok, _ := b.JudgeIn(w, &rows[i], now); ok {
+				ids = append(ids, rows[i].RequestID)
+			}
+		}
+	}
+	return ids, nil
+}
+
+// Sweep 把已到截止时间的行标为过期（只是整理显示；判定本来就按时间拒绝）。
+func (b *Book) Sweep(ctx context.Context) error {
+	now := b.now().Unix()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE inbound SET state=?, applied=0, updated=? WHERE (state=? AND expires<=?) OR (state=? AND not_after<>0 AND not_after<=?)`,
+			StExpired, now, StPending, now, StApproved, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE outbound SET state=?, updated=? WHERE (state=? AND expires<=?) OR (state=? AND not_after<>0 AND not_after<=?)`,
+			StExpired, now, StRequested, now, StAllowed, now)
+		return err
+	})
+}
+
+// ---------- 本机操作意图（qiaoctl → qiaod）----------
+
+// Intent 是本机管理员经 qiaoctl 提交、由持有密钥的 qiaod 执行的一次操作。
+// 状态目录只有 root 可写，所以写得进这张表就等于本机管理员的意思；M1-D 换成本机受限接口。
+type Intent struct {
+	ID     int64
+	Kind   string
+	Args   string // JSON
+	Status string // new / done / failed
+	Result string
+}
+
+func (b *Book) AddIntent(ctx context.Context, kind, args string) (id int64, err error) {
+	err = b.db.Update(ctx, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO intents (kind, args, created) VALUES (?,?,?)`, kind, args, b.now().Unix())
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	return
+}
+
+func (b *Book) NewIntents(ctx context.Context) (out []Intent, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT id, kind, args, status, result FROM intents WHERE status = 'new' ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it Intent
+			if err := rows.Scan(&it.ID, &it.Kind, &it.Args, &it.Status, &it.Result); err != nil {
+				return err
+			}
+			out = append(out, it)
+		}
+		return rows.Err()
+	})
+	return
+}
+
+func (b *Book) FinishIntent(ctx context.Context, id int64, ok bool, result string) error {
+	status := "done"
+	if !ok {
+		status = "failed"
+	}
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE intents SET status=?, result=? WHERE id=?`, status, result, id); err != nil {
+			return err
+		}
+		// 只留最近的结果，旧的清掉。
+		_, err := tx.Exec(`DELETE FROM intents WHERE status <> 'new' AND id < ? - 200`, id)
+		return err
+	})
+}
+
+func (b *Book) IntentResult(ctx context.Context, id int64) (it Intent, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRow(`SELECT id, kind, args, status, result FROM intents WHERE id = ?`, id).Scan(&it.ID, &it.Kind, &it.Args, &it.Status, &it.Result)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return
+}
+
+// InRow / OutRow 取单行（给调用方在收紧前定位范围用）。
+func (b *Book) InRow(ctx context.Context, id string) (r *Row, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error { r, err = getRow(tx, "inbound", id); return err })
+	return
+}
+
+func (b *Book) OutRow(ctx context.Context, id string) (r *Row, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error { r, err = getRow(tx, "outbound", id); return err })
+	return
+}

@@ -1,0 +1,30 @@
+# 状态签名器（POL-05）。运行在可信管理端所在的主机上，必须不是网关主机。
+# 它停止后，全网业务访问在最近一份证明的截止时间（默认至多 15 分钟）停止；恢复后自动恢复。
+# 尚待内网真机验证：本单元在带 systemd 的主机上的行为（开发容器没有 systemd）。
+[Unit]
+Description=qiao state signer
+Documentation=https://github.com/mumusds/qiao
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/qiao/admin/trust.json
+ConditionPathExists=!/var/lib/qiao/gateway/gateway.json
+
+[Service]
+Type=simple
+# 解锁秘密经 systemd 凭据交给服务，不进参数与环境变量（见 docs/dev/10 第 1 节）。
+LoadCredential=unlock:/etc/qiao/admin.unlock
+ExecStart=/usr/local/bin/qiao-admin signer --dir /var/lib/qiao/admin --unlock-file %d/unlock
+Restart=always
+RestartSec=5
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/qiao/admin
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

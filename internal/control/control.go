@@ -34,6 +34,7 @@ const (
 	PathAdminReject  = "/v1/admin/enroll/reject"
 
 	PathAdminPolicy = "/v1/admin/policy/publish"
+	PathState       = "/v1/state"
 	PathSync        = "/v1/sync"
 
 	ActionPolicy  = "policy.publish"
@@ -98,13 +99,30 @@ type PolicyPayload struct {
 // SyncRequest 是设备同步请求：设备授权密钥签署的 DeviceRequest。
 type SyncRequest struct {
 	Auth []byte `json:"auth"`
+	// Ack 可选：设备对“某个策略版本在本机的应用结果”的签名确认（qiao.policy-ack.v1，GW-03）。
+	Ack []byte `json:"ack,omitempty"`
+}
+
+// StateBundle 是状态签名器交给网关转发的整组对象：一份短期证明与它所绑定的策略、成员、撤销（POL-05、POL-07）。
+// 上传不需要调用凭据：每份对象都有签名，网关逐份验证，版本与提交序号不回退。
+type StateBundle struct {
+	Proof      []byte `json:"proof"`
+	Policy     []byte `json:"policy"`
+	Membership []byte `json:"membership"`
+	Revocation []byte `json:"revocation"`
 }
 
 // SyncResponse 是网关给一台设备的同步数据。全部是签名对象的原文，设备逐个验证，不信网关的转述。
 // Peers 只含与请求设备之间存在规则的对端的绑定（GW-02：只提供必要的信息）。
+//
+// Proof、Membership、Revocation 与 Policy 是签名器证明所绑定的同一组对象；没有证明时三者为空，
+// 设备此时不放行任何业务流量。
 type SyncResponse struct {
-	Policy []byte   `json:"policy,omitempty"`
-	Peers  [][]byte `json:"peers"`
+	Policy     []byte   `json:"policy,omitempty"`
+	Peers      [][]byte `json:"peers"`
+	Proof      []byte   `json:"proof,omitempty"`
+	Membership []byte   `json:"membership,omitempty"`
+	Revocation []byte   `json:"revocation,omitempty"`
 }
 
 type Health struct {
@@ -279,7 +297,17 @@ func (c *Client) PublishPolicy(ctx context.Context, s Signer, policy []byte) err
 
 // Sync 拉取本设备的同步数据。auth 是设备签署的 DeviceRequest。
 func (c *Client) Sync(ctx context.Context, auth []byte) (*SyncResponse, error) {
+	return c.SyncAck(ctx, auth, nil)
+}
+
+// SyncAck 同步并顺带交上本机的策略应用确认。
+func (c *Client) SyncAck(ctx context.Context, auth, ack []byte) (*SyncResponse, error) {
 	var r SyncResponse
-	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth}, &r)
+	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth, Ack: ack}, &r)
 	return &r, err
+}
+
+// PushState 把签名器的一组对象交给网关。
+func (c *Client) PushState(ctx context.Context, b StateBundle) error {
+	return c.do(ctx, http.MethodPost, PathState, b, nil)
 }

@@ -1,0 +1,380 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/fxamacker/cbor/v2"
+
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/freshness"
+	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/store"
+)
+
+// 本文件维护“权威状态”的三份签名对象——策略、成员、撤销（POL-03、POL-07），
+// 以及为它们签发短期证明的状态签名器（POL-05）。
+//
+// 三份对象由策略密钥签署，在登记簿每次变化（签发设备、撤销设备、改策略）时于同一事务里重算：
+// 成员或撤销变了就出新版本；策略在规则变了或成员版本变了时出新版本（策略绑定成员版本）。
+// 状态签名器是另一个进程、另一把密钥（freshness），只读取这里已提交的对象，不接受外部给的摘要。
+
+var migrationsV3 = `
+create table state_objects(
+  kind       text not null check(kind in ('membership','revocation')),
+  version    integer not null,
+  raw        blob not null,
+  created_at integer not null,
+  primary key(kind, version)
+) strict;
+-- 每条规则的授权世代。规则从策略里消失后再出现，世代加一：旧的本地同意不能复用（POL-03、T30）。
+create table rule_gens(rule_id text primary key, gen integer not null, present integer not null) strict;
+-- 管理员想要的规则（已解析为设备编号）。成员变化时据此重签策略。
+create table policy_rules(id integer primary key check(id = 1), rules blob not null) strict;
+-- 状态签名器的提交序号与已提交内容，重启后恢复。
+create table signer_state(id integer primary key check(id = 1), state blob not null) strict;
+`
+
+func latestState(ctx context.Context, tx *sql.Tx, kind string) (ver uint64, raw []byte, err error) {
+	err = tx.QueryRowContext(ctx, `select version, raw from state_objects where kind = ? order by version desc limit 1`, kind).Scan(&ver, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil, nil
+	}
+	return
+}
+
+func parentOf(raw []byte) []byte {
+	if raw == nil {
+		return nil
+	}
+	d := core.Digest(raw)
+	return d[:]
+}
+
+// signState 在事务里把三份对象更新到与登记簿一致。desired 非 nil 时先把它记为管理员想要的规则。
+// 返回当前策略的原文与版本。
+func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule) (polRaw []byte, polVer uint64, err error) {
+	if a.policy == nil {
+		return nil, 0, errors.New("admin: 策略密钥未载入")
+	}
+	now := a.now().Unix()
+	hdr := func(ver uint64, parent []byte) core.StateHeader {
+		return core.StateHeader{NetworkID: a.Trust.NetworkID, Generation: a.Trust.Generation, Version: ver, ParentDigest: parent, IssuedAt: now}
+	}
+
+	// 1. 管理员想要的规则。
+	var want []core.Rule
+	if desired != nil {
+		want = *desired
+		enc, err := cbor.Marshal(want)
+		if err != nil {
+			return nil, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into policy_rules(id, rules) values(1, ?) on conflict(id) do update set rules = excluded.rules`, enc); err != nil {
+			return nil, 0, err
+		}
+	} else {
+		var enc []byte
+		e := tx.QueryRowContext(ctx, `select rules from policy_rules where id = 1`).Scan(&enc)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return nil, 0, e
+		}
+		if enc != nil {
+			if err := cbor.Unmarshal(enc, &want); err != nil {
+				return nil, 0, fmt.Errorf("admin: 保存的规则损坏: %w", err)
+			}
+		}
+	}
+
+	// 2. 登记簿：活跃成员与撤销名单。
+	rows, err := tx.QueryContext(ctx, `select device_id, state, binding from devices order by device_id`)
+	if err != nil {
+		return nil, 0, err
+	}
+	var members []core.MemberRef
+	revIDs, revFPs := []string{}, []string{}
+	active := map[string]bool{}
+	for rows.Next() {
+		var id, state string
+		var binding []byte
+		if err := rows.Scan(&id, &state, &binding); err != nil {
+			rows.Close()
+			return nil, 0, err
+		}
+		if state == "active" {
+			d := core.Digest(binding)
+			members = append(members, core.MemberRef{DeviceID: id, BindingDigest: d[:]})
+			active[id] = true
+			continue
+		}
+		var b core.DeviceBinding
+		if err := core.Verify(binding, a.Trust.NetworkID, a.Trust.Resolver(), &b); err != nil {
+			rows.Close()
+			return nil, 0, fmt.Errorf("admin: 登记簿里的绑定验证失败: %w", err)
+		}
+		revIDs, revFPs = append(revIDs, id), append(revFPs, b.CertFingerprint)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	sort.Strings(revFPs)
+
+	// 3. 成员快照。
+	memVer, memRaw, err := latestState(ctx, tx, "membership")
+	if err != nil {
+		return nil, 0, err
+	}
+	same := false
+	if memRaw != nil {
+		var cur core.MembershipSnapshot
+		if err := core.Verify(memRaw, a.Trust.NetworkID, a.Trust.Resolver(), &cur); err != nil {
+			return nil, 0, fmt.Errorf("admin: 本地保存的成员快照验证失败: %w", err)
+		}
+		same = len(cur.Members) == len(members)
+		for i := 0; same && i < len(members); i++ {
+			same = cur.Members[i].DeviceID == members[i].DeviceID && bytes.Equal(cur.Members[i].BindingDigest, members[i].BindingDigest)
+		}
+	}
+	if !same {
+		memVer++
+		signed, err := core.Sign(a.policy, core.MembershipSnapshot{StateHeader: hdr(memVer, parentOf(memRaw)), Members: members})
+		if err != nil {
+			return nil, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into state_objects(kind, version, raw, created_at) values('membership',?,?,?)`, memVer, signed, now); err != nil {
+			return nil, 0, err
+		}
+	}
+
+	// 4. 撤销状态。
+	revVer, revRaw, err := latestState(ctx, tx, "revocation")
+	if err != nil {
+		return nil, 0, err
+	}
+	same = false
+	if revRaw != nil {
+		var cur core.RevocationState
+		if err := core.Verify(revRaw, a.Trust.NetworkID, a.Trust.Resolver(), &cur); err != nil {
+			return nil, 0, fmt.Errorf("admin: 本地保存的撤销状态验证失败: %w", err)
+		}
+		same = fmt.Sprint(cur.RevokedDeviceIDs) == fmt.Sprint(revIDs) && fmt.Sprint(cur.RevokedCertFingerprints) == fmt.Sprint(revFPs)
+	}
+	if !same {
+		revVer++
+		signed, err := core.Sign(a.policy, core.RevocationState{StateHeader: hdr(revVer, parentOf(revRaw)), RevokedCertFingerprints: revFPs, RevokedDeviceIDs: revIDs})
+		if err != nil {
+			return nil, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into state_objects(kind, version, raw, created_at) values('revocation',?,?,?)`, revVer, signed, now); err != nil {
+			return nil, 0, err
+		}
+	}
+
+	// 5. 策略：只保留两端都是活跃成员的规则，并定出每条规则的授权世代。
+	var rules []core.Rule
+	if _, err := tx.ExecContext(ctx, `create temp table if not exists keep_rules(rule_id text primary key)`); err != nil {
+		return nil, 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `delete from keep_rules`); err != nil {
+		return nil, 0, err
+	}
+	for _, r := range want {
+		if !active[r.SrcDeviceID] || !active[r.DstDeviceID] {
+			continue
+		}
+		var gen uint64
+		var present int
+		e := tx.QueryRowContext(ctx, `select gen, present from rule_gens where rule_id = ?`, r.RuleID).Scan(&gen, &present)
+		switch {
+		case errors.Is(e, sql.ErrNoRows):
+			gen = 1
+		case e != nil:
+			return nil, 0, e
+		case present == 0:
+			gen++ // 删除后重建
+		}
+		if _, err := tx.ExecContext(ctx, `insert into rule_gens(rule_id, gen, present) values(?,?,1)
+			on conflict(rule_id) do update set gen = excluded.gen, present = 1`, r.RuleID, gen); err != nil {
+			return nil, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `insert or ignore into keep_rules(rule_id) values(?)`, r.RuleID); err != nil {
+			return nil, 0, err
+		}
+		r.GrantGeneration = gen
+		rules = append(rules, r)
+	}
+	if _, err := tx.ExecContext(ctx, `update rule_gens set present = 0 where rule_id not in (select rule_id from keep_rules)`); err != nil {
+		return nil, 0, err
+	}
+	sort.Slice(rules, func(i, j int) bool { return rules[i].RuleID < rules[j].RuleID })
+
+	var cur []byte
+	e := tx.QueryRowContext(ctx, `select version, raw from policies order by version desc limit 1`).Scan(&polVer, &cur)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return nil, 0, e
+	}
+	if cur != nil {
+		var p core.PolicySnapshot
+		if err := core.Verify(cur, a.Trust.NetworkID, a.Trust.Resolver(), &p); err != nil {
+			return nil, 0, fmt.Errorf("admin: 本地保存的当前策略验证失败: %w", err)
+		}
+		if rulesEqual(p.Rules, rules) && p.MembershipVersion == memVer {
+			return cur, polVer, nil
+		}
+	}
+	polVer++
+	signed, err := core.Sign(a.policy, core.PolicySnapshot{StateHeader: hdr(polVer, parentOf(cur)), MembershipVersion: memVer, Rules: rules})
+	if err != nil {
+		return nil, 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `insert into policies(version, raw, created_at) values(?,?,?)`, polVer, signed, now); err != nil {
+		return nil, 0, err
+	}
+	return signed, polVer, nil
+}
+
+// RefreshState 在登记簿变化之后把三份对象更新到一致。
+func (a *Admin) RefreshState(ctx context.Context) error {
+	return a.db.Update(ctx, func(tx *sql.Tx) error {
+		_, _, err := a.signState(ctx, tx, nil)
+		return err
+	})
+}
+
+// State 是当前权威状态的三份签名对象原文。
+type State struct {
+	Policy, Membership, Revocation []byte
+}
+
+func currentState(ctx context.Context, db *store.DB) (*State, error) {
+	st := &State{}
+	err := db.View(ctx, func(tx *sql.Tx) error {
+		e := tx.QueryRowContext(ctx, `select raw from policies order by version desc limit 1`).Scan(&st.Policy)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		var err error
+		if _, st.Membership, err = latestState(ctx, tx, "membership"); err != nil {
+			return err
+		}
+		_, st.Revocation, err = latestState(ctx, tx, "revocation")
+		return err
+	})
+	return st, err
+}
+
+// CurrentState 返回当前的三份对象；尚未签过时各项为 nil。
+func (a *Admin) CurrentState(ctx context.Context) (*State, error) { return currentState(ctx, a.db) }
+
+// ---------- 状态签名器 ----------
+
+// ErrNoState 表示登记簿里还没有完整的权威状态可供证明。
+var ErrNoState = errors.New("admin: 还没有可证明的权威状态（先运行 qiao-admin policy）")
+
+// Signer 是状态签名器（POL-05）。它只持有 freshness 密钥，只为登记簿里已提交、
+// 自己重新验过签的状态签发短期证明。读不到权威状态时不签（“停止续租”）。
+type Signer struct {
+	Trust *core.TrustBundle
+	db    *store.DB
+	auth  *freshness.Authority
+}
+
+// OpenSigner 打开签名器。dir 是管理端的状态目录。
+func OpenSigner(ctx context.Context, dir string, secret []byte, now func() time.Time, maxLife time.Duration) (*Signer, error) {
+	data, err := os.ReadFile(filepath.Join(dir, fileTrust))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotInit
+	}
+	if err != nil {
+		return nil, err
+	}
+	t, err := core.ParseTrustBundle(data)
+	if err != nil {
+		return nil, err
+	}
+	key, err := keystore.Load(filepath.Join(dir, fileFreshness), secret, core.PurposeFreshness)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(key.Public(), t.FreshnessKey) {
+		return nil, fmt.Errorf("admin: 状态签名密钥文件与信任根不符")
+	}
+	db, err := store.Open(ctx, filepath.Join(dir, fileDB), migrations)
+	if err != nil {
+		return nil, err
+	}
+	auth, err := freshness.NewAuthority(t.NetworkID, t.Generation, key, t.Resolver(), now, maxLife)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	var enc []byte
+	err = db.View(ctx, func(tx *sql.Tx) error {
+		e := tx.QueryRowContext(ctx, `select state from signer_state where id = 1`).Scan(&enc)
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil
+		}
+		return e
+	})
+	if err == nil && enc != nil {
+		var s freshness.Saved
+		if err = cbor.Unmarshal(enc, &s); err == nil {
+			err = auth.Restore(s)
+		}
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("admin: 恢复签名器状态: %w", err)
+	}
+	return &Signer{Trust: t, db: db, auth: auth}, nil
+}
+
+func (s *Signer) Close() error { return s.db.Close() }
+
+// StateKey 返回当前三份对象的摘要串。签名器用它发现登记簿有了新状态（新策略、新成员、新撤销），
+// 以便立刻签发，而不是等到下一个周期：撤销与收回权限不应被续签间隔拖住。
+func (s *Signer) StateKey(ctx context.Context) (string, error) {
+	st, err := currentState(ctx, s.db)
+	if err != nil {
+		return "", err
+	}
+	p, m, r := core.Digest(st.Policy), core.Digest(st.Membership), core.Digest(st.Revocation)
+	return fmt.Sprintf("%x/%x/%x", p[:8], m[:8], r[:8]), nil
+}
+
+// Issue 读取登记簿里的当前状态，核验并提交，把提交序号落盘，然后签发一份全网证明。
+// 返回可直接交给网关转发的整组对象。
+func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.Bundle, error) {
+	st, err := currentState(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if st.Policy == nil || st.Membership == nil || st.Revocation == nil {
+		return nil, ErrNoState
+	}
+	if err := s.auth.Commit(st.Policy, st.Membership, st.Revocation); err != nil {
+		return nil, err
+	}
+	enc, err := cbor.Marshal(s.auth.Saved())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into signer_state(id, state) values(1, ?) on conflict(id) do update set state = excluded.state`, enc)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	proof, err := s.auth.Issue("*", lifetime)
+	if err != nil {
+		return nil, err
+	}
+	return &freshness.Bundle{Proof: proof, Policy: st.Policy, Membership: st.Membership, Revocation: st.Revocation}, nil
+}

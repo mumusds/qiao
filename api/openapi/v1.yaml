@@ -77,7 +77,7 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
   /v1/sync:
     post:
-      summary: 设备拉取策略与相关对端
+      summary: 设备拉取策略、状态证明与相关对端，并可顺带交上策略应用确认
       description: >
         认证：device-request（动作 sync，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网设备。
         返回当前策略快照原文，以及与请求者有规则的对端的设备绑定原文；与请求者没有规则的成员不出现。
@@ -88,6 +88,21 @@ paths:
       responses:
         "200": {description: 成功, content: {application/json: {schema: {$ref: "#/components/schemas/SyncResponse"}}}}
         "401": {$ref: "#/components/responses/Error"}
+  /v1/state:
+    post:
+      summary: 状态签名器交来一组状态对象
+      description: >
+        认证：无调用凭据——四份对象各自带签名（证明：freshness 密钥；策略、成员、撤销：policy 密钥），
+        网关逐份验签并核对证明里的版本与摘要和内容一致，只接受全网证明（适用范围 "*"），提交序号不得回退。
+        网关原样保存并经 /v1/sync 转发；它不能生成、延长或改写其中任何一份（POL-05、POL-07）。
+        策略随之成为网关用于发现过滤的当前策略。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/StateBundle"}}}
+      responses:
+        "200": {description: 已保存}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
 components:
   responses:
     Error:
@@ -118,11 +133,26 @@ components:
       required: [auth]
       properties:
         auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1}
+        ack: {type: string, format: byte, description: 可选。签名的 qiao.policy-ack.v1：本机对某策略版本的应用结果。签名者须是请求设备；无效的确认被忽略，不影响同步}
     SyncResponse:
       type: object
+      description: >
+        有签名器的证明时，policy、proof、membership、revocation 取自同一组（互相匹配）；没有证明时后三项为空，
+        设备此时不放行任何业务流量。
       properties:
         policy: {type: string, format: byte, description: 签名的策略快照原文；尚无策略时为空}
         peers: {type: array, items: {type: string, format: byte}, description: 签名的设备绑定原文}
+        proof: {type: string, format: byte, description: 签名的 qiao.freshness-proof.v1}
+        membership: {type: string, format: byte, description: 签名的成员快照}
+        revocation: {type: string, format: byte, description: 签名的撤销状态}
+    StateBundle:
+      type: object
+      required: [proof, policy, membership, revocation]
+      properties:
+        proof: {type: string, format: byte}
+        policy: {type: string, format: byte}
+        membership: {type: string, format: byte}
+        revocation: {type: string, format: byte}
     AdminEnvelope:
       type: object
       required: [auth, payload]
