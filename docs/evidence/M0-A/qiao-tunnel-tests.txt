@@ -1,0 +1,16 @@
+=== RUN   TestUpstreamHandshake_TrustedPeersComplete
+--- PASS: TestUpstreamHandshake_TrustedPeersComplete (0.00s)
+=== RUN   TestUpstreamHandshake_ResponderRejectsWrongIdentity
+=== RUN   TestUpstreamHandshake_ResponderRejectsWrongIdentity/证书由不受信的签发者签发
+=== RUN   TestUpstreamHandshake_ResponderRejectsWrongIdentity/证书已过期
+=== RUN   TestUpstreamHandshake_ResponderRejectsWrongIdentity/同名新设备：受信签发但指纹不是已登记的_A
+--- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity (0.00s)
+    --- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity/证书由不受信的签发者签发 (0.00s)
+    --- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity/证书已过期 (0.00s)
+    --- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity/同名新设备：受信签发但指纹不是已登记的_A (0.00s)
+=== RUN   TestUpstreamHandshake_BindingVerifierAcceptsRegisteredDevice
+--- PASS: TestUpstreamHandshake_BindingVerifierAcceptsRegisteredDevice (0.00s)
+=== RUN   TestUpstreamHandshake_InitiatorRejectsUntrustedResponder
+--- PASS: TestUpstreamHandshake_InitiatorRejectsUntrustedResponder (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/tunnel	0.017s

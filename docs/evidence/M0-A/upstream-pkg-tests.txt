@@ -1,0 +1,6 @@
+go: downloading github.com/stretchr/testify v1.12.1
+ok  	github.com/slackhq/nebula/handshake	0.024s
+ok  	github.com/slackhq/nebula/cert	0.790s
+ok  	github.com/slackhq/nebula/noiseutil	0.010s
+ok  	github.com/slackhq/nebula/header	0.058s
+ok  	github.com/slackhq/nebula/firewall	0.006s

@@ -1,47 +1,143 @@
 # 上游来源清单
 
-REUSE-01 的交付物。由任务卡 **M0-A** 填写，此后每次升级或打补丁时更新。
+REUSE-01 的交付物，由任务卡 M0-A 建立（2026-12-08）。此后每次升级或打补丁时更新。
 
-## 锚点
+证据等级：**源码** = 已在锁定提交的源码中核实；**运行** = 已运行验证，输出存于 [evidence/M0-A](../evidence/M0-A/README.md)；**待验** = 尚待验证。
 
-| 项 | 值 |
-|---|---|
-| 上游 | https://github.com/slackhq/nebula |
-| 标签 | v1.12.0（2026-10-29） |
-| 提交 | `fb4ef139cbb4af67d142c72083fb735f56460e50` |
-| 许可证 | MIT |
-| 最低 Go | 1.27.3 |
-| 引入方式 | 待定（module 依赖 / 提取），见 [ADR 0002](../adr/0002-复用Nebula-v1.12.0.md) |
-| 上游公告负责人 | 待指定 |
+文中的行号均指 v1.12.0 的文件。
 
-## 复用清单（待 M0-A 填写）
+## 1. 锚点
 
-每个被复用的包或文件一行。
-
-| 上游路径 | 用途 | 引入理由 | 不能拆开的依赖 | 上游测试 | 我们须补的测试 | 是否修改 | 证据等级 |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | 已从源码核实 / 已运行验证 / 尚待验证 |
-
-## 责任定位（待 M0-A 填写）
-
-沿一条成功握手和一条证书校验失败的路径，标出下列职责所在的源码位置与维护方（上游 / 本项目）。
-
-| 职责 | 源码位置（精确到提交） | 维护方 |
+| 项 | 值 | 等级 |
 |---|---|---|
-| 握手状态机 | | |
-| 调用方证书校验 | | |
-| 会话密钥交接 | | |
-| 数据帧认证 | | |
-| 反重放 | | |
-| 重协商 | | |
-| 中继转发 | | |
+| 上游 | https://github.com/slackhq/nebula | — |
+| 标签 | v1.12.0（2026-10-29） | 源码 |
+| 提交 | `fb4ef139cbb4af67d142c72083fb735f56460e50` | 源码（Go 模块代理的 Origin.Hash） |
+| 模块摘要 | `h1:MNiemg4HtLIwYuAvLFjHy7cVvRK4SMcvHFH/Jtg4p3I=` | 源码（`go.sum`） |
+| 许可证 | MIT，`LICENSE` 在模块根 | 源码 |
+| 最低 Go | 1.27.3；本仓库用 1.27.4 | 运行 |
+| Noise 库 | `github.com/flynn/noise` v1.1.0 | 源码 |
+| 引入方式 | **Go module 依赖**，不提取源码（理由见第 3 节） | — |
+| 上游公告负责人 | 发行者指定（SC-05） | — |
 
-## 安全公告跟踪
+## 2. 责任定位
 
-| 公告 | 受影响代码路径 | 对锚点提交是否适用 | 回归用例 |
+沿一条成功握手和一条证书校验失败的路径核对。
+
+| 职责 | 源码位置 | 维护方 | 等级 |
 |---|---|---|---|
-| [2025-10-07 源地址伪造缺陷](https://nebula.defined.net/docs/security/2025-10-07-source-ip-spoofing-defect/) | 待核对 | 待核对 | 待补 |
+| 握手模式表：只有 IX 生效，XX 被注释掉 | `handshake/patterns.go:26-48` | 上游 | 源码 |
+| 握手状态机：推进 Noise、重组对端证书、编解码载荷 | `handshake/machine.go`（`Machine`、`Initiate`、`ProcessPacket`） | 上游 | 源码 + 运行 |
+| 证书与握手静态公钥绑定：握手中传的证书不含公钥，接收方用 Noise 的对端静态公钥重组后再验签 | `handshake/machine.go:342-362`（`cert.Recombine`、`ErrPublicKeyMismatch`） | 上游 | 源码 |
+| **拒绝不受信证书**：状态机把校验交给调用方的 `CertVerifier`；返回错误即置 `failed`，不产出 `Result` | 调用点 `handshake/machine.go:371-375`；类型定义 `:24-27` | 判定逻辑归**调用方** | 源码 + 运行 |
+| 上游自带的校验实现：CA 受信、有效期、签名、阻断名单 | `cert/ca_pool.go`（`VerifyCertificate`）；装配点 `handshake_manager.go:1270-1275` | 上游 | 源码 + 运行 |
+| 握手后的对端身份检查：拒绝与自己握手、远端地址白名单 | `handshake_manager.go:1104-1147`（`validatePeerCert`） | 上游 | 源码 |
+| 会话密钥交接：`Result{EKey, DKey}` → `ConnectionState` | `connection_state.go:55-75`（`newConnectionStateFromResult`） | 上游 | 源码 |
+| 数据帧认证加密：计数器作 nonce，帧头作关联数据 | 发送 `inside.go`（`sendInsideEncrypt`）；接收 `connection_state.go:99-119` | 上游 | 源码 |
+| 反重放：8192 位滑动窗口，解密前检查、解密后更新 | `bits.go`；`connection_state.go:17,99-119` | 上游 | 源码 + 运行（上游 `TestRelayReplayProtection` 等） |
+| 计数器上限与重握手：2^34 条后重握手，到硬上限拒发；重握手是新建会话而非原地换钥 | `connection_state.go:19-34`；`connection_manager.go:468,524-575` | 上游 | 源码 |
+| 证书失效后断开：`pki.disconnect_invalid`（默认开）与 `pki.blocklist` | `connection_manager.go:493-520`；`pki.go:639-655` | 上游 | 源码 |
+| **入站交付前的检查**：内层源地址必须等于证书地址；目的必须是本机可路由地址；连接跟踪；规则匹配 | `outside.go:482-496`（`handleOutsideMessagePacket`）→ `firewall.go:445-506`（`Drop`） | 上游执行，**规则由我们生成** | 源码 |
+| 规则变更对已有流生效：连接跟踪项记录规则版本，版本变化时重新匹配，不匹配则删除 | `firewall.go:554-586` | 上游 | 源码；运行待 M1-C |
+| 中继转发：中继只验外层认证标签，内层端到端密文原样转给目标 | `connection_state.go:121-148`（`VerifyRelay`）；`outside.go:188-266` | 上游 | 源码 + 运行（实验网实测） |
+| 中继请求校验：请求方必须是 `relayFrom` 本人；只为有直连的目标建中继 | `relay_manager.go:528-545` | 上游 | 源码 |
+| 发现：灯塔应答任何已认证成员对任意地址的查询 | `lighthouse.go:1195-1262` | 上游；**与本项目要求不符，见 G2** | 源码 |
+| 嵌入入口 | `main.go:34`（`nebula.Main`，可注入 `overlay.DeviceFactory`）；`control.go`（`Control`） | 上游 | 源码 |
 
-## 密码套件记录（M0）
+### 两个回答
 
-每个候选套件一张记录：上游提交、完整握手模式、曲线、AEAD、散列、静态公钥如何与证书绑定、允许发送第一份业务数据的时刻、故障处理。
+- **哪段代码使不受信证书被拒？** `handshake.Machine.validateCert` 在 `machine.go:371` 调用调用方给的 `CertVerifier`。上游主程序给的是 `CAPool.VerifyCertificate`。校验失败时状态机置为不可恢复，不返回 `Result`，因此没有会话密钥、没有应答包。本仓库的 `internal/tunnel/upstream_handshake_test.go` 对此有四组测试。
+- **谁拥有后续执行权？** 握手完成只建立会话。每个内层包在交付本机前都要过 `Firewall.Drop`。它先做源地址与证书的绑定检查，再匹配规则。规则内容由配置决定，也就是由 qiaod 决定。
+
+## 3. 复用边界
+
+### 包结构决定了边界
+
+`handshake`、`cert`、`noiseutil`、`header`、`firewall`、`overlay`、`config` 是独立的子包。但会话状态、反重放窗口、数据帧收发、重握手、中继、主机表都在**根包** `github.com/slackhq/nebula` 里，而且大多未导出（`ConnectionState`、`HostInfo`、`Bits`、`relayManager`）。
+
+所以只有两种选择：
+
+| 方案 | 做法 | 评价 |
+|---|---|---|
+| **A（采纳）整体嵌入** | 通过 `nebula.Main` 运行完整的上游数据面，用配置和 `Control` 驱动；本项目只生成配置、规则、证书，并在其外侧加策略层 | 握手、数据帧、反重放、重握手、中继全部保持上游原样，满足 REUSE-01“保留完整组合” |
+| B 只用 `handshake` 等子包 | 自己写会话、反重放、数据帧、中继 | 等于自行拼接协议，正是规格 3.2 禁止的做法 |
+
+不需要提取源码到 `third_party/`：没有要裁剪或打补丁的地方，不需要的宿主功能可以用配置关闭（见 G6）。
+
+### 复用清单
+
+| 上游路径 | 用途 | 不能拆开的依赖 | 上游测试 | 是否修改 |
+|---|---|---|---|---|
+| 根包 `nebula`（`Main`、`Control`、接口、主机表、握手管理、连接管理、中继、灯塔、防火墙） | 数据面整体 | 下列全部子包 | 根包测试、`e2e/`（运行：通过） | 否 |
+| `handshake` | Noise IX 状态机 | `cert`、`header`、`flynn/noise` | `handshake/*_test.go`（运行：通过） | 否 |
+| `cert`、`cert/p256` | 证书 v1/v2 编码、签名、校验、阻断名单 | — | `cert/*_test.go`（运行：通过） | 否 |
+| `noiseutil` | AES-GCM / ChaCha20-Poly1305 封装、P-256 DH、计数器上限 | `flynn/noise` | `noiseutil/*_test.go`（运行：通过） | 否 |
+| `header` | 帧头编解码 | — | `header/*_test.go`（运行：通过） | 否 |
+| `firewall` | 包解析、连接跟踪缓存 | — | `firewall/*_test.go`（运行：通过） | 否 |
+| `overlay`、`udp`、`config`、`routing` 等 | TUN、UDP、配置 | — | 随根包 | 否 |
+| `cert_test` | 测试用证书生成 | `cert` | — | 否；**只在测试中导入** |
+
+**不复用**：`cmd/nebula`、`cmd/nebula-service`、`cmd/nebula-cert` 的进程入口（实验中用过原版程序观测行为，产品不打包）；`sshd`、DNS 服务、统计上报等宿主功能；`service` 包（gvisor 用户态网络栈）。
+
+根包实际链接的第三方模块见 [evidence/M0-A/root-package-linked-modules.txt](../evidence/M0-A/root-package-linked-modules.txt)，共 28 个，其中包含 Prometheus 客户端、`miekg/dns`、gvisor（1 个包）。这些随整体嵌入一并链接，要进 SBOM 并在 M1-B 核对运行期没有因此产生出站连接。
+
+## 4. 密码套件记录
+
+| 项 | 取值 | 等级 |
+|---|---|---|
+| 握手模式 | Noise **IX**，两条消息；子类型名 `ix_psk0`，预共享密钥为空（`handshake/credential.go:38-48`） | 源码 + 运行 |
+| DH | Curve25519（`noise.DH25519`）；或 P-256（`noiseutil.DHP256`，PKCS#11 时为 `DHP256PKCS11`）。曲线由证书决定（`pki.go:287-303`） | 源码 |
+| AEAD | 配置项 `cipher`：`aes`（AES-256-GCM，默认）或 `chachapoly`；不能热切换，全网必须一致（`pki.go:67-77,136-160`） | 源码 |
+| 散列 | SHA-256 | 源码 |
+| 证书与静态公钥绑定 | 见第 2 节 | 源码 |
+| 0-RTT 业务数据 | 无。握手消息只带索引、时间、证书（`handshake/patterns.go` 的 `msgFlags`） | 源码 |
+| 允许发首份业务数据的时刻 | 应答方写出第 2 条消息后、发起方读入第 2 条消息后各自得到密钥。此前的业务包被缓存。**有密钥不等于可交付**：还要过 `Firewall.Drop` | 源码 |
+| 握手失败 | 状态机置 `failed`，调用方丢弃；Noise 读失败可回滚并继续等合法重传（`machine.go:228-234`） | 源码 |
+| 首版选择 | Curve25519 + AES-256-GCM + SHA-256。本仓库测试即用此组合 | 运行 |
+| PKCS#11 | 需要构建标签 `cgo && pkcs11`（`pkclient/pkclient_cgo.go`），仅 P-256 | 源码；互操作待 M0-B |
+
+### IX 的一个性质需要注意
+
+IX 的第 1 条消息在任何 DH 之前发送，其中发起方的静态公钥和证书内容（名称、组网地址、组）**没有加密**。网络路径上的旁观者和中继都能读到。
+
+影响与处理：证书的 `name` 字段不要放用户起的设备显示名，改放不透明的 `device_id`；显示名作为独立的签名元数据（UX-01 本来就要求显示名与身份分离）。此项为从 Noise 规范与源码推得，抓包确认留给 M0-B。
+
+## 5. 安全公告
+
+| 公告 | 修复版本 | 对锚点的适用性 | 本项目的处理 |
+|---|---|---|---|
+| 2025-10-07 源地址伪造：发送方证书带 `unsafe_routes` 或多地址时，可能接受错误源 IP 的包 | 1.9.7（#1494） | 已含修复。`firewall.go:445-478` 按证书网络类型检查源地址；单地址且无不安全网络的证书走最简分支（`hostmap.go:894-899`） | 签发端只签**单地址、无不安全网络**的证书，并对此加测试；防御性回归用例（伪造内层源地址）放在 M1-B 的实验网中，因为 `Firewall.Drop` 的参数类型未导出，无法在包外做单元测试 |
+| GHSA-69x3-g4r3-p962：P-256 签名有两种等价表示，可绕过阻断名单 | 1.10.3 | 已含修复：两种指纹都会比对，新签发的签名固定为低 s 形式 | 若启用 P-256，签发端同样固定低 s，并用两种表示测试阻断 |
+| CVE-2023-48795（`x/crypto` SSH） | 1.8.x | 已含；且本项目不启用上游 `sshd` | 保持 `sshd.enabled: false` |
+
+跟踪方式：发行者订阅上游 `SECURITY.md` 与 `CHANGELOG.md` 的 Security 小节；每次评估按**代码路径**判断适用性，不按版本号。
+
+## 6. 与规格的差距
+
+整体嵌入后，下面这些上游行为与规格不一致，必须由本项目在上游**外侧**补上。都不需要改上游代码。
+
+| # | 上游行为 | 冲突的要求 | 处理方案 | 归属 |
+|---|---|---|---|---|
+| G1 | 出站时**先握手后查规则**（`inside.go:82` 先 `getOrHandshake`，`:113` 才 `firewall.Drop`）。本机任何程序向组网段内任意地址发包，都会触发灯塔查询和对该地址的握手探测 | PRIV-01、发布阻断项 13“向未经批准的候选地址发起探测” | 用 `overlay.DeviceFactory` 注入一个包装设备：出站包先经 qiaod 的出站授权检查，未授权的目的地址直接丢弃，不交给上游。主机 nftables 出站规则作第二道 | M1-B |
+| G2 | 灯塔应答任何已认证成员对任意地址的查询；中继为任何已认证成员对建立中继 | GW-02“仅提供必要的对端候选地址”、POL-06 不泄露拓扑 | 候选地址由 qiao 网关按授权关系下发（签名对象），qiaod 写入 `static_host_map`；不让端点使用上游的灯塔查询。**待验**：不启用灯塔时，对端的中继信息能否仅靠配置给出 | M1-B |
+| G3 | `nebula.Main` 不能注入自定义 `CertVerifier`，握手只校验 CA、有效期、阻断名单 | ID-01、CRY-02 的设备绑定检查 | 三层：签发端保证同网同地址唯一活跃绑定且只签单地址证书；撤销与替换用 `pki.blocklist` 热加载；qiaod 在为某对端下发放行规则前，用 `Control.GetCertByVpnIp` 取该会话的证书指纹与 `DeviceBinding` 比对，不符则 `CloseTunnel` 且不放行 | M0-B、M1-C |
+| G4 | 任何持有效证书的成员都能与本机完成握手并建立会话（但没有规则就交付不了数据） | 规格 3.1 第 3 点允许（握手成功不开放端口）；但会话占资源 | 接受。入站规则默认空，按授权逐条生成 `cidr: <对端>/32` + 协议 + 端口的规则 | M1-C |
+| G5 | 规则由配置重载生效 | POL-04 阻断 ≤1 秒、放宽与收紧的顺序 | 收紧：qiaod 先在包装设备上丢弃该范围（立即生效），再重载上游规则并读回。放宽：反之。**待验**：`ReloadConfigString` 的耗时 | M1-C |
+| G6 | 上游带有 SSH 调试服务、DNS 服务、统计上报、本机信息接口、打洞 | PRIV-01、GW-06 | 生成的配置固定：`sshd.enabled: false`、`lighthouse.serve_dns: false`、不设 `stats.type`、`local_api.info.enabled: false`。发行包审计监听端口与出站 | M1-B |
+| G7 | 启动时无论是否配置都会创建主机 DNS 管理器，用于清理上次异常退出遗留的解析器设置（`main.go:64-80`） | NFR-06 不改 DNS | **待验**：未配置时它是否真的不触碰系统解析器。若会，需要评估规避办法 | M1-B |
+| G8 | 状态证明、授权时限、本地拒绝水位上游都没有 | POL-01、POL-05、POL-07 | 全部在 qiaod 的策略层实现；到期或撤回时改规则并 `CloseTunnel` | M1-C |
+| G9 | Linux 上拒绝使用已存在的 TUN 设备（1.12.0 的破坏性变更） | CL-02 崩溃后的出站保护 | 出站保护不能依赖持久 TUN，必须是独立于进程寿命的 nftables 规则 | M0-C |
+
+## 7. 我们必须补的测试
+
+| 测试 | 状态 |
+|---|---|
+| B 端拒绝不受信签发者、过期证书、同名新设备（指纹不符） | 已有，`internal/tunnel/upstream_handshake_test.go`，通过 |
+| 发起方拒绝不受信的应答方 | 已有，同上，通过 |
+| G 只转发密文：直连切断后经 G 中继，G 的网卡上无业务明文 | 已有，`test/integration/m0a/relay_ciphertext.sh`，实验网通过 |
+| 伪造内层源地址被拒（2025-10-07 公告的防御性回归） | 待 M1-B |
+| 签发端拒绝签多地址或带不安全网络的证书 | 待 M0-B |
+| 规则收紧后已建立的流被切断 | 待 M1-C |
+| 未授权目的地址不触发握手探测（G1） | 待 M1-B |
+| 重放、乱序、计数器边界 | 上游已有并通过；整体嵌入后在实验网复测，待 M1-B |
+| 链接的包与本清单一致（X01） | 待 M1-B，用 `go list -deps` 生成并比对 |
