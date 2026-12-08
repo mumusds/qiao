@@ -7,12 +7,12 @@
 == 2 装网关（G）
   通过  信任根指纹不符时拒绝安装且不落文件
 网关已安装（重复执行不会改变已有密钥与数据）。
-  网络标识：net-44c6adfe6f2aee42
+  网络标识：net-07276320db023708
   组网网段：10.77.0.0/24
   控制服务：192.0.2.1:8443（端点访问 https://192.0.2.1:8443）
   隧道：0.0.0.0:4242/udp（端点访问 192.0.2.1:4242），中继开启
-  引导文件：/tmp/tmp.plkropNr5z/g/bootstrap.json
-  隧道身份：尚无证书。把 /tmp/tmp.plkropNr5z/g/gateway-tunnel.pub 交给管理端运行 qiao-admin gateway-cert，核对指纹 SHA256:9221-a3f9-1386-ec4b-abe2-2146-7df3-7aae-4dcf-ad2c-064f-7f77-d056-f316-d924-73ad 后，用 --tunnel-cert 把证书装回来。
+  引导文件：/tmp/tmp.Pz4FtDKmQL/g/bootstrap.json
+  隧道身份：尚无证书。把 /tmp/tmp.Pz4FtDKmQL/g/gateway-tunnel.pub 交给管理端运行 qiao-admin gateway-cert，核对指纹 SHA256:6660-2b27-8346-0280-f3e5-5590-76b8-9207-c528-37c2-d755-789c-8c2c-ebcf-3691-aa13 后，用 --tunnel-cert 把证书装回来。
 对本机的影响：新增状态目录、一个 TCP 监听端口（控制）与一个 UDP 监听端口（隧道）；未改动路由、DNS 与防火墙，不创建网络接口。
 引导文件不含秘密，可分发给要入网的设备与管理端；设备安装时仍须核对带外拿到的信任根指纹。
   通过  重复安装网关不改变 TLS 密钥、隧道密钥与引导文件

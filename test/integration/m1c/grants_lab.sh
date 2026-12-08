@@ -239,6 +239,7 @@ stop_signer; SIGNER_ARGS=(--lifetime 20s --interval 5s); start_signer
 for _ in $(seq 100); do v="$(ctl b rules --json | jget proof_valid_until)"; [ $((v - $(date +%s))) -le 20 ] && [ $((v - $(date +%s))) -gt 0 ] && break; sleep 0.2; done
 sleep 6
 stop_signer
+sleep 5  # 等一个同步周期：两端都拿到签名器停止前签出的最后一份证明，之后不会再有更新的
 vb="$(ctl b rules --json | jget proof_valid_until)"; va="$(ctl a rules --json | jget proof_valid_until)"
 end=$(( vb > va ? vb : va )); first=$(( vb < va ? vb : va ))
 note "签名器已停；证明寿命 20 秒（测试取值，默认 15 分钟）。A、B 手里最近一份证明的截止分别在 $((va - $(date +%s))) 秒、$((vb - $(date +%s))) 秒后"

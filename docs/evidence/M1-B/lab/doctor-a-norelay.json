@@ -1,7 +1,7 @@
 {
   "ok": false,
   "phase": "enrolled",
-  "network_id": "net-feb79a3eddb8fc25",
+  "network_id": "net-fdc8cf5a36eb4543",
   "name": "node-a",
   "virtual_ip": "10.77.0.2",
   "overlay": "10.77.0.0/24",
@@ -48,6 +48,11 @@
       "status": "fail",
       "detail": "没有可用数据路径：10.77.0.3 直连与经网关中继都不通（对端可能离线，或网关未提供中继）。对端 1 个：直连 0，经自有网关中继 0，无可用路径 1",
       "fix": "确认对端在线；确认网关开启了中继"
+    },
+    {
+      "id": "state-proof",
+      "status": "pass",
+      "detail": "中央状态证明有效，还剩 14m21s（提交序号 2）；到期前由同步自动续取"
     }
   ]
 }

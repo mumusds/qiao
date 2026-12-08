@@ -1,7 +1,7 @@
 {
   "ok": false,
   "phase": "enrolled",
-  "network_id": "net-feb79a3eddb8fc25",
+  "network_id": "net-fdc8cf5a36eb4543",
   "name": "node-a",
   "virtual_ip": "10.77.0.2",
   "overlay": "10.77.0.0/24",
@@ -49,6 +49,11 @@
       "status": "fail",
       "detail": "到网关隧道的会话不通：现有直连不受影响，但直连一旦失效将没有中继可用。对端 1 个：直连 1，经自有网关中继 0，无可用路径 0；最近一次策略同步失败（沿用本机已验证的规则）",
       "fix": "检查本机到网关隧道端口（UDP）的网络"
+    },
+    {
+      "id": "state-proof",
+      "status": "pass",
+      "detail": "中央状态证明有效，还剩 13m59s（提交序号 2）；到期前由同步自动续取"
     }
   ]
 }
