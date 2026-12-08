@@ -25,7 +25,7 @@
 
 - 命令名用 `qiao-*`；规格里的 `meshctl`、`mesh-install` 对应 `qiaoctl`、`qiao-install`。
 - 涉及授权的判定默认拒绝。不为通过测试放宽条件、跳过验签或延长租约。
-- 不改写 Nebula 的握手消息、密钥派生、重放规则，不修改上游代码。上游经 `nebula.Main` 整体嵌入，只有 `internal/tunnel` 导入。上游与规格的差距及处理方案见 `docs/upstream/README.md` 第 6 节。
+- 不改写 Nebula 的握手消息、密钥派生、重放规则。上游按 ADR 0009 裁剪提取到 `third_party/nebula/`（任务卡 M0-D；完成前暂以 module 依赖），只有 `internal/tunnel` 及其子包导入；对提取代码的每处删除与改动登记在 `third_party/nebula/CHANGES.md`，只允许删除不用的功能和加检查，不允许去掉或放宽上游已有检查。上游与规格的差距及处理方案见 `docs/upstream/README.md` 第 6 节。
 - 特权操作只在 `internal/hostnet`；私钥只在 `internal/keystore`。
 - 可调数值（租约、超时、配额）做成配置，默认取规格建议值并注明编号。
 - 不新增会联系公共服务的依赖。新增依赖要说明用途、许可证、出站行为。
