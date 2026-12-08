@@ -1,0 +1,17 @@
+# M0-C 自管 SMTP 发送路径
+时间: 2026-12-08T16:30:21Z
+SENT
+S 收到邮件数: 1
+--- 收到的内容 ---
+X-Envelope-From: <qiao@gateway.qiao.test>
+X-Envelope-To: <admin@example.test>
+From: qiao@gateway.qiao.test
+To: admin@example.test
+Subject: qiao test
+Content-Type: text/plain; charset=utf-8
+
+验证码: 00000000（测试样例，非真实验证码）
+--- 结束 ---
+接收器停止后再发:
+发送失败: dial tcp 192.0.2.2:2525: connect: connection refused
+结论: 通过

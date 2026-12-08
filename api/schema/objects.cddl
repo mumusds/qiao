@@ -1,0 +1,51 @@
+; qiao 签名对象模式（CDDL，RFC 8610）。与 internal/core/objects.go 一一对应。
+; 所有对象以确定性 CBOR（RFC 8949 4.2.1）编码后放入 COSE_Sign1（RFC 9052）的 payload。
+; 受保护头：{1: -8 (EdDSA), 3: "application/<msg-type>+cbor", 4: key-id}；未受保护头必须为空。
+; key-id = SHA-256("qiao-key-id-v1" 0x00 purpose 0x00 public-key)。
+
+unix-seconds = int
+digest       = bstr .size 32
+pubkey       = bstr .size 32
+
+device-binding = {            ; qiao.device-binding.v1，签署用途 identity-issue
+  1: tstr,                    ; network_id
+  2: tstr,                    ; device_id
+  3: tstr,                    ; 虚拟 IPv4
+  4: pubkey,                  ; 隧道公钥 X25519
+  5: pubkey,                  ; 授权签名公钥 Ed25519
+  6: pubkey,                  ; 审计签名公钥 Ed25519
+  7: tstr,                    ; 隧道证书指纹
+  8: uint,                    ; binding_version
+  9: uint,                    ; name_version
+  10: unix-seconds,           ; not_before
+  11: unix-seconds,           ; not_after
+}
+
+enrollment-request = {        ; qiao.enrollment-request.v1，由申请中的授权公钥自签（device-auth）
+  1: tstr, 2: bstr, 3: tstr, 4: pubkey, 5: pubkey, 6: pubkey, 7: unix-seconds,
+}
+
+state-header = (
+  1: tstr,                    ; network_id
+  2: uint,                    ; 网络信任世代
+  3: uint,                    ; version，单调递增
+  4: bstr / null,             ; 上一版原始字节的 SHA-256
+  5: unix-seconds,            ; issued_at
+  6: unix-seconds,            ; expires_at，0 表示不设
+)
+
+rule = { 1: tstr, 2: uint, 3: tstr, 4: tstr, 5: "tcp" / "udp", 6: uint .le 65535, 7: uint }
+
+policy-snapshot     = { state-header, 7: uint, 8: [* rule] / null }                 ; 用途 policy
+membership-snapshot = { state-header, 7: [* { 1: tstr, 2: digest }] / null }        ; 用途 policy
+revocation-state    = { state-header, 7: [* tstr] / null, 8: [* tstr] / null }      ; 用途 policy
+
+content-ref = { 1: uint, 2: digest }
+
+freshness-proof = {           ; qiao.freshness-proof.v1，用途 freshness
+  1: tstr, 2: uint,
+  3: uint,                    ; 签名器提交序号
+  4: tstr,                    ; 适用端点 device_id，或 "*"
+  5: unix-seconds, 6: unix-seconds,
+  7: content-ref, 8: content-ref, 9: content-ref,   ; 策略、成员、撤销
+}

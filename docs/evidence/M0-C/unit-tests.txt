@@ -1,0 +1,31 @@
+    store_test.go:32: 内置 SQLite 3.54.1（下限 3.51.3）
+--- PASS: TestOpenVerifiesModeAndVersion (0.01s)
+--- PASS: TestMigrationsAndRollback (0.03s)
+--- PASS: TestBackup (0.03s)
+    store_test.go:128: 仅作为崩溃测试的子进程运行
+--- SKIP: TestHelperWriter (0.00s)
+    store_test.go:194: 第 0 轮: 已确认 35，崩溃后存有 35
+    store_test.go:194: 第 1 轮: 已确认 72，崩溃后存有 72
+    store_test.go:194: 第 2 轮: 已确认 126，崩溃后存有 126
+    store_test.go:194: 第 3 轮: 已确认 164，崩溃后存有 164
+    store_test.go:194: 第 4 轮: 已确认 235，崩溃后存有 235
+--- PASS: TestAcknowledgedCommitsSurviveKill (0.76s)
+PASS
+ok  	github.com/mumusds/qiao/internal/store	1.853s
+--- PASS: TestRenderGuard (0.00s)
+--- PASS: TestRenderGuardRejectsInjection (0.00s)
+--- PASS: TestApplyAndVerifyAgainstKernel (0.12s)
+PASS
+ok  	github.com/mumusds/qiao/internal/hostnet	1.138s
+--- PASS: TestRelaxHappyPath (0.00s)
+--- PASS: TestRelaxCrashAtEveryStep (0.00s)
+--- PASS: TestTightenCrashAtEveryStep (0.00s)
+--- PASS: TestRecoverBlocksUnknownOpenScopes (0.00s)
+--- PASS: TestRelaxDetectsIneffectiveKernel (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/grants	1.017s
+--- PASS: TestRFC6238Vectors (0.00s)
+--- PASS: TestVerifyTOTP (0.00s)
+--- PASS: TestTOTPURI (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/gateway/auth	1.018s

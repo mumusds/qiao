@@ -1,6 +1,6 @@
 # ADR 0003：本地 SQLite
 
-- 状态：已采纳（待验证：M0-C 选定驱动）
+- 状态：已采纳；驱动选定 `modernc.org/sqlite`（M0-C）
 - 日期：2026-12-08
 - 关联需求：GW-05、POL-04、AUD-03、AUD-04
 
@@ -22,6 +22,24 @@
 | `modernc.org/sqlite` | 无 cgo；需检查生成代码、依赖和引擎补丁版本 |
 
 用同一工作负载对照，并确认实际链接的 SQLite 版本包含官方 WAL-reset 修复。
+
+## M0-C 结论：选 `modernc.org/sqlite` v1.64.0
+
+同一程序、同一工作负载（WAL、`synchronous=FULL`、逐条提交 300 次），在开发容器内测得：
+
+| 项 | `modernc.org/sqlite` v1.64.0 | `mattn/go-sqlite3` v1.14.53 |
+|---|---|---|
+| 内置 SQLite 版本 | 3.54.1 | 3.54.1 |
+| 需要 cgo | 否 | 是 |
+| 最小程序体积（strip 后） | 6.7 MB | 3.8 MB |
+| 空闲常驻内存 | 7.0 MB | 7.0 MB |
+| 逐条提交速率 | 约 5800 次/秒 | 约 5000 次/秒 |
+
+两者内置的 SQLite 都高于 3.51.3（WAL 重置缺陷的修复版本）。性能与内存没有实质差别。选 modernc 的原因是不需要 cgo：发行包可以静态构建、交叉编译，不把 C 编译器和 libc 版本带进可复现构建的变量里。代价是体积多约 3 MB，以及多出 modernc.org 的几个纯 Go 依赖（libc、mathutil、memory，另有 go-humanize、uuid、bigfft）；这些依赖没有出站行为，许可证为 BSD-3-Clause / MIT。
+
+`internal/store` 启动时读取 `sqlite_version()`，低于 3.51.3 拒绝打开；同时读回确认 WAL、`synchronous=FULL`、外键已生效。
+
+上表的提交速率是在虚拟磁盘上测的，不代表真机；`fsync` 是否真正落到介质取决于磁盘和文件系统，掉电持久性列为待内网真机验证。
 
 ## 理由与放弃的方案
 

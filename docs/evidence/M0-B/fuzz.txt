@@ -1,0 +1,3 @@
+fuzz: elapsed: 31s, execs: 1810909 (0/sec), new interesting: 115 (total: 409)
+PASS
+ok  	github.com/mumusds/qiao/internal/core	31.049s

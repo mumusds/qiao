@@ -1,0 +1,62 @@
+--- PASS: TestSignVerifyRoundTrip (0.01s)
+--- PASS: TestVerifyRejectsWrongPurposeKey (0.01s)
+--- PASS: TestKeyIDBindsPurpose (0.00s)
+--- PASS: TestVerifyRejections (0.19s)
+    --- PASS: TestVerifyRejections/未知密钥 (0.00s)
+    --- PASS: TestVerifyRejections/错误网络 (0.00s)
+    --- PASS: TestVerifyRejections/消息类型不符：把策略快照当设备绑定提交 (0.00s)
+    --- PASS: TestVerifyRejections/任意一位被篡改 (0.17s)
+    --- PASS: TestVerifyRejections/超过大小上限 (0.00s)
+    --- PASS: TestVerifyRejections/尾部多余数据 (0.00s)
+    --- PASS: TestVerifyRejections/带未受保护头部字段 (0.00s)
+    --- PASS: TestVerifyRejections/算法不是_EdDSA (0.00s)
+    --- PASS: TestVerifyRejections/载荷含未知字段（签名有效） (0.00s)
+    --- PASS: TestVerifyRejections/载荷含重复键（签名有效） (0.00s)
+    --- PASS: TestVerifyRejections/载荷不是规范编码（签名有效） (0.00s)
+--- PASS: TestInteropWithGoCose (0.00s)
+--- PASS: TestVerifyEnrollment (0.00s)
+--- PASS: FuzzVerify (0.00s)
+    --- PASS: FuzzVerify/seed#0 (0.00s)
+    --- PASS: FuzzVerify/seed#1 (0.00s)
+    --- PASS: FuzzVerify/seed#2 (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/core	1.226s
+--- PASS: TestSealOpenRoundTrip (0.14s)
+--- PASS: TestCopiedFileUselessWithoutSecret (0.19s)
+--- PASS: TestOpenRejectsTampering (4.11s)
+--- PASS: TestOpenRejectsPurposeMismatch (0.04s)
+--- PASS: TestWeakParamsRejected (0.00s)
+--- PASS: TestSaveLoadAndPermissions (0.09s)
+--- PASS: TestReadSecretFile (0.00s)
+--- PASS: TestKeyDoesNotFormatPrivateBytes (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/keystore	5.595s
+--- PASS: TestConcurrentActivationSameIP (0.03s)
+--- PASS: TestActivateRules (0.00s)
+--- PASS: TestReplaceDoesNotResurrectOldIdentity (0.00s)
+--- PASS: TestRenew (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/identity	1.041s
+--- PASS: TestAcceptAndExpire (0.02s)
+--- PASS: TestBundleCombinationsExhaustive (0.10s)
+--- PASS: TestNewProofCannotActivateOldPolicy (0.03s)
+--- PASS: TestProofFieldChecks (0.03s)
+--- PASS: TestEquivocationQuarantines (0.02s)
+--- PASS: TestAuthorityOnlySignsVerifiedCommittedState (0.02s)
+PASS
+ok  	github.com/mumusds/qiao/internal/freshness	1.218s
+--- PASS: TestUpstreamHandshake_TrustedPeersComplete (0.03s)
+--- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity (0.02s)
+    --- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity/证书由不受信的签发者签发 (0.00s)
+    --- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity/证书已过期 (0.00s)
+    --- PASS: TestUpstreamHandshake_ResponderRejectsWrongIdentity/同名新设备：受信签发但指纹不是已登记的_A (0.00s)
+--- PASS: TestUpstreamHandshake_BindingVerifierAcceptsRegisteredDevice (0.02s)
+--- PASS: TestUpstreamHandshake_InitiatorRejectsUntrustedResponder (0.02s)
+PASS
+ok  	github.com/mumusds/qiao/internal/tunnel	1.101s
+--- PASS: TestIssueConformingCert (0.01s)
+--- PASS: TestIssueRejections (0.00s)
+--- PASS: TestConformsRejectsOutOfProfileCerts (0.00s)
+--- PASS: TestBroadcast (0.00s)
+PASS
+ok  	github.com/mumusds/qiao/internal/tunnel/nebcert	1.021s
