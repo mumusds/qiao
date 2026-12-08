@@ -46,6 +46,8 @@ type world struct {
 	syn    *gwsync.Service
 	db     *store.DB
 	now    time.Time
+	// adminDir 是可信管理端的状态目录：状态签名器与 freshness 密钥从这里打开。
+	adminDir string
 }
 
 func newWorld(t *testing.T) *world {
@@ -53,6 +55,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, now: time.Now().Truncate(time.Second)}
 	clock := func() time.Time { return w.now }
 	adminDir := t.TempDir()
+	w.adminDir = adminDir
 	trust, err := admin.Init(ctx, adminDir, overlay, secret, kdf, clock)
 	if err != nil {
 		t.Fatal(err)

@@ -351,10 +351,7 @@ func (s *Service) RecordAck(ctx context.Context, deviceID string, raw []byte) er
 	if err := core.Verify(raw, s.trust.NetworkID, keys, &ack); err != nil || ack.DeviceID != deviceID {
 		return ErrDeviceAuth
 	}
-	reason := ack.Reason
-	if len(reason) > 200 {
-		reason = reason[:200]
-	}
+	reason := core.TruncateReason(ack.Reason, 200)
 	applied := 0
 	if ack.Applied {
 		applied = 1

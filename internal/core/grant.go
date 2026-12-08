@@ -1,6 +1,9 @@
 package core
 
-import "errors"
+import (
+	"errors"
+	"unicode/utf8"
+)
 
 // 本文件定义授权流程的签名对象（UX-02、UX-03、POL-02～POL-04）。都由设备的授权密钥签署（device-auth），
 // 接收方用对端已验证的设备绑定里的授权公钥验证。模式见 api/schema/objects.cddl。
@@ -98,6 +101,17 @@ type PolicyAck struct {
 
 func (PolicyAck) MsgType() MsgType  { return MsgPolicyAck }
 func (a PolicyAck) Network() string { return a.NetworkID }
+
+// TruncateReason 把说明文字截到至多 max 字节，且不截在一个字符中间（否则不是合法 UTF-8，签名对象解不开）。
+func TruncateReason(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
+}
 
 var ErrBadGrantObject = errors.New("core: 授权对象字段不合法")
 

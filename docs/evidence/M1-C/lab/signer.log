@@ -1,0 +1,11 @@
+time=2026-12-08T20:25:05.722Z level=INFO msg=状态签名器已启动 network=net-4698c60ed4ce0b39 lifetime=15m0s interval=5m0s
+time=2026-12-08T20:25:05.730Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-08T20:28:32.549Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-08T20:28:32.727Z level=INFO msg=状态签名器已启动 network=net-4698c60ed4ce0b39 lifetime=20s interval=5s
+time=2026-12-08T20:28:32.733Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-08T20:28:39.484Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-08T20:29:03.111Z level=INFO msg=状态签名器已启动 network=net-4698c60ed4ce0b39 lifetime=15m0s interval=5m0s
+time=2026-12-08T20:29:03.116Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-08T20:29:09.115Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-08T20:29:15.116Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-08T20:29:23.117Z level=INFO msg=已为新的权威状态签发证明

@@ -90,6 +90,20 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 		}
 	}
 
+	if st == nil {
+		// 证明不可用（过期、缺失）时，本机保存的撤销状态只要签名仍然有效就继续用：
+		// 已知被撤销的设备不因为证明失效而重新成为隧道与控制消息的对端。这只会收紧。
+		var rev core.RevocationState
+		if raw := read(fileRevocation); raw != nil && core.Verify(raw, trust.NetworkID, trust.Resolver(), &rev) == nil {
+			for _, id := range rev.RevokedDeviceIDs {
+				revoked[id] = true
+			}
+			for _, fp := range rev.RevokedCertFingerprints {
+				revokedFP[fp] = true
+			}
+		}
+	}
+
 	var peersRaw [][]byte
 	if data, err := os.ReadFile(filepath.Join(dir, filePeers)); err == nil {
 		if err := cbor.Unmarshal(data, &peersRaw); err != nil {
@@ -107,10 +121,12 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 		if err != nil || ipSeen[ip] || pb.VirtualIP == en.Binding.VirtualIP {
 			continue // 同一地址出现两个绑定：不采用后来的
 		}
+		if revoked[pb.DeviceID] || revokedFP[pb.CertFingerprint] {
+			continue // 已撤销
+		}
 		if st != nil {
-			d := core.Digest(raw)
-			if revoked[pb.DeviceID] || revokedFP[pb.CertFingerprint] || !bytes.Equal(member[pb.DeviceID], d[:]) {
-				continue // 已撤销，或不是成员快照登记的那一份绑定
+			if d := core.Digest(raw); !bytes.Equal(member[pb.DeviceID], d[:]) {
+				continue // 不是成员快照登记的那一份绑定
 			}
 		}
 		ipSeen[ip] = true
@@ -143,8 +159,6 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 
 // SignAck 签一份“策略版本在本机的应用结果”（GW-03）。
 func SignAck(auth *keystore.Key, network, deviceID string, version uint64, applied bool, reason string, now time.Time) ([]byte, error) {
-	if len(reason) > 200 {
-		reason = reason[:200]
-	}
+	reason = core.TruncateReason(reason, 200)
 	return core.Sign(auth, core.PolicyAck{NetworkID: network, DeviceID: deviceID, PolicyVersion: version, Applied: applied, Reason: reason, IssuedAt: now.Unix()})
 }

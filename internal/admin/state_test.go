@@ -1,0 +1,685 @@
+package admin_test
+
+import (
+	"bytes"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/mumusds/qiao/internal/admin"
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/freshness"
+	"github.com/mumusds/qiao/internal/keystore"
+)
+
+// 权威状态的三份签名对象与状态签名器（internal/admin/state.go；POL-03、POL-05、POL-07、UX-06、T30）。
+
+// approve 批准一台新设备并返回签发结果（含绑定原文）。
+func (f *fixture) approve(name, ip string) *admin.Issued {
+	f.t.Helper()
+	auth, err := keystore.Generate(core.PurposeDeviceAuth)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	audit, err := keystore.Generate(core.PurposeDeviceAudit)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	tun, err := keystore.GenerateTunnel()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	raw, err := core.Sign(auth, core.EnrollmentRequest{NetworkID: f.adm.Trust.NetworkID, Challenge: core.EnrollChallenge("invite-" + name + ip),
+		RequestedName: name, TunnelPublicKey: tun.Public(), AuthPublicKey: auth.Public(), AuditPublicKey: audit.Public(), CreatedAt: f.now.Unix()})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	iss, err := f.adm.Approve(ctx, raw, ip, core.KeyFingerprint(auth.Public()))
+	if err != nil {
+		f.t.Fatalf("批准 %s: %v", name, err)
+	}
+	return iss
+}
+
+// objects 是验过签的当前三份对象及其原文。
+type objects struct {
+	raw *admin.State
+	pol core.PolicySnapshot
+	mem core.MembershipSnapshot
+	rev core.RevocationState
+}
+
+func (f *fixture) state() *objects {
+	f.t.Helper()
+	st, err := f.adm.CurrentState(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	o := &objects{raw: st}
+	keys, net := f.adm.Trust.Resolver(), f.adm.Trust.NetworkID
+	if err := core.Verify(st.Policy, net, keys, &o.pol); err != nil {
+		f.t.Fatalf("策略用信任根验证不过: %v", err)
+	}
+	if err := core.Verify(st.Membership, net, keys, &o.mem); err != nil {
+		f.t.Fatalf("成员快照用信任根验证不过: %v", err)
+	}
+	if err := core.Verify(st.Revocation, net, keys, &o.rev); err != nil {
+		f.t.Fatalf("撤销状态用信任根验证不过: %v", err)
+	}
+	return o
+}
+
+func digest(raw []byte) []byte {
+	d := core.Digest(raw)
+	return d[:]
+}
+
+func memberIDs(m core.MembershipSnapshot) []string {
+	out := []string{}
+	for _, r := range m.Members {
+		out = append(out, r.DeviceID)
+	}
+	return out
+}
+
+func sorted(ids ...string) []string {
+	out := append([]string{}, ids...)
+	for i := range out {
+		for j := i + 1; j < len(out); j++ {
+			if out[j] < out[i] {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
+}
+
+func (f *fixture) sign(rules ...admin.PolicyRule) core.PolicySnapshot {
+	f.t.Helper()
+	raw, _, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: rules})
+	if err != nil {
+		f.t.Fatalf("签署策略: %v", err)
+	}
+	return f.snapshot(raw)
+}
+
+func gen(t *testing.T, p core.PolicySnapshot, src, dst, proto string, port uint16) uint64 {
+	t.Helper()
+	for _, r := range p.Rules {
+		if r.SrcDeviceID == src && r.DstDeviceID == dst && r.Proto == proto && r.DstPort == port {
+			return r.GrantGeneration
+		}
+	}
+	t.Fatalf("策略里没有 %s→%s %s/%d", src, dst, proto, port)
+	return 0
+}
+
+func TestCurrentStateEmptyBeforeAnything(t *testing.T) {
+	f := newFixture(t)
+	st, err := f.adm.CurrentState(ctx)
+	if err != nil || st == nil || st.Policy != nil || st.Membership != nil || st.Revocation != nil {
+		t.Fatalf("没有任何登记时应全部为 nil: %+v %v", st, err)
+	}
+}
+
+// 每次签发与撤销都在同一事务里重签成员快照、撤销状态，以及绑定成员版本的策略（POL-07）。
+func TestStateResignedOnApproveAndRevoke(t *testing.T) {
+	f := newFixture(t)
+
+	a := f.approve("甲", "10.77.0.2")
+	s1 := f.state()
+	if s1.mem.Version != 1 || len(s1.mem.ParentDigest) != 0 || !reflect.DeepEqual(memberIDs(s1.mem), []string{a.DeviceID}) ||
+		!bytes.Equal(s1.mem.Members[0].BindingDigest, digest(a.Binding)) {
+		t.Errorf("首份成员快照不对: 版本 %d 成员 %v", s1.mem.Version, memberIDs(s1.mem))
+	}
+	if s1.rev.Version != 1 || len(s1.rev.RevokedDeviceIDs) != 0 || len(s1.rev.RevokedCertFingerprints) != 0 {
+		t.Errorf("首份撤销状态不对: 版本 %d %v", s1.rev.Version, s1.rev.RevokedDeviceIDs)
+	}
+	if s1.pol.Version != 1 || s1.pol.MembershipVersion != 1 || len(s1.pol.Rules) != 0 {
+		t.Errorf("首份策略不对: 版本 %d 成员版本 %d 规则 %d 条", s1.pol.Version, s1.pol.MembershipVersion, len(s1.pol.Rules))
+	}
+	for name, h := range map[string]core.StateHeader{"策略": s1.pol.StateHeader, "成员": s1.mem.StateHeader, "撤销": s1.rev.StateHeader} {
+		if h.NetworkID != f.adm.Trust.NetworkID || h.Generation != f.adm.Trust.Generation || h.IssuedAt != f.now.Unix() {
+			t.Errorf("%s对象头部不对: %+v", name, h)
+		}
+	}
+
+	// 同一申请重复批准是幂等的；RefreshState 在没有变化时也不出新版本。
+	if err := f.adm.RefreshState(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if again := f.state(); !reflect.DeepEqual(again.raw, s1.raw) {
+		t.Error("登记簿没有变化，RefreshState 却重签了对象")
+	}
+
+	// 第二台设备：成员出新版本并接在上一版之后；策略随成员版本出新版本；撤销状态不变。
+	f.now = f.now.Add(time.Minute)
+	b := f.approve("乙", "10.77.0.3")
+	s2 := f.state()
+	if s2.mem.Version != 2 || !bytes.Equal(s2.mem.ParentDigest, digest(s1.raw.Membership)) ||
+		!reflect.DeepEqual(memberIDs(s2.mem), sorted(a.DeviceID, b.DeviceID)) {
+		t.Errorf("第二份成员快照不对: 版本 %d 成员 %v", s2.mem.Version, memberIDs(s2.mem))
+	}
+	for _, m := range s2.mem.Members {
+		want := map[string][]byte{a.DeviceID: digest(a.Binding), b.DeviceID: digest(b.Binding)}[m.DeviceID]
+		if !bytes.Equal(m.BindingDigest, want) {
+			t.Errorf("成员 %s 的绑定摘要不是签发的那份绑定", m.DeviceID)
+		}
+	}
+	if s2.pol.Version != 2 || s2.pol.MembershipVersion != 2 || !bytes.Equal(s2.pol.ParentDigest, digest(s1.raw.Policy)) || s2.pol.IssuedAt != f.now.Unix() {
+		t.Errorf("成员变化后策略没有跟着出新版本: 版本 %d 成员版本 %d", s2.pol.Version, s2.pol.MembershipVersion)
+	}
+	if !bytes.Equal(s2.raw.Revocation, s1.raw.Revocation) {
+		t.Error("没有撤销任何设备，撤销状态却变了")
+	}
+
+	// 撤销乙：成员里没有它，撤销名单里有它的编号与证书指纹，三份对象都出新版本并各自成链。
+	var bb core.DeviceBinding
+	if err := core.Verify(b.Binding, f.adm.Trust.NetworkID, f.adm.Trust.Resolver(), &bb); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Minute)
+	if err := f.adm.Revoke(ctx, b.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	s3 := f.state()
+	if s3.mem.Version != 3 || !bytes.Equal(s3.mem.ParentDigest, digest(s2.raw.Membership)) || !reflect.DeepEqual(memberIDs(s3.mem), []string{a.DeviceID}) {
+		t.Errorf("撤销后的成员快照不对: 版本 %d 成员 %v", s3.mem.Version, memberIDs(s3.mem))
+	}
+	if s3.rev.Version != 2 || !bytes.Equal(s3.rev.ParentDigest, digest(s2.raw.Revocation)) ||
+		!reflect.DeepEqual(s3.rev.RevokedDeviceIDs, []string{b.DeviceID}) || !reflect.DeepEqual(s3.rev.RevokedCertFingerprints, []string{bb.CertFingerprint}) {
+		t.Errorf("撤销状态不对: 版本 %d 编号 %v 指纹 %d 个", s3.rev.Version, s3.rev.RevokedDeviceIDs, len(s3.rev.RevokedCertFingerprints))
+	}
+	if s3.pol.Version != 3 || s3.pol.MembershipVersion != 3 || !bytes.Equal(s3.pol.ParentDigest, digest(s2.raw.Policy)) {
+		t.Errorf("撤销后策略没有跟着出新版本: 版本 %d 成员版本 %d", s3.pol.Version, s3.pol.MembershipVersion)
+	}
+
+	// 撤销不存在或已撤销的设备：失败，且不产生新版本。
+	if err := f.adm.Revoke(ctx, b.DeviceID); err == nil {
+		t.Error("重复撤销没有报错")
+	}
+	if again := f.state(); !reflect.DeepEqual(again.raw, s3.raw) {
+		t.Error("失败的撤销改动了权威状态")
+	}
+
+	// 再撤销甲：撤销名单累积，成员为空。
+	if err := f.adm.Revoke(ctx, a.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	s4 := f.state()
+	if len(s4.mem.Members) != 0 || !reflect.DeepEqual(s4.rev.RevokedDeviceIDs, sorted(a.DeviceID, b.DeviceID)) || len(s4.rev.RevokedCertFingerprints) != 2 {
+		t.Errorf("全部撤销后: 成员 %v 撤销 %v", memberIDs(s4.mem), s4.rev.RevokedDeviceIDs)
+	}
+	if s4.mem.Version != 4 || s4.rev.Version != 3 || s4.pol.MembershipVersion != 4 {
+		t.Errorf("版本号: 成员 %d 撤销 %d 策略绑定的成员版本 %d", s4.mem.Version, s4.rev.Version, s4.pol.MembershipVersion)
+	}
+}
+
+// 设备被撤销时，指向它的规则在同一事务里从策略中去掉，其余规则保留（POL-01、POL-07）。
+func TestPolicyDropsRulesOfRevokedDevices(t *testing.T) {
+	f := newFixture(t)
+	a, b, c := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID, f.approve("丙", "10.77.0.4").DeviceID
+	before := f.sign(
+		admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22},
+		admin.PolicyRule{Src: a, Dst: c, Proto: "tcp", Port: 22},
+		admin.PolicyRule{Src: c, Dst: b, Proto: "udp", Port: 53},
+	)
+	if len(before.Rules) != 3 {
+		t.Fatalf("规则数 %d", len(before.Rules))
+	}
+	if err := f.adm.Revoke(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	s := f.state()
+	if s.pol.Version != before.Version+1 || s.pol.MembershipVersion != s.mem.Version {
+		t.Errorf("撤销后策略版本 %d（此前 %d），绑定成员版本 %d（成员 %d）", s.pol.Version, before.Version, s.pol.MembershipVersion, s.mem.Version)
+	}
+	if len(s.pol.Rules) != 1 || s.pol.Rules[0].SrcDeviceID != a || s.pol.Rules[0].DstDeviceID != b {
+		t.Errorf("撤销丙之后策略里的规则: %+v", s.pol.Rules)
+	}
+	for _, r := range s.pol.Rules {
+		if r.SrcDeviceID == c || r.DstDeviceID == c {
+			t.Errorf("已撤销设备的规则仍在策略里: %+v", r)
+		}
+	}
+	// 没被牵连的规则授权世代不变。
+	if g := gen(t, s.pol, a, b, "tcp", 22); g != gen(t, before, a, b, "tcp", 22) {
+		t.Errorf("无关规则的授权世代变成了 %d", g)
+	}
+	cur, err := f.adm.CurrentPolicy(ctx)
+	if err != nil || !bytes.Equal(cur, s.raw.Policy) {
+		t.Errorf("CurrentPolicy 与 CurrentState 不一致: %v", err)
+	}
+}
+
+// 规则删除后重建，授权世代加一（旧的本地同意不能复用，T30）；其他变化不动它。
+func TestGrantGenerationIncrementsOnlyOnRecreate(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
+	r1 := admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22}
+	r2 := admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 80}
+	r3 := admin.PolicyRule{Src: b, Dst: a, Proto: "udp", Port: 53}
+	g := func(p core.PolicySnapshot, r admin.PolicyRule) uint64 {
+		return gen(t, p, r.Src, r.Dst, r.Proto, uint16(r.Port))
+	}
+
+	p := f.sign(r1, r2)
+	if g(p, r1) != 1 || g(p, r2) != 1 {
+		t.Fatalf("新规则的授权世代应为 1: %d %d", g(p, r1), g(p, r2))
+	}
+	id1 := p.Rules[0].RuleID
+
+	// 无关变化：新增别的规则、调换顺序、成员变化、原样重签。
+	p = f.sign(r2, r3, r1)
+	if g(p, r1) != 1 || g(p, r2) != 1 || g(p, r3) != 1 {
+		t.Errorf("新增无关规则后: %d %d %d", g(p, r1), g(p, r2), g(p, r3))
+	}
+	c := f.approve("丙", "10.77.0.4").DeviceID
+	if s := f.state(); g(s.pol, r1) != 1 || g(s.pol, r2) != 1 || g(s.pol, r3) != 1 || s.pol.Version != p.Version+1 {
+		t.Errorf("成员变化后授权世代变了，或策略没有出新版本: 版本 %d", s.pol.Version)
+	}
+	if err := f.adm.Revoke(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.state(); g(s.pol, r1) != 1 || g(s.pol, r2) != 1 || g(s.pol, r3) != 1 {
+		t.Error("撤销无关设备后授权世代变了")
+	}
+	if err := f.adm.RefreshState(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p = f.sign(r1, r2, r3)
+	if g(p, r1) != 1 || g(p, r2) != 1 || g(p, r3) != 1 {
+		t.Error("原样重签后授权世代变了")
+	}
+
+	// 删除 r1，再建回来：r1 的世代加一，规则编号不变；r2、r3 不动。
+	p = f.sign(r2, r3)
+	if len(p.Rules) != 2 {
+		t.Fatalf("删除后规则数 %d", len(p.Rules))
+	}
+	p = f.sign(r1, r2, r3)
+	if g(p, r1) != 2 || g(p, r2) != 1 || g(p, r3) != 1 {
+		t.Errorf("删除后重建: r1=%d（应为 2） r2=%d r3=%d", g(p, r1), g(p, r2), g(p, r3))
+	}
+	found := false
+	for _, r := range p.Rules {
+		found = found || r.RuleID == id1
+	}
+	if !found {
+		t.Error("重建的规则换了编号")
+	}
+	// 删除期间多次签署也只算一次删除；再来一轮到 3。
+	f.sign(r2)
+	f.sign(r2, r3)
+	f.sign()
+	p = f.sign(r1, r2, r3)
+	if g(p, r1) != 3 || g(p, r2) != 2 || g(p, r3) != 3 {
+		t.Errorf("第二轮删除重建: r1=%d（应为 3） r2=%d（应为 2） r3=%d（应为 3）", g(p, r1), g(p, r2), g(p, r3))
+	}
+	// 重新打开管理端后世代不丢。
+	if err := f.adm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	adm, err := admin.Open(ctx, f.dir, secret, func() time.Time { return f.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.adm = adm
+	t.Cleanup(func() { adm.Close() })
+	f.sign(r2, r3)
+	if p = f.sign(r1, r2, r3); g(p, r1) != 4 || g(p, r2) != 2 {
+		t.Errorf("重新打开后删除重建: r1=%d（应为 4） r2=%d", g(p, r1), g(p, r2))
+	}
+}
+
+// 规则因一端被撤销而从策略里消失，也算删除：之后同一对设备不可能再出现（撤销的设备回不来），
+// 但其余规则不受影响，登记的想要的规则在下次签署时仍按活跃成员过滤。
+func TestRevocationKeepsOtherGenerations(t *testing.T) {
+	f := newFixture(t)
+	a, b, c := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID, f.approve("丙", "10.77.0.4").DeviceID
+	rab := admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22}
+	f.sign(rab, admin.PolicyRule{Src: c, Dst: a, Proto: "tcp", Port: 22})
+	if err := f.adm.Revoke(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	// 又来一台新设备：成员变化触发重签，已撤销设备的规则不会回来。
+	d := f.approve("丁", "10.77.0.4").DeviceID // 复用被释放的地址
+	s := f.state()
+	if len(s.pol.Rules) != 1 || gen(t, s.pol, a, b, "tcp", 22) != 1 {
+		t.Errorf("规则: %+v", s.pol.Rules)
+	}
+	if !reflect.DeepEqual(memberIDs(s.mem), sorted(a, b, d)) || !reflect.DeepEqual(s.rev.RevokedDeviceIDs, []string{c}) {
+		t.Errorf("成员 %v 撤销 %v", memberIDs(s.mem), s.rev.RevokedDeviceIDs)
+	}
+}
+
+func TestPolicyRuleMax(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
+	rule := func(max string) admin.PolicyRule {
+		return admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22, Max: max}
+	}
+	for _, tc := range []struct {
+		max  string
+		want uint64
+	}{
+		{"permanent", 0}, {"", 0}, {"1h", 3600}, {"8h", 8 * 3600}, {"24h", 24 * 3600}, {"30m", 1800}, {"90s", 90}, {"1s", 1}, {"1h30m", 5400},
+	} {
+		t.Run("接受 "+tc.max, func(t *testing.T) {
+			p := f.sign(rule(tc.max))
+			if len(p.Rules) != 1 || p.Rules[0].MaxSeconds != tc.want {
+				t.Errorf("max=%q: MaxSeconds = %d，预期 %d", tc.max, p.Rules[0].MaxSeconds, tc.want)
+			}
+		})
+	}
+	base, err := f.adm.CurrentPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, max := range []string{"0s", "0", "1500ms", "999ms", "1.5s", "garbage", "-1h", "1", "3600", "Permanent", "forever", " 1h", "1h ", "1d", "∞"} {
+		t.Run("拒绝 "+max, func(t *testing.T) {
+			raw, ver, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{rule(max)}})
+			if !errors.Is(err, admin.ErrPolicy) {
+				t.Errorf("max=%q: 得到 %v，预期 ErrPolicy", max, err)
+			}
+			if raw != nil || ver != 0 {
+				t.Errorf("max=%q: 失败时仍返回了快照", max)
+			}
+			if cur, err := f.adm.CurrentPolicy(ctx); err != nil || !bytes.Equal(cur, base) {
+				t.Errorf("max=%q: 失败的签署改动了当前策略", max)
+			}
+		})
+	}
+	// 上限变了是规则内容变了：出新版本。
+	p1 := f.sign(rule("1h"))
+	p2 := f.sign(rule("30m"))
+	if p2.Version != p1.Version+1 || p2.Rules[0].MaxSeconds != 1800 {
+		t.Errorf("调低上限: 版本 %d → %d，MaxSeconds %d", p1.Version, p2.Version, p2.Rules[0].MaxSeconds)
+	}
+	// 策略文件里的 max 字段能被严格解析读到。
+	pf, err := admin.ParsePolicyFile([]byte(`{"rules":[{"src":"a","dst":"b","proto":"tcp","port":22,"max":"8h"}]}`))
+	if err != nil || len(pf.Rules) != 1 || pf.Rules[0].Max != "8h" {
+		t.Errorf("解析 max: %+v %v", pf, err)
+	}
+}
+
+// ---------- 状态签名器 ----------
+
+func (f *fixture) signer(maxLife time.Duration) *admin.Signer {
+	f.t.Helper()
+	sg, err := admin.OpenSigner(ctx, f.dir, secret, func() time.Time { return f.now }, maxLife)
+	if err != nil {
+		f.t.Fatalf("OpenSigner: %v", err)
+	}
+	f.t.Cleanup(func() { sg.Close() })
+	return sg
+}
+
+func (f *fixture) verifier(hw freshness.HighWater, maxLife time.Duration) *freshness.Verifier {
+	f.t.Helper()
+	v, err := freshness.NewVerifier(freshness.Config{NetworkID: f.adm.Trust.NetworkID, Generation: f.adm.Trust.Generation, DeviceID: "dev-any",
+		Keys: f.adm.Trust.Resolver(), Now: func() time.Time { return f.now }, MaxProofLifetime: maxLife}, hw)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return v
+}
+
+func TestOpenSignerRequiresInitAndSecret(t *testing.T) {
+	if _, err := admin.OpenSigner(ctx, t.TempDir(), secret, nil, 0); !errors.Is(err, admin.ErrNotInit) {
+		t.Errorf("未初始化的目录: 得到 %v", err)
+	}
+	f := newFixture(t)
+	if sg, err := admin.OpenSigner(ctx, f.dir, []byte("wrong secret"), nil, 0); err == nil {
+		sg.Close()
+		t.Error("错误的解锁口令打开了状态签名器")
+	}
+}
+
+func TestSignerIssueNoStateYet(t *testing.T) {
+	f := newFixture(t)
+	sg := f.signer(0)
+	b, err := sg.Issue(ctx, time.Minute)
+	if !errors.Is(err, admin.ErrNoState) || b != nil {
+		t.Fatalf("没有权威状态时: %v %v", b != nil, err)
+	}
+	if _, err := sg.StateKey(ctx); err != nil {
+		t.Errorf("没有权威状态时 StateKey: %v", err)
+	}
+	// 一有状态就能签，序号从 1 起。
+	f.approve("甲", "10.77.0.2")
+	b, err = sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.verifier(freshness.HighWater{}, 0).Accept(*b)
+	if err != nil || st.Proof.Sequence != 1 {
+		t.Fatalf("首份证明: %v", err)
+	}
+}
+
+func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
+	f.sign(admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22})
+	sg := f.signer(0)
+
+	bundle, err := sg.Issue(ctx, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := f.state()
+	if !bytes.Equal(bundle.Policy, cur.raw.Policy) || !bytes.Equal(bundle.Membership, cur.raw.Membership) || !bytes.Equal(bundle.Revocation, cur.raw.Revocation) {
+		t.Error("证明所附的对象不是登记簿里的当前状态")
+	}
+	v := f.verifier(freshness.HighWater{}, 0)
+	st, err := v.Accept(*bundle)
+	if err != nil {
+		t.Fatalf("端点校验器不接受签名器的证明: %v", err)
+	}
+	p := st.Proof
+	if p.Scope != "*" || p.Sequence != 1 || p.IssuedAt != f.now.Unix() || p.ExpiresAt != f.now.Add(10*time.Minute).Unix() || !st.ValidUntil.Equal(f.now.Add(10*time.Minute)) {
+		t.Errorf("证明内容不对: 范围 %q 序号 %d 有效 %d 秒", p.Scope, p.Sequence, p.ExpiresAt-p.IssuedAt)
+	}
+	if p.Policy.Version != cur.pol.Version || !bytes.Equal(p.Policy.Digest, digest(cur.raw.Policy)) ||
+		p.Membership.Version != cur.mem.Version || !bytes.Equal(p.Membership.Digest, digest(cur.raw.Membership)) ||
+		p.Revocation.Version != cur.rev.Version || !bytes.Equal(p.Revocation.Digest, digest(cur.raw.Revocation)) {
+		t.Error("证明绑定的版本或摘要不是当前三份对象")
+	}
+	// 证明是 freshness 密钥签的：换一把同用途的密钥当信任根就验不过。
+	other, err := keystore.Generate(core.PurposeFreshness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := *f.adm.Trust
+	wrong.FreshnessKey = other.Public()
+	wv, err := freshness.NewVerifier(freshness.Config{NetworkID: wrong.NetworkID, Generation: wrong.Generation, DeviceID: "dev-any",
+		Keys: wrong.Resolver(), Now: func() time.Time { return f.now }}, freshness.HighWater{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wv.Accept(*bundle); err == nil {
+		t.Error("另一把状态签名密钥作信任根时证明仍被接受")
+	}
+
+	// 状态没变再签：续签，序号不变，签发时间前进；同一校验器照常接受。
+	f.now = f.now.Add(time.Minute)
+	renew, err := sg.Issue(ctx, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err = v.Accept(*renew)
+	if err != nil || st.Proof.Sequence != 1 || st.Proof.IssuedAt != f.now.Unix() {
+		t.Errorf("续签: %v", err)
+	}
+	// 状态变了：序号加一，证明绑定新策略。
+	key1, err := sg.StateKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := sg.StateKey(ctx); again != key1 {
+		t.Error("状态没变 StateKey 却变了")
+	}
+	f.sign()
+	key2, err := sg.StateKey(ctx)
+	if err != nil || key2 == key1 {
+		t.Errorf("策略变了 StateKey 没变: %v", err)
+	}
+	next, err := sg.Issue(ctx, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err = v.Accept(*next)
+	if err != nil || st.Proof.Sequence != 2 || st.Policy.Version != cur.pol.Version+1 {
+		t.Errorf("状态变化后的证明: %v", err)
+	}
+	// 撤销也会让 StateKey 变化（撤销不应被续签间隔拖住）。
+	if err := f.adm.Revoke(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if key3, err := sg.StateKey(ctx); err != nil || key3 == key2 {
+		t.Errorf("撤销后 StateKey 没变: %v", err)
+	}
+	// 旧的一组在见过新一组的端点上是回退。
+	if _, err := v.Accept(*bundle); !errors.Is(err, freshness.ErrRollback) {
+		t.Errorf("旧证明: 得到 %v，预期 ErrRollback", err)
+	}
+}
+
+// 提交序号落盘：重新打开签名器后不从头开始，端点不会把新证明当作回退，也不会把旧序号配上新内容。
+func TestSignerSequencePersistsAcrossReopen(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
+	v := f.verifier(freshness.HighWater{}, 0)
+	seq := func(bd *freshness.Bundle) uint64 {
+		t.Helper()
+		st, err := v.Accept(*bd)
+		if err != nil {
+			t.Fatalf("端点不接受: %v", err)
+		}
+		return st.Proof.Sequence
+	}
+
+	sg, err := admin.OpenSigner(ctx, f.dir, secret, func() time.Time { return f.now }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1, err := sg.Issue(ctx, 0)
+	if err != nil || seq(b1) != 1 {
+		t.Fatalf("第一份: %v", err)
+	}
+	f.sign(admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22})
+	b2, err := sg.Issue(ctx, 0)
+	if err != nil || seq(b2) != 2 {
+		t.Fatalf("第二份: %v", err)
+	}
+	if err := sg.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 重新打开，状态没变：仍是序号 2（不是 1，也不是 3）。
+	f.now = f.now.Add(time.Minute)
+	sg, err = admin.OpenSigner(ctx, f.dir, secret, func() time.Time { return f.now }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b3, err := sg.Issue(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := seq(b3); got != 2 {
+		t.Errorf("重新打开后续签的序号是 %d，应为 2", got)
+	}
+	if !bytes.Equal(b3.Policy, b2.Policy) {
+		t.Error("重新打开后续签附带的策略变了")
+	}
+	if err := sg.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 关着的时候状态变了：重新打开后序号接着走到 3。
+	f.sign()
+	sg = f.signer(0)
+	b4, err := sg.Issue(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := seq(b4); got != 3 {
+		t.Errorf("重新打开后新状态的序号是 %d，应为 3", got)
+	}
+	// 全新的端点（没有高水位）也接受它；老的几份对见过第 3 号的端点都是回退。
+	if st, err := f.verifier(freshness.HighWater{}, 0).Accept(*b4); err != nil || st.Proof.Sequence != 3 {
+		t.Errorf("全新端点: %v", err)
+	}
+	for i, old := range []*freshness.Bundle{b1, b2, b3} {
+		if _, err := v.Accept(*old); !errors.Is(err, freshness.ErrRollback) {
+			t.Errorf("第 %d 份旧证明: 得到 %v，预期 ErrRollback", i+1, err)
+		}
+	}
+}
+
+// 证明的有效期不会超过上限：要求更长的被截到上限，端点对超过自己上限的证明一律拒绝（POL-05）。
+func TestSignerLifetimeCapped(t *testing.T) {
+	f := newFixture(t)
+	f.approve("甲", "10.77.0.2")
+	life := func(b *freshness.Bundle) time.Duration {
+		t.Helper()
+		// 证明本身用 freshness 公钥验签后读出有效期。
+		var p core.FreshnessProof
+		if err := core.Verify(b.Proof, f.adm.Trust.NetworkID, f.adm.Trust.Resolver(), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.IssuedAt != f.now.Unix() {
+			t.Errorf("签发时间 %d，当前 %d", p.IssuedAt, f.now.Unix())
+		}
+		return time.Duration(p.ExpiresAt-p.IssuedAt) * time.Second
+	}
+
+	// 上限给得比规格上限还大：按规格上限算（只可调短）。
+	sg := f.signer(24 * time.Hour)
+	for _, ask := range []time.Duration{24 * time.Hour, freshness.DefaultMaxProofLifetime + time.Second, 0, -time.Minute} {
+		b, err := sg.Issue(ctx, ask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := life(b); got != freshness.DefaultMaxProofLifetime {
+			t.Errorf("要求 %s: 证明有效期 %s，应为上限 %s", ask, got, freshness.DefaultMaxProofLifetime)
+		}
+		if _, err := f.verifier(freshness.HighWater{}, 0).Accept(*b); err != nil {
+			t.Errorf("要求 %s: 端点不接受: %v", ask, err)
+		}
+	}
+	if b, err := sg.Issue(ctx, 5*time.Minute); err != nil || life(b) != 5*time.Minute {
+		t.Errorf("要求 5 分钟: %v", err)
+	}
+	sg.Close()
+
+	// 上限调短到 2 分钟：要求更长的一律截到 2 分钟。
+	short := f.signer(2 * time.Minute)
+	for _, ask := range []time.Duration{10 * time.Minute, 2*time.Minute + time.Second, 0} {
+		b, err := short.Issue(ctx, ask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := life(b); got != 2*time.Minute {
+			t.Errorf("上限 2 分钟、要求 %s: 证明有效期 %s", ask, got)
+		}
+	}
+	short.Close()
+
+	// 端点上限比证明有效期短：拒绝（ErrLifetime），不是悄悄按短的算。
+	full := f.signer(0)
+	b, err := full.Issue(ctx, freshness.DefaultMaxProofLifetime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.verifier(freshness.HighWater{}, 5*time.Minute).Accept(*b); !errors.Is(err, freshness.ErrLifetime) {
+		t.Errorf("端点上限 5 分钟、证明 15 分钟: 得到 %v，预期 ErrLifetime", err)
+	}
+	// 过了截止时刻：拒绝。
+	f.now = f.now.Add(freshness.DefaultMaxProofLifetime)
+	if _, err := f.verifier(freshness.HighWater{}, 0).Accept(*b); !errors.Is(err, freshness.ErrExpired) {
+		t.Errorf("到期的证明: 得到 %v，预期 ErrExpired", err)
+	}
+}
