@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 建立四个网络命名空间并接到同一网桥，模拟 G/A/B/C 的底层可达网络。可重复执行。
+# 建立五个网络命名空间并接到同一网桥，模拟 G/S/A/B/C 的底层可达网络。可重复执行。
 source "$(dirname "$0")/env.sh"
 lab_require_root
 

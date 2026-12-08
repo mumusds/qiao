@@ -4,13 +4,14 @@ set -euo pipefail
 
 LAB_BRIDGE="qiao-lab0"
 LAB_UNDERLAY="192.0.2"          # 192.0.2.0/24
-LAB_NODES=(g a b c)             # G 网关、A 笔记本、B 开发机、C GPU 机
+LAB_NODES=(g s a b c)           # G 网关、S 可信管理端（状态签名器 + 测试邮件）、A 笔记本、B 开发机、C GPU 机
 
 lab_ns() { echo "qiao-$1"; }
 
 lab_ip() {
   case "$1" in
     g) echo "${LAB_UNDERLAY}.1" ;;
+    s) echo "${LAB_UNDERLAY}.2" ;;
     a) echo "${LAB_UNDERLAY}.10" ;;
     b) echo "${LAB_UNDERLAY}.20" ;;
     c) echo "${LAB_UNDERLAY}.30" ;;

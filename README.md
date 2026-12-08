@@ -31,7 +31,7 @@ make all
 ./bin/qiaoctl --version
 ```
 
-本地四节点实验网（需 root）：
+本地五节点实验网（需 root）：
 
 ```bash
 sudo make lab-up
@@ -39,7 +39,7 @@ sudo make lab-up
 
 ## 文档
 
-从 [docs/README.md](docs/README.md) 开始。验收基线是 [docs/spec](docs/spec/加密组网项目开发需求规格说明书-v1.5.md) 下的 v1.5 规格，不得修改。
+从 [docs/README.md](docs/README.md) 开始。验收基线是 [docs/spec](docs/spec/加密组网项目开发需求规格说明书-v1.5.md) 下的 v1.5 规格原文加 [补充与勘误](docs/spec/补充与勘误.md)。
 
 ## 许可证
 

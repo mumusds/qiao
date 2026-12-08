@@ -5,7 +5,7 @@
 ## 先读什么
 
 - `docs/README.md`：文档索引
-- `docs/spec/`：**验收基线 v1.5，禁止修改**（`make docs-check` 校验 SHA-256）
+- `docs/spec/`：验收基线。v1.5 原文**禁止修改**（`make docs-check` 校验 SHA-256）；修订只写进 `docs/spec/补充与勘误.md`，且只收紧或澄清，不放宽安全要求
 - `docs/reference/`：文档包 01～04 原文，是建议，不改动；有不同结论写 ADR
 - `docs/dev/07-里程碑与任务卡.md`：一轮只做一张卡
 - `docs/dev/09-安全开发要点.md`：写数据面、授权、持久化代码前必读
@@ -15,7 +15,11 @@
 - `make all`：lint + test + build
 - `make race`：带竞争检测的测试
 - `make docs-check`：基线摘要与文档链接
-- `make lab-up` / `lab-down`：netns 四节点实验网，需 root；容器里先 `apt-get install -y iproute2 iputils-ping`
+- `make lab-up` / `lab-down`：netns 五节点实验网（G、S、A、B、C），需 root；容器里先 `apt-get install -y iproute2 iputils-ping`
+
+## 验证策略
+
+开发全程用模拟环境（单元测试、`scripts/lab` 实验网）验证并推进里程碑；项目完成后负责人在内网真机统一验收。模拟做不到的项如实登记“待内网真机验证”，不写成通过。部署环境相关的选择（签名器放哪、密钥保护方式、SMTP 等）做成可配置项，见 `docs/dev/10-部署参数与默认值.md`，不要为此停下来问。
 
 ## 规则
 

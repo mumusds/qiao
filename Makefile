@@ -35,7 +35,7 @@ fmt:
 check-env: ## 检查本机开发依赖
 	@scripts/check-env.sh
 
-lab-up: ## 建立 G/A/B/C 四节点 netns 实验网（需 root）
+lab-up: ## 建立 G/S/A/B/C 五节点 netns 实验网（需 root）
 	scripts/lab/up.sh
 
 lab-down:
