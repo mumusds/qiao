@@ -1,7 +1,7 @@
 {
   "ok": true,
   "phase": "enrolled",
-  "network_id": "net-a445e9ad489e4547",
+  "network_id": "net-44c6adfe6f2aee42",
   "name": "开发笔记本",
   "virtual_ip": "10.77.0.2",
   "overlay": "10.77.0.0/24",
@@ -42,6 +42,11 @@
       "id": "routes",
       "status": "pass",
       "detail": "只有 10.77.0.0/24 经隧道；默认路由 IPv4 走 eth0、IPv6 走 无，未被改动"
+    },
+    {
+      "id": "data-path",
+      "status": "pass",
+      "detail": "到网关隧道的会话正常。对端 0 个：直连 0，经自有网关中继 0，无可用路径 0"
     }
   ]
 }

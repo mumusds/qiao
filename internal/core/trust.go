@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -94,6 +96,9 @@ type Bootstrap struct {
 	Trust      TrustBundle `json:"trust"`
 	GatewayURL string      `json:"gateway_url"`     // 固定的控制目的地（PRIV-01）
 	GatewayPin string      `json:"gateway_tls_pin"` // 网关 TLS 证书公钥信息的 SHA-256（十六进制）
+	// GatewayTunnel 是网关隧道（发现与中继）的底层地址 host:port。它不受信任根指纹保护，也不需要：
+	// 那个地址上的节点必须出示根证书签发的、地址为网关地址的证书，握手才会成功。
+	GatewayTunnel string `json:"gateway_tunnel,omitempty"`
 }
 
 func (b *Bootstrap) Validate() error {
@@ -105,6 +110,12 @@ func (b *Bootstrap) Validate() error {
 	}
 	if raw, err := hex.DecodeString(b.GatewayPin); err != nil || len(raw) != sha256.Size {
 		return fmt.Errorf("%w: 网关 TLS 指纹", ErrBadTrust)
+	}
+	if b.GatewayTunnel != "" {
+		host, port, err := net.SplitHostPort(b.GatewayTunnel)
+		if p, perr := strconv.Atoi(port); err != nil || perr != nil || host == "" || p < 1 || p > 65535 {
+			return fmt.Errorf("%w: 网关隧道地址须为 host:port", ErrBadTrust)
+		}
 	}
 	return nil
 }
@@ -197,3 +208,16 @@ type IssuerRequest struct {
 
 func (IssuerRequest) MsgType() MsgType  { return MsgIssuerRequest }
 func (r IssuerRequest) Network() string { return r.NetworkID }
+
+// DeviceRequest 是已入网设备对网关控制接口的一次调用凭据，由设备的授权密钥签署。
+// 网关用已签发绑定里的授权公钥验证它，据此知道调用者是哪台设备。
+type DeviceRequest struct {
+	NetworkID string `cbor:"1,keyasint"`
+	DeviceID  string `cbor:"2,keyasint"`
+	Action    string `cbor:"3,keyasint"` // 如 "sync"
+	Nonce     []byte `cbor:"4,keyasint"` // 一次性，防重放
+	IssuedAt  int64  `cbor:"5,keyasint"`
+}
+
+func (DeviceRequest) MsgType() MsgType  { return MsgDeviceRequest }
+func (r DeviceRequest) Network() string { return r.NetworkID }

@@ -63,12 +63,13 @@ create table devices(
 create unique index devices_active_ip on devices(virtual_ip) where state = 'active';
 -- 出现过的全部公钥，永不删除：撤销的设备不能带着旧密钥回来，一把密钥不能属于两台设备或两种用途。
 create table used_keys(pubkey blob primary key, device_id text not null) strict;
-`}}
+`}, {Version: 2, SQL: migrationsV2}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {
 	Trust  *core.TrustBundle
 	issuer *keystore.Key
+	policy *keystore.Key
 	db     *store.DB
 	now    func() time.Time
 	// CertLifetime 是签发的设备证书有效期；只能短于 nebcert.MaxDeviceCertLifetime。
@@ -196,7 +197,16 @@ func Open(ctx context.Context, dir string, secret []byte, now func() time.Time) 
 	if err != nil {
 		return nil, err
 	}
-	return &Admin{Trust: t, issuer: issuer, db: db, now: now, CertLifetime: DefaultCertLifetime}, nil
+	policy, err := keystore.Load(filepath.Join(dir, filePolicy), secret, core.PurposePolicy)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if !bytes.Equal(policy.Public(), t.PolicyKey) {
+		db.Close()
+		return nil, fmt.Errorf("admin: 策略密钥文件与信任根不符")
+	}
+	return &Admin{Trust: t, issuer: issuer, policy: policy, db: db, now: now, CertLifetime: DefaultCertLifetime}, nil
 }
 
 func (a *Admin) Close() error { return a.db.Close() }

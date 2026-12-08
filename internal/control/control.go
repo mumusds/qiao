@@ -33,6 +33,11 @@ const (
 	PathAdminIssue   = "/v1/admin/enroll/issue"
 	PathAdminReject  = "/v1/admin/enroll/reject"
 
+	PathAdminPolicy = "/v1/admin/policy/publish"
+	PathSync        = "/v1/sync"
+
+	ActionPolicy  = "policy.publish"
+	ActionSync    = "sync"
 	ActionPending = "enroll.pending"
 	ActionIssue   = "enroll.issue"
 	ActionReject  = "enroll.reject"
@@ -85,6 +90,23 @@ type RejectPayload struct {
 	Reason       string `json:"reason"`
 }
 
+// PolicyPayload 是发布策略的正文：签名的策略快照原文。
+type PolicyPayload struct {
+	Policy []byte `json:"policy"`
+}
+
+// SyncRequest 是设备同步请求：设备授权密钥签署的 DeviceRequest。
+type SyncRequest struct {
+	Auth []byte `json:"auth"`
+}
+
+// SyncResponse 是网关给一台设备的同步数据。全部是签名对象的原文，设备逐个验证，不信网关的转述。
+// Peers 只含与请求设备之间存在规则的对端的绑定（GW-02：只提供必要的信息）。
+type SyncResponse struct {
+	Policy []byte   `json:"policy,omitempty"`
+	Peers  [][]byte `json:"peers"`
+}
+
 type Health struct {
 	NetworkID string `json:"network_id"`
 	Time      int64  `json:"time"`
@@ -109,6 +131,8 @@ const (
 	CodeNotFound      = "not_found"
 	CodeState         = "state_conflict"
 	CodeAdminAuth     = "admin_auth"
+	CodeDeviceAuth    = "device_auth"
+	CodeStale         = "stale_version"
 	CodeInternal      = "internal"
 )
 
@@ -246,4 +270,16 @@ func (c *Client) Issue(ctx context.Context, s Signer, p IssuePayload) error {
 // Reject 拒绝一条申请。
 func (c *Client) Reject(ctx context.Context, s Signer, p RejectPayload) error {
 	return c.admin(ctx, s, PathAdminReject, ActionReject, p, nil)
+}
+
+// PublishPolicy 把签名的策略快照交给网关分发。
+func (c *Client) PublishPolicy(ctx context.Context, s Signer, policy []byte) error {
+	return c.admin(ctx, s, PathAdminPolicy, ActionPolicy, PolicyPayload{Policy: policy}, nil)
+}
+
+// Sync 拉取本设备的同步数据。auth 是设备签署的 DeviceRequest。
+func (c *Client) Sync(ctx context.Context, auth []byte) (*SyncResponse, error) {
+	var r SyncResponse
+	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth}, &r)
+	return &r, err
 }

@@ -111,7 +111,7 @@ func Run(ctx context.Context, o Options) *Report {
 	r.checkConflicts(overlay, o.Tun)
 	r.checkGateway(ctx, boot.GatewayURL, boot.GatewayPin, boot.Trust.NetworkID, o.Timeout)
 	if en == nil {
-		for _, id := range []string{"tun", "guard", "routes"} {
+		for _, id := range []string{"tun", "guard", "routes", "data-path"} {
 			r.add(id, Skip, "入网完成后才检查", "")
 		}
 		return r.finish()
@@ -120,6 +120,7 @@ func Run(ctx context.Context, o Options) *Report {
 	tunOK := r.checkTun(o.Tun, ip, overlay)
 	r.checkGuard(ctx, o.Nft, o.Tun, overlay)
 	r.checkRoutes(o.Tun, overlay, tunOK)
+	r.checkDataPath(o.Dir, o.Now)
 	return r.finish()
 }
 
@@ -349,4 +350,43 @@ func (r *Report) checkRoutes(tun string, overlay netip.Prefix, tunOK bool) {
 		return
 	}
 	r.add("routes", Pass, fmt.Sprintf("只有 %s 经隧道；默认路由 IPv4 走 %s、IPv6 走 %s，未被改动", overlay, r.DefaultV4, r.DefaultV6), "")
+}
+
+// 数据路径（NET-01）：到网关隧道的会话，以及到每个有规则的对端的路径。
+// 任何一个对端既不能直连也不能经网关中继时，明确报告“没有可用数据路径”。
+func (r *Report) checkDataPath(dir string, now time.Time) {
+	st, err := endpoint.LoadStatus(dir)
+	if err != nil || now.Sub(time.Unix(st.UpdatedAt, 0)) > endpoint.StatusFreshFor {
+		r.add("data-path", Fail, "读不到 qiaod 的最新状态（服务未运行，或已停止更新）", "启动 qiaod")
+		return
+	}
+	var parts, down []string
+	direct, relay := 0, 0
+	for _, p := range st.Peers {
+		switch p.Path {
+		case "direct":
+			direct++
+		case "relay":
+			relay++
+		default:
+			down = append(down, p.IP)
+		}
+	}
+	parts = append(parts, fmt.Sprintf("对端 %d 个：直连 %d，经自有网关中继 %d，无可用路径 %d", len(st.Peers), direct, relay, len(down)))
+	if st.LastSyncError != "" {
+		parts = append(parts, "最近一次策略同步失败（沿用本机已验证的规则）")
+	}
+	switch {
+	case len(down) > 0 && st.Gateway != "connected":
+		r.add("data-path", Fail, "没有可用数据路径："+strings.Join(down, "、")+" 直连不通，到网关隧道的会话也不通，无法中继。"+strings.Join(parts, "；"),
+			"检查本机到网关隧道端口（UDP）的网络；网关的控制服务可达不代表数据路径可用")
+	case len(down) > 0:
+		r.add("data-path", Fail, "没有可用数据路径："+strings.Join(down, "、")+" 直连与经网关中继都不通（对端可能离线，或网关未提供中继）。"+strings.Join(parts, "；"),
+			"确认对端在线；确认网关开启了中继")
+	case st.Gateway != "connected":
+		r.add("data-path", Fail, "到网关隧道的会话不通：现有直连不受影响，但直连一旦失效将没有中继可用。"+strings.Join(parts, "；"),
+			"检查本机到网关隧道端口（UDP）的网络")
+	default:
+		r.add("data-path", Pass, "到网关隧道的会话正常。"+strings.Join(parts, "；"), "")
+	}
 }

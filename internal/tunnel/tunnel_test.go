@@ -1,0 +1,399 @@
+package tunnel
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/binary"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/tunnel/nebcert"
+)
+
+var overlayNet = netip.MustParsePrefix("10.77.0.0/24")
+
+type loopCA struct {
+	pem  []byte
+	sign nebcert.SignFunc
+	t    *testing.T
+}
+
+func newLoopCA(t *testing.T) *loopCA {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	sign := func(b []byte) ([]byte, error) { return ed25519.Sign(priv, b), nil }
+	now := time.Now().Add(-time.Hour)
+	ca, err := nebcert.NewCA("test-net", overlayNet, pub, now, now.Add(48*time.Hour), sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := ca.MarshalPEM()
+	return &loopCA{pem: p, sign: sign, t: t}
+}
+
+func (c *loopCA) issue(id, ip string) (*keystore.TunnelKey, []byte) {
+	k, _ := keystore.GenerateTunnel()
+	ca, _ := nebcert.ParseCA(c.pem)
+	now := time.Now().Add(-time.Minute)
+	crt, err := nebcert.Issue(ca, c.sign, nebcert.Request{DeviceID: id, VirtualIP: netip.MustParseAddr(ip), TunnelPublicKey: k.Public(), NotBefore: now, NotAfter: now.Add(time.Hour)})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	p, _ := crt.MarshalPEM()
+	return k, p
+}
+
+// pipeTun 在测试里充当隧道接口：app 一侧写入的包由隧道读走，隧道写回的包由 app 一侧读到。
+type pipeTun struct {
+	toTunnel   chan []byte
+	fromTunnel chan []byte
+	done       chan struct{}
+}
+
+func newPipeTun() *pipeTun {
+	return &pipeTun{toTunnel: make(chan []byte, 64), fromTunnel: make(chan []byte, 64), done: make(chan struct{})}
+}
+func (p *pipeTun) Read(b []byte) (int, error) {
+	select {
+	case pkt := <-p.toTunnel:
+		return copy(b, pkt), nil
+	case <-p.done:
+		return 0, os.ErrClosed
+	}
+}
+func (p *pipeTun) Write(b []byte) (int, error) {
+	select {
+	case p.fromTunnel <- append([]byte(nil), b...):
+	default:
+	}
+	return len(b), nil
+}
+func (p *pipeTun) Close() error {
+	select {
+	case <-p.done:
+	default:
+		close(p.done)
+	}
+	return nil
+}
+
+func udpPacket(src, dst netip.Addr, dport uint16, payload string) []byte {
+	b := make([]byte, 28+len(payload))
+	b[0], b[8], b[9] = 0x45, 64, 17
+	binary.BigEndian.PutUint16(b[2:], uint16(len(b)))
+	s, d := src.As4(), dst.As4()
+	copy(b[12:], s[:])
+	copy(b[16:], d[:])
+	var sum uint32
+	for i := 0; i < 20; i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(b[i:]))
+	}
+	for sum>>16 != 0 {
+		sum = sum&0xffff + sum>>16
+	}
+	binary.BigEndian.PutUint16(b[10:], ^uint16(sum))
+	binary.BigEndian.PutUint16(b[20:], 40000)
+	binary.BigEndian.PutUint16(b[22:], dport)
+	binary.BigEndian.PutUint16(b[24:], uint16(8+len(payload)))
+	copy(b[28:], payload)
+	return b
+}
+
+func freePort(t *testing.T) netip.AddrPort {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort()
+}
+
+func recv(p *pipeTun, d time.Duration) string {
+	select {
+	case b := <-p.fromTunnel:
+		if len(b) > 28 {
+			return string(b[28:])
+		}
+		return "?"
+	case <-time.After(d):
+		return ""
+	}
+}
+
+type node struct {
+	tun  *Tunnel
+	pipe *pipeTun
+	ip   netip.Addr
+}
+
+func startEndpoint(t *testing.T, ca *loopCA, id, ip string, gw netip.AddrPort) *node {
+	k, crt := ca.issue(id, ip)
+	p := newPipeTun()
+	tn, err := Start(Config{CAPEM: ca.pem, CertPEM: crt, Key: k, Self: netip.MustParseAddr(ip), Overlay: overlayNet,
+		Listen: freePort(t), GatewayUnderlay: gw.String(), TunName: "qiaotest", Tun: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tn.Stop)
+	return &node{tun: tn, pipe: p, ip: netip.MustParseAddr(ip)}
+}
+
+// 三个节点跑在回环上：网关 G、端点 A 与 B，另有 C 与任何人都没有规则。
+func TestEndpointsThroughGateway(t *testing.T) {
+	ca := newLoopCA(t)
+	gk, gcrt := ca.issue("gateway", "10.77.0.1")
+	gwAddr := freePort(t)
+	g, err := Start(Config{Gateway: true, CAPEM: ca.pem, CertPEM: gcrt, Key: gk, Self: netip.MustParseAddr("10.77.0.1"), Overlay: overlayNet, Listen: gwAddr, Relay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Stop)
+	a := startEndpoint(t, ca, "dev-a", "10.77.0.2", gwAddr)
+	b := startEndpoint(t, ca, "dev-b", "10.77.0.3", gwAddr)
+	c := startEndpoint(t, ca, "dev-c", "10.77.0.4", gwAddr)
+
+	send := func(from *node, to netip.Addr, port uint16, msg string) {
+		from.pipe.toTunnel <- udpPacket(from.ip, to, port, msg)
+	}
+
+	// 1. 没有规则时：闸门拦下，上游看不到包，不产生对 B 的握手（G1）。
+	send(a, b.ip, 5000, "before-rules")
+	if got := recv(b.pipe, 500*time.Millisecond); got != "" {
+		t.Fatalf("没有规则却送达: %q", got)
+	}
+	if d, _, _, _ := a.tun.Drops(); d != 1 {
+		t.Fatalf("出站闸门丢弃计数 %d，应为 1", d)
+	}
+	if a.tun.ctrl.GetHostInfoByVpnAddr(b.ip, true) != nil || a.tun.ctrl.GetHostInfoByVpnAddr(b.ip, false) != nil {
+		t.Fatal("未获准的目的地址触发了握手")
+	}
+
+	// 2. 网关默认拒绝一切查询：即使端点两侧都有规则，也拿不到对方地址，建不了会话。
+	pair := func(x, y netip.Addr) {
+		if err := a.tun.SetRules([]netip.Addr{b.ip}, nil, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.tun.SetRules([]netip.Addr{a.ip}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pair(a.ip, b.ip)
+	g.SetQueryFilter(func(q, target netip.Addr) bool {
+		return (q == a.ip && target == b.ip) || (q == b.ip && target == a.ip)
+	})
+
+	// 3. 放行的端口送达。
+	deadline := time.Now().Add(15 * time.Second)
+	var got string
+	for got == "" && time.Now().Before(deadline) {
+		send(a, b.ip, 5000, "hello-b")
+		got = recv(b.pipe, 300*time.Millisecond)
+	}
+	if got != "hello-b" {
+		t.Fatalf("放行的流量未送达: %q", got)
+	}
+	if p := a.tun.Path(b.ip); p.State == PathNone || !p.CertOK {
+		t.Fatalf("路径状态 %+v", p)
+	}
+
+	// 4. 同一对端、未放行的端口不送达（规则精确到端口）。
+	send(a, b.ip, 5001, "wrong-port")
+	if got := recv(b.pipe, 500*time.Millisecond); got != "" {
+		t.Fatalf("未放行的端口送达: %q", got)
+	}
+	// 5. 反方向没有规则：B 不能向 A 的端口发起。
+	b.pipe.toTunnel <- udpPacket(b.ip, a.ip, 5000, "reverse")
+	if got := recv(a.pipe, 500*time.Millisecond); got != "" {
+		t.Fatalf("反方向未授权却送达: %q", got)
+	}
+	// 6. 伪造源地址的出站包在本机闸门就被拦下。
+	a.pipe.toTunnel <- udpPacket(c.ip, b.ip, 5000, "spoofed-src")
+	if got := recv(b.pipe, 500*time.Millisecond); got != "" {
+		t.Fatalf("伪造源地址的包送达: %q", got)
+	}
+	if _, s, _, _ := a.tun.Drops(); s != 1 {
+		t.Errorf("伪造源丢弃计数 %d", s)
+	}
+
+	// 7. C 与谁都没有规则：C 发往 B 被 C 自己的闸门拦下；即使 C 绕过闸门，网关也不告诉它 B 在哪。
+	send(c, b.ip, 5000, "from-c")
+	if got := recv(b.pipe, 500*time.Millisecond); got != "" {
+		t.Fatalf("无规则的 C 送达了 B: %q", got)
+	}
+	c.tun.gate.set(c.ip, []netip.Addr{b.ip}) // 模拟被攻破的 C 去掉了自己的闸门
+	c.tun.ctrl.CreateTunnel(b.ip)
+	time.Sleep(2 * time.Second)
+	if c.tun.ctrl.GetHostInfoByVpnAddr(b.ip, false) != nil {
+		// 中继通道不受查询过滤约束（见 ADR 0010）：会话可能经网关建立，但 B 没有给 C 的规则。
+		send(c, b.ip, 5000, "from-c-bypass")
+		if got := recv(b.pipe, 500*time.Millisecond); got != "" {
+			t.Fatalf("绕过闸门的 C 送达了 B: %q", got)
+		}
+	}
+	if q := c.tun.ctrl.QueryLighthouse(b.ip); q != nil {
+		for owner, c := range *q {
+			if len(c.Learned) > 0 || len(c.Reported) > 0 {
+				t.Fatalf("网关向无规则的 C 泄露了 B 的候选地址（来源 %s）: %+v", owner, c)
+			}
+		}
+	}
+
+	// 8. 撤掉规则：闸门立刻拦下，会话被拆除。
+	if err := a.tun.SetRules(nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	send(a, b.ip, 5000, "after-revoke")
+	if got := recv(b.pipe, 500*time.Millisecond); got != "" {
+		t.Fatalf("撤掉规则后仍送达: %q", got)
+	}
+	if a.tun.Path(b.ip).State != PathNone {
+		t.Error("撤掉规则后会话仍在")
+	}
+}
+
+func TestRenderIsFixedAndMinimal(t *testing.T) {
+	in := renderInput{ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"),
+		gwVIP: netip.MustParseAddr("10.77.0.1"), gwUnderlay: "192.0.2.1:4242", mtu: 1300,
+		in: []Rule{{Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 22}, {Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 22},
+			{Peer: netip.MustParseAddr("10.77.0.3"), Proto: "icmp", Port: 1}, {Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 0}}}
+	a, err := render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := render(in)
+	if a != b {
+		t.Error("同样的输入生成了不同的配置")
+	}
+	for _, banned := range []string{"sshd", "stats", "serve_dns", "local_api", "am_lighthouse\":true", "\"any\"", "unsafe_routes", "calculated_remotes", "pkcs11"} {
+		if strings.Contains(a, banned) {
+			t.Errorf("端点配置里出现了 %q", banned)
+		}
+	}
+	if strings.Count(a, `"cidr":"10.77.0.3/32"`) != 1 {
+		t.Errorf("重复或不合规的规则没有被去掉: %s", a)
+	}
+	for _, want := range []string{`"relays":["10.77.0.1"]`, `"hosts":["10.77.0.1"]`, `"inbound_action":"drop"`, `"outbound_action":"drop"`, `"cipher":"aes"`} {
+		if !strings.Contains(a, want) {
+			t.Errorf("缺少 %s", want)
+		}
+	}
+	gw, _ := render(renderInput{gateway: true, ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"), relay: true, mtu: 1300})
+	for _, want := range []string{`"am_lighthouse":true`, `"am_relay":true`, `"inbound":[]`, `"outbound":[]`} {
+		if !strings.Contains(gw, want) {
+			t.Errorf("网关配置缺少 %s", want)
+		}
+	}
+	if _, err := render(renderInput{ca: "CA"}); err == nil {
+		t.Error("缺少网关地址的端点配置被接受")
+	}
+}
+
+func TestGate(t *testing.T) {
+	self, peer, other := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3"), netip.MustParseAddr("10.77.0.9")
+	g := newGate(self)
+	if g.allowOut(udpPacket(self, peer, 1, "")) || g.allowIn(udpPacket(peer, self, 1, "")) {
+		t.Fatal("空许可集放行了包")
+	}
+	g.set(self, []netip.Addr{peer, self})
+	cases := []struct {
+		name string
+		out  bool
+		pkt  []byte
+		want bool
+	}{
+		{"出站到获准对端", true, udpPacket(self, peer, 1, ""), true},
+		{"出站到未获准地址", true, udpPacket(self, other, 1, ""), false},
+		{"出站伪造源", true, udpPacket(other, peer, 1, ""), false},
+		{"出站到自己", true, udpPacket(self, self, 1, ""), false},
+		{"出站 IPv6", true, append([]byte{0x60}, make([]byte, 40)...), false},
+		{"出站截断", true, []byte{0x45, 0, 0}, false},
+		{"出站头长非法", true, append([]byte{0x41}, make([]byte, 30)...), false},
+		{"入站来自获准对端", false, udpPacket(peer, self, 1, ""), true},
+		{"入站来自未获准地址", false, udpPacket(other, self, 1, ""), false},
+		{"入站目的不是本机", false, udpPacket(peer, other, 1, ""), false},
+		{"入站空包", false, nil, false},
+	}
+	for _, c := range cases {
+		got := g.allowIn(c.pkt)
+		if c.out {
+			got = g.allowOut(c.pkt)
+		}
+		if got != c.want {
+			t.Errorf("%s: 得到 %v", c.name, got)
+		}
+	}
+}
+
+func TestStartRejectsWrongRole(t *testing.T) {
+	ca := newLoopCA(t)
+	k, crt := ca.issue("dev-a", "10.77.0.2")
+	if _, err := Start(Config{Gateway: true, CAPEM: ca.pem, CertPEM: crt, Key: k, Self: netip.MustParseAddr("10.77.0.2"), Overlay: overlayNet, Listen: freePort(t)}); err == nil {
+		t.Error("非网关地址以网关角色启动")
+	}
+	if _, err := Start(Config{CAPEM: ca.pem, CertPEM: crt, Key: k, Self: netip.MustParseAddr("10.77.0.1"), Overlay: overlayNet, Listen: freePort(t), Tun: newPipeTun(), TunName: "x", GatewayUnderlay: "127.0.0.1:1"}); err == nil {
+		t.Error("端点使用了网关地址")
+	}
+	var _ io.ReadWriteCloser = newPipeTun()
+}
+
+// X02：套件不一致的节点握手失败。产品里套件是常量、没有选择项；这里用包内测试字段造出一个不一致的节点。
+// 对照：同一张网里套件一致的节点能连上网关。
+func TestCipherMismatchFails(t *testing.T) {
+	ca := newLoopCA(t)
+	gk, gcrt := ca.issue("gateway", "10.77.0.1")
+	gwAddr := freePort(t)
+	g, err := Start(Config{Gateway: true, CAPEM: ca.pem, CertPEM: gcrt, Key: gk, Self: netip.MustParseAddr("10.77.0.1"), Overlay: overlayNet, Listen: gwAddr, Relay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Stop)
+	good := startEndpoint(t, ca, "dev-a", "10.77.0.2", gwAddr)
+
+	k, crt := ca.issue("dev-x", "10.77.0.9")
+	bad, err := Start(Config{CAPEM: ca.pem, CertPEM: crt, Key: k, Self: netip.MustParseAddr("10.77.0.9"), Overlay: overlayNet,
+		Listen: freePort(t), GatewayUnderlay: gwAddr.String(), TunName: "qiaotest", Tun: newPipeTun(), testCipher: "chachapoly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bad.Stop)
+
+	gw := netip.MustParseAddr("10.77.0.1")
+	deadline := time.Now().Add(10 * time.Second)
+	for good.tun.Path(gw).State == PathNone && time.Now().Before(deadline) {
+		good.tun.Probe(gw)
+		time.Sleep(100 * time.Millisecond)
+	}
+	if good.tun.Path(gw).State == PathNone {
+		t.Fatal("对照：套件一致的节点没有连上网关")
+	}
+	for i := 0; i < 30; i++ {
+		bad.Probe(gw)
+		time.Sleep(100 * time.Millisecond)
+	}
+	if s := bad.Path(gw).State; s != PathNone {
+		t.Fatalf("套件不一致的节点与网关建立了会话: %v", s)
+	}
+	// 响应方在收到第一条握手消息时就登记了会话（握手首条消息不加密，这是上游 IX 模式的行为），
+	// 但发起方解不开应答，握手完不成，双方没有可用密钥。响应方的失效检测随后把这条会话清掉。
+	x := netip.MustParseAddr("10.77.0.9")
+	has := func() bool {
+		for _, a := range g.Established() {
+			if a == x {
+				return true
+			}
+		}
+		return false
+	}
+	deadline = time.Now().Add(30 * time.Second)
+	for has() && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if has() {
+		t.Fatal("网关一侧残留了套件不一致节点的半开会话")
+	}
+}

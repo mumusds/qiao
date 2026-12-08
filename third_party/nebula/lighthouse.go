@@ -92,6 +92,9 @@ type LightHouse struct {
 
 	metrics *MessageMetrics
 	l       *slog.Logger
+
+	// qiao: 见 qiao_lhfilter.go
+	qiaoQueryFilter atomic.Pointer[LighthouseQueryFilter]
 }
 
 // NewLightHouseFromConfig will build a Lighthouse struct from the values provided in the config object
@@ -1230,6 +1233,11 @@ func (lhh *LightHouseHandler) handleHostQuery(n *NebulaMeta, fromVpnAddrs []neti
 				"queryVpnAddr", queryVpnAddr,
 			)
 		}
+		return
+	}
+
+	// qiao: 只应答获准的“查询者—被查者”组合（GW-02）。未设置过滤函数时与上游行为相同。
+	if !lhh.lh.qiaoQueryAllowed(fromVpnAddrs, queryVpnAddr) {
 		return
 	}
 

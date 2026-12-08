@@ -62,6 +62,32 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /v1/admin/policy/publish:
+    post:
+      summary: 发布策略快照
+      description: >
+        认证：issuer-request（动作 policy.publish）。角色：可信管理端。
+        正文里是策略密钥签署的 qiao.policy-snapshot.v1 原文；网关用信任根验签，
+        核对网络与信任世代，版本不得回退。幂等：同版本同内容成功；同版本不同内容返回 state_conflict。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 已采用}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /v1/sync:
+    post:
+      summary: 设备拉取策略与相关对端
+      description: >
+        认证：device-request（动作 sync，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网设备。
+        返回当前策略快照原文，以及与请求者有规则的对端的设备绑定原文；与请求者没有规则的成员不出现。
+        设备须自行验证每个对象的签名，不以本接口的转述为依据。不返回任何真实网络地址。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/SyncRequest"}}}
+      responses:
+        "200": {description: 成功, content: {application/json: {schema: {$ref: "#/components/schemas/SyncResponse"}}}}
+        "401": {$ref: "#/components/responses/Error"}
 components:
   responses:
     Error:
@@ -87,6 +113,16 @@ components:
         binding: {type: string, contentEncoding: base64, description: 签名的 qiao.device-binding.v1；仅 issued}
         cert_pem: {type: string, description: 隧道证书；仅 issued}
         reason: {type: string}
+    SyncRequest:
+      type: object
+      required: [auth]
+      properties:
+        auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1}
+    SyncResponse:
+      type: object
+      properties:
+        policy: {type: string, format: byte, description: 签名的策略快照原文；尚无策略时为空}
+        peers: {type: array, items: {type: string, format: byte}, description: 签名的设备绑定原文}
     AdminEnvelope:
       type: object
       required: [auth, payload]

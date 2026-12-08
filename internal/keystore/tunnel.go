@@ -24,7 +24,12 @@ func GenerateTunnel() (*TunnelKey, error) {
 	return &TunnelKey{priv: k}, nil
 }
 
-func (t *TunnelKey) Public() []byte   { return t.priv.PublicKey().Bytes() }
+func (t *TunnelKey) Public() []byte { return t.priv.PublicKey().Bytes() }
+
+// PrivateForTunnel 把私钥原始字节交给隧道层。握手库需要它来做密钥交换，没有别的办法。
+// 只有 internal/tunnel 可以调用；调用方用完即弃，不得保存、记录或传出进程。
+func (t *TunnelKey) PrivateForTunnel() []byte { return t.priv.Bytes() }
+
 func (t *TunnelKey) String() string   { return "keystore.TunnelKey" }
 func (t *TunnelKey) GoString() string { return t.String() }
 

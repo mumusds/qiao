@@ -13,7 +13,11 @@ import (
 )
 
 // Handler 返回控制接口的 HTTP 处理器。日志只记动作与结果，不记邀请码、申请原文或凭据。
-func (s *Service) Handler(l *slog.Logger) http.Handler {
+// Handler 返回只含入网接口的处理器。
+func (s *Service) Handler(l *slog.Logger) http.Handler { return s.Mux(l) }
+
+// Mux 返回挂好入网接口的路由，供网关再挂其他服务的接口。
+func (s *Service) Mux(l *slog.Logger) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+control.PathHealth, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, control.Health{NetworkID: s.trust.NetworkID, Time: s.now().Unix()})

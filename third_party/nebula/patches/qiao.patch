@@ -244,6 +244,28 @@ diff -ruN a/lighthouse.go b/lighthouse.go
  	"github.com/mumusds/qiao/third_party/nebula/cert"
  	"github.com/mumusds/qiao/third_party/nebula/config"
  	"github.com/mumusds/qiao/third_party/nebula/header"
+@@ -92,6 +92,9 @@
+ 
+ 	metrics *MessageMetrics
+ 	l       *slog.Logger
++
++	// qiao: 见 qiao_lhfilter.go
++	qiaoQueryFilter atomic.Pointer[LighthouseQueryFilter]
+ }
+ 
+ // NewLightHouseFromConfig will build a Lighthouse struct from the values provided in the config object
+@@ -1233,6 +1236,11 @@
+ 		return
+ 	}
+ 
++	// qiao: 只应答获准的“查询者—被查者”组合（GW-02）。未设置过滤函数时与上游行为相同。
++	if !lhh.lh.qiaoQueryAllowed(fromVpnAddrs, queryVpnAddr) {
++		return
++	}
++
+ 	found, ln, err := lhh.lh.queryAndPrepMessage(queryVpnAddr, func(c *cache) (int, error) {
+ 		n = lhh.resetMeta()
+ 		n.Type = NebulaMeta_HostQueryReply
 diff -ruN a/main.go b/main.go
 --- a/main.go
 +++ b/main.go

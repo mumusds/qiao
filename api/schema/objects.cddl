@@ -57,3 +57,11 @@ issuer-request = {            ; qiao.issuer-request.v1，用途 identity-issue�
   4: unix-seconds,            ; issued_at
   5: digest,                  ; 请求正文的 SHA-256
 }
+
+device-request = {            ; qiao.device-request.v1，用途 device-auth：已入网设备调用网关接口的一次性凭据
+  1: tstr,                    ; network_id
+  2: tstr,                    ; device_id
+  3: tstr,                    ; 动作，如 "sync"
+  4: bstr .size (16..64),     ; 一次性随机数
+  5: unix-seconds,            ; issued_at
+}

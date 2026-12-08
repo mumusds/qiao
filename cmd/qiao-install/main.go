@@ -6,7 +6,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,10 +24,12 @@ import (
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/endpoint"
-	"github.com/mumusds/qiao/internal/gateway/enroll"
+	"github.com/mumusds/qiao/internal/gateway/conf"
+	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
+	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 	"github.com/mumusds/qiao/internal/version"
 )
 
@@ -82,11 +86,6 @@ func preflightOverlay(overlay netip.Prefix, tun string) error {
 	return errors.New(b.String())
 }
 
-type gatewayConfig struct {
-	Listen    string `json:"listen"`
-	PublicURL string `json:"public_url"`
-}
-
 func installGateway(args []string) (int, error) {
 	fs := flag.NewFlagSet(program+" gateway", flag.ExitOnError)
 	dir := fs.String("dir", cli.DefaultGatewayDir, "网关状态目录")
@@ -94,17 +93,22 @@ func installGateway(args []string) (int, error) {
 	trustFP := fs.String("trust-fingerprint", "", "经另一条途径拿到的信任根指纹")
 	listen := fs.String("listen", ":8443", "控制服务监听地址")
 	publicURL := fs.String("public-url", "", "端点访问网关用的地址，如 https://203.0.113.5:8443")
+	tunnelListen := fs.String("tunnel-listen", fmt.Sprintf("0.0.0.0:%d", defaultTunnelPort), "隧道（发现与中继）的 UDP 监听地址")
+	tunnelPublic := fs.String("tunnel-public", "", "端点访问隧道用的 host:port，默认取 --public-url 的主机加隧道端口")
+	tunnelCert := fs.String("tunnel-cert", "", "管理端 qiao-admin gateway-cert 签发的证书")
+	noRelay := fs.Bool("no-relay", false, "只做发现，不转发密文")
+	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（保护网关隧道密钥）")
+	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
 	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
 	fs.Parse(args)
 	ctx := context.Background()
 
-	cfgPath := filepath.Join(*dir, "gateway.json")
-	savedTrust := filepath.Join(*dir, "trust.json")
-	var cfg gatewayConfig
-	if data, err := os.ReadFile(cfgPath); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return cli.ExitFailed, fmt.Errorf("%s 损坏：%w", cfgPath, err)
-		}
+	savedTrust := filepath.Join(*dir, conf.FileTrust)
+	cfg, err := conf.Load(*dir)
+	if errors.Is(err, os.ErrNotExist) {
+		cfg = &conf.Config{}
+	} else if err != nil {
+		return cli.ExitFailed, err
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -114,12 +118,29 @@ func installGateway(args []string) (int, error) {
 	if set["public-url"] {
 		cfg.PublicURL = *publicURL
 	}
+	if cfg.TunnelListen == "" || set["tunnel-listen"] {
+		cfg.TunnelListen = *tunnelListen
+	}
+	if set["no-relay"] {
+		relay := !*noRelay
+		cfg.Relay = &relay
+	}
 	u, err := url.Parse(cfg.PublicURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return cli.ExitUsage, errors.New("需要 --public-url，且必须是 https:// 地址")
 	}
-	if _, _, err := net.SplitHostPort(cfg.Listen); err != nil {
-		return cli.ExitUsage, fmt.Errorf("--listen 无效：%w", err)
+	if set["tunnel-public"] {
+		cfg.TunnelPublic = *tunnelPublic
+	}
+	if cfg.TunnelPublic == "" {
+		_, port, err := net.SplitHostPort(cfg.TunnelListen)
+		if err != nil {
+			return cli.ExitUsage, fmt.Errorf("--tunnel-listen 无效：%w", err)
+		}
+		cfg.TunnelPublic = net.JoinHostPort(u.Hostname(), port)
+	}
+	if err := cfg.Validate(); err != nil {
+		return cli.ExitUsage, err
 	}
 
 	// 信任根：首次须与带外指纹核对；之后只接受同一个网络。
@@ -164,6 +185,17 @@ func installGateway(args []string) (int, error) {
 	if err := preflightOverlay(trust.Prefix(), *tun); err != nil {
 		return cli.ExitConflict, err
 	}
+	// 证书（若给了）在落盘前先验：根证书签发、地址是网关地址、对应本机隧道密钥。验证放在密钥就绪之后。
+	keyPath := filepath.Join(*dir, conf.FileTunnelKey)
+	_, keyErr := os.Stat(keyPath)
+	var secret []byte
+	var local bool
+	if errors.Is(keyErr, os.ErrNotExist) {
+		// 只有需要新建密钥时才要解锁秘密；缺少时在落任何文件之前就停。
+		if secret, local, err = cli.Unlock(*dir, *unlockFile, *unlockLocal); err != nil {
+			return cli.ExitUsage, err
+		}
+	}
 
 	if err := os.MkdirAll(*dir, 0o700); err != nil {
 		return cli.ExitFailed, err
@@ -176,34 +208,96 @@ func installGateway(args []string) (int, error) {
 			return cli.ExitFailed, err
 		}
 	}
-	host := u.Hostname()
-	_, pin, err := keystore.EnsureServerTLS(*dir, []string{host})
+	_, pin, err := keystore.EnsureServerTLS(*dir, []string{u.Hostname()})
 	if err != nil {
 		return cli.ExitFailed, err
 	}
-	db, err := store.Open(ctx, filepath.Join(*dir, "gateway.db"), enroll.Migrations)
+	if errors.Is(keyErr, os.ErrNotExist) {
+		k, err := keystore.GenerateTunnel()
+		if err != nil {
+			return cli.ExitFailed, err
+		}
+		blob, err := keystore.SealTunnel(k, secret, keystore.DefaultKDF)
+		if err != nil {
+			return cli.ExitFailed, err
+		}
+		if err := keystore.Save(keyPath, blob); err != nil {
+			return cli.ExitFailed, err
+		}
+	}
+	_, tunnelPub, err := keystore.PublicOf(keyPath)
+	if err != nil {
+		return cli.ExitFailed, err
+	}
+	if err := os.WriteFile(filepath.Join(*dir, conf.FileTunnelPub), []byte(hex.EncodeToString(tunnelPub)+"\n"), 0o644); err != nil {
+		return cli.ExitFailed, err
+	}
+	crtPath := filepath.Join(*dir, conf.FileTunnelCrt)
+	if *tunnelCert != "" {
+		pem, err := os.ReadFile(*tunnelCert)
+		if err != nil {
+			return cli.ExitFailed, err
+		}
+		if err := checkGatewayCert(trust, pem, tunnelPub); err != nil {
+			return cli.ExitFailed, fmt.Errorf("证书未采用：%w", err)
+		}
+		if err := os.WriteFile(crtPath, pem, 0o644); err != nil {
+			return cli.ExitFailed, err
+		}
+	}
+	haveCert := false
+	if pem, err := os.ReadFile(crtPath); err == nil {
+		haveCert = checkGatewayCert(trust, pem, tunnelPub) == nil
+	}
+	db, err := store.Open(ctx, filepath.Join(*dir, conf.FileDB), gwsync.Migrations)
 	if err != nil {
 		return cli.ExitFailed, err
 	}
 	db.Close()
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(cfgPath, data, 0o644); err != nil {
+	if err := conf.Save(*dir, cfg); err != nil {
 		return cli.ExitFailed, err
 	}
-	boot := core.Bootstrap{Trust: *trust, GatewayURL: cfg.PublicURL, GatewayPin: pin}
+	boot := core.Bootstrap{Trust: *trust, GatewayURL: cfg.PublicURL, GatewayPin: pin, GatewayTunnel: cfg.TunnelPublic}
 	if err := boot.Validate(); err != nil {
 		return cli.ExitFailed, err
 	}
-	data, _ = json.MarshalIndent(boot, "", "  ")
-	bootPath := filepath.Join(*dir, "bootstrap.json")
+	data, _ := json.MarshalIndent(boot, "", "  ")
+	bootPath := filepath.Join(*dir, conf.FileBootstrap)
 	if err := os.WriteFile(bootPath, data, 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
-	fmt.Printf("网关已安装（重复执行不会改变已有密钥与数据）。\n  网络标识：%s\n  组网网段：%s\n  监听：%s\n  端点访问地址：%s\n  引导文件：%s\n", trust.NetworkID, trust.Overlay, cfg.Listen, cfg.PublicURL, bootPath)
-	fmt.Println("对本机的影响：新增状态目录与控制服务监听端口；未改动路由、DNS 与防火墙。")
+	fmt.Printf("网关已安装（重复执行不会改变已有密钥与数据）。\n  网络标识：%s\n  组网网段：%s\n  控制服务：%s（端点访问 %s）\n  隧道：%s/udp（端点访问 %s），中继%s\n  引导文件：%s\n",
+		trust.NetworkID, trust.Overlay, cfg.Listen, cfg.PublicURL, cfg.TunnelListen, cfg.TunnelPublic, map[bool]string{true: "开启", false: "关闭"}[cfg.RelayEnabled()], bootPath)
+	if haveCert {
+		fmt.Println("  隧道身份：已就绪")
+	} else {
+		fmt.Printf("  隧道身份：尚无证书。把 %s 交给管理端运行 qiao-admin gateway-cert，核对指纹 %s 后，用 --tunnel-cert 把证书装回来。\n",
+			filepath.Join(*dir, conf.FileTunnelPub), core.KeyFingerprint(tunnelPub))
+	}
+	if local {
+		fmt.Println("注意：解锁秘密存放在状态目录内，网关隧道密钥的保护只相当于文件权限。")
+	}
+	fmt.Println("对本机的影响：新增状态目录、一个 TCP 监听端口（控制）与一个 UDP 监听端口（隧道）；未改动路由、DNS 与防火墙，不创建网络接口。")
 	fmt.Println("引导文件不含秘密，可分发给要入网的设备与管理端；设备安装时仍须核对带外拿到的信任根指纹。")
 	return cli.ExitOK, nil
 }
+
+// checkGatewayCert 核对一张网关隧道证书：根证书签发且在有效期内、地址是网关地址、公钥是本机隧道公钥。
+func checkGatewayCert(trust *core.TrustBundle, pem, tunnelPub []byte) error {
+	info, err := nebcert.VerifyDevice([]byte(trust.CACertPEM), pem, time.Now())
+	if err != nil {
+		return err
+	}
+	if info.IP != preflight.GatewayAddr(trust.Prefix()) {
+		return fmt.Errorf("证书地址 %s 不是网关地址", info.IP)
+	}
+	if !bytes.Equal(info.TunnelPublicKey, tunnelPub) {
+		return errors.New("证书不是签给本机隧道密钥的")
+	}
+	return nil
+}
+
+const defaultTunnelPort = 4242
 
 func installClient(args []string) (int, error) {
 	fs := flag.NewFlagSet(program+" client", flag.ExitOnError)

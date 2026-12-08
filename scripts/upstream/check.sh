@@ -9,7 +9,7 @@ scripts/upstream/extract.sh "$TMP/a" >/dev/null
 cp -r "$TMP/a" "$TMP/pristine"
 while read -r f; do unlink "$TMP/a/$f"; done < "$N/DROPPED.txt"
 ( cd "$TMP/a" && patch -s -p1 < "$OLDPWD/$N/patches/qiao.patch" )
-if ! diff -r --exclude=DROPPED.txt --exclude=CHANGES.md --exclude=patches --exclude=metrics --exclude=mermaid "$TMP/a" "$N" > "$TMP/diff.txt"; then
+if ! diff -r --exclude=DROPPED.txt --exclude=CHANGES.md --exclude=patches --exclude=metrics --exclude=mermaid --exclude='qiao_*.go' "$TMP/a" "$N" > "$TMP/diff.txt"; then
   echo "失败: 入库的树与“上游 − 删除 + 补丁”不一致"; head -40 "$TMP/diff.txt"; exit 1
 fi
 echo "ok  third_party/nebula 可由上游 $(cut -d' ' -f2,3 "$N/UPSTREAM") 机械重建"

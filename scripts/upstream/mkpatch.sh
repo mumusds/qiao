@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 N=third_party/nebula
 TMP="$(mktemp -d)"
 scripts/upstream/extract.sh "$TMP/pristine" >/dev/null
-QIAO_FILES='^(DROPPED\.txt|CHANGES\.md|patches/.*|metrics/.*)$'
+QIAO_FILES='^(DROPPED\.txt|CHANGES\.md|patches/.*|metrics/.*|qiao_[a-z_]*\.go)$'
 (cd "$TMP/pristine" && find . -type f | sed 's|^\./||' | sort) > "$TMP/up.lst"
 (cd "$N" && find . -type f | sed 's|^\./||' | grep -Ev "$QIAO_FILES" | sort) > "$TMP/tree.lst"
 extra="$(comm -13 "$TMP/up.lst" "$TMP/tree.lst")"

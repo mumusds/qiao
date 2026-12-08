@@ -30,5 +30,10 @@ func OpenTUN(name string) (*os.File, error) {
 		unix.Close(fd)
 		return nil, fmt.Errorf("hostnet: TUNSETIFF %s: %w", name, errno)
 	}
+	// 非阻塞模式让运行时用轮询器读它：这样关闭文件能唤醒正在读的协程，服务才能干净停止。
+	if err := unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("hostnet: 设置非阻塞: %w", err)
+	}
 	return os.NewFile(uintptr(fd), "/dev/net/tun"), nil
 }

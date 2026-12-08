@@ -128,6 +128,17 @@ IX 的第 1 条消息在任何 DH 之前发送，其中发起方的静态公钥�
 | G8 | 状态证明、授权时限、本地拒绝水位上游都没有 | POL-01、POL-05、POL-07 | 全部在 qiaod 的策略层实现；到期或撤回时改规则并 `CloseTunnel` | M1-C |
 | G9 | Linux 上拒绝使用已存在的 TUN 设备（1.12.0 的破坏性变更） | CL-02 崩溃后的出站保护 | 出站保护不能依赖持久 TUN，必须是独立于进程寿命的 nftables 规则 | M0-C |
 
+### 6.1 M1-B 之后的状态
+
+| # | 状态 | 实际做法与验证 |
+|---|---|---|
+| G1 | 已补 | `internal/tunnel` 注入自己的隧道设备（`gatedDevice`）。出站包在交给上游之前过闸门：源必须是本机组网地址，目的必须是与本机有规则的对端。不满足就丢弃，上游看不到这个包，不会查灯塔也不会握手。验证：`TestEndpointsThroughGateway`、`TestGate`；实验网第 7 步（闸门计数增加，物理口上发往无规则成员的包为 0） |
+| G2 | 前半已补，后半遗留 | 候选地址：没有采用表中“写入 `static_host_map`”的方案（中继信息只能经灯塔消息到达），改为保留灯塔并加查询过滤，网关按已验证的策略快照只对“有规则的一对”应答（[ADR 0010](../adr/0010-受控灯塔发现与中继.md)）。中继的建立仍对任何两个成员开放，改它要动受保护文件，待负责人决定 |
+| G6 | 已补 | 配置由 `internal/tunnel/config.go` 生成，不读用户文件，只含用到的键；调试 SSH、DNS 应答、统计上报、本机信息接口在 ADR 0009 裁剪时已删除。套件固定一种（`aes`），没有选择项。验证：`TestRenderIsFixedAndMinimal`、`TestCipherMismatchFails` |
+| G7 | 已消失 | `hostdns.go` 在 M0-D 裁剪时删除，`main.go` 不再创建主机 DNS 管理器。验证：实验网比对安装前后的 DNS 配置（M1-A 第 3～5 步，M1-B 后复测通过） |
+
+链接进各命令的上游包清单在 [`linked-packages.txt`](linked-packages.txt)（`qiaod` 与 `qiao-gateway` 相同，22 个）；`qiaoctl`、`qiao-admin`、`qiao-install` 只链接证书包。`paths_lab.sh` 第 10 步用 `go list -deps` 逐项比对（X01）。
+
 ## 7. 我们必须补的测试
 
 | 测试 | 状态 |

@@ -11,7 +11,9 @@ ConditionPathExists=/var/lib/qiao/gateway/gateway.json
 Type=simple
 User=qiao-gateway
 Group=qiao-gateway
-ExecStart=/usr/local/bin/qiao-gateway serve --dir /var/lib/qiao/gateway
+# 解锁秘密保护网关的隧道密钥；经 systemd 凭据交给服务。选了 --unlock-local 的，删掉下面一行与 --unlock-file 参数。
+LoadCredential=unlock:/etc/qiao/gateway.unlock
+ExecStart=/usr/local/bin/qiao-gateway serve --dir /var/lib/qiao/gateway --unlock-file %d/unlock
 Restart=on-failure
 RestartSec=2
 CapabilityBoundingSet=

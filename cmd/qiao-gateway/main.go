@@ -6,24 +6,29 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/gateway/conf"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
+	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
+	"github.com/mumusds/qiao/internal/tunnel"
 	"github.com/mumusds/qiao/internal/version"
 )
 
@@ -35,22 +40,12 @@ const usage = `用法：qiao-gateway <命令> [选项]
   invite   生成一次性邀请码，写入 --out 指定的新文件（仅属主可读）
 `
 
-// Config 是 qiao-install gateway 写下的 gateway.json。不含秘密。
-type Config struct {
-	Listen    string `json:"listen"`
-	PublicURL string `json:"public_url"`
-}
-
-func open(ctx context.Context, dir string) (*Config, *core.TrustBundle, *store.DB, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "gateway.json"))
+func open(ctx context.Context, dir string) (*conf.Config, *core.TrustBundle, *store.DB, error) {
+	cfg, err := conf.Load(dir)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("网关尚未安装（先运行 qiao-install gateway）：%w", err)
 	}
-	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, nil, nil, err
-	}
-	data, err = os.ReadFile(filepath.Join(dir, "trust.json"))
+	data, err := os.ReadFile(filepath.Join(dir, conf.FileTrust))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -58,8 +53,8 @@ func open(ctx context.Context, dir string) (*Config, *core.TrustBundle, *store.D
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	db, err := store.Open(ctx, filepath.Join(dir, "gateway.db"), enroll.Migrations)
-	return &cfg, trust, db, err
+	db, err := store.Open(ctx, filepath.Join(dir, conf.FileDB), gwsync.Migrations)
+	return cfg, trust, db, err
 }
 
 func main() {
@@ -75,8 +70,9 @@ func main() {
 	case "--version", "version":
 		fmt.Println(version.String(program))
 	case "serve":
+		unlockFile := fs.String("unlock-file", "", "解锁秘密文件（网关隧道密钥）")
 		fs.Parse(os.Args[2:])
-		err = serve(*dir)
+		err = serve(*dir, *unlockFile)
 	case "invite":
 		ttl := fs.Duration("ttl", enroll.DefaultInviteTTL, "有效期，最长 7 天")
 		out := fs.String("out", "", "写入邀请码的新文件")
@@ -116,7 +112,7 @@ func invite(dir string, ttl time.Duration, out string) error {
 	return nil
 }
 
-func serve(dir string) error {
+func serve(dir, unlockFile string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	cfg, trust, db, err := open(ctx, dir)
@@ -128,13 +124,43 @@ func serve(dir string) error {
 	if err != nil {
 		return err
 	}
+	syn, err := gwsync.NewService(ctx, db, trust, time.Now)
+	if err != nil {
+		return err
+	}
 	cert, pin, err := keystore.EnsureServerTLS(dir, nil)
 	if err != nil {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	tun, err := startTunnel(dir, unlockFile, cfg, trust, syn, log)
+	if err != nil {
+		return err
+	}
+	if tun != nil {
+		defer tun.Stop()
+	}
+	// 新设备签发后要进入视图；定期刷新即可，发布策略时另有即时刷新。
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := syn.Refresh(ctx); err != nil && ctx.Err() == nil {
+					log.Warn("刷新成员视图失败", "error", err)
+				}
+			}
+		}
+	}()
+
+	mux := svc.Mux(log)
+	syn.Register(mux, log, svc.CheckAdmin)
 	srv := &http.Server{
-		Handler:           svc.Handler(log),
+		Handler:           mux,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -157,4 +183,38 @@ func serve(dir string) error {
 		return err
 	}
 	return nil
+}
+
+// startTunnel 起网关的隧道节点：发现（按许可关系应答）与密文中继。
+// 还没有隧道证书时只提供控制服务，返回 nil。
+func startTunnel(dir, unlockFile string, cfg *conf.Config, trust *core.TrustBundle, syn *gwsync.Service, log *slog.Logger) (*tunnel.Tunnel, error) {
+	crt, err := os.ReadFile(filepath.Join(dir, conf.FileTunnelCrt))
+	if errors.Is(err, os.ErrNotExist) {
+		log.Warn("网关还没有隧道证书：只提供控制服务，设备之间无法建立数据路径。见 qiao-install gateway 的提示")
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	secret, _, err := cli.Unlock(dir, unlockFile, false)
+	if err != nil {
+		return nil, err
+	}
+	key, err := keystore.LoadTunnel(filepath.Join(dir, conf.FileTunnelKey), secret)
+	if err != nil {
+		return nil, err
+	}
+	debug.FreeOSMemory() // 口令派生用掉的内存立即归还系统
+	listen, err := netip.ParseAddrPort(cfg.TunnelListen)
+	if err != nil {
+		return nil, fmt.Errorf("tunnel_listen 须为 IP:端口：%w", err)
+	}
+	t, err := tunnel.Start(tunnel.Config{Gateway: true, CAPEM: []byte(trust.CACertPEM), CertPEM: crt, Key: key,
+		Self: preflight.GatewayAddr(trust.Prefix()), Overlay: trust.Prefix(), Listen: listen, Relay: cfg.RelayEnabled(), Logger: log})
+	if err != nil {
+		return nil, err
+	}
+	t.SetQueryFilter(syn.Allowed)
+	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled())
+	return t, nil
 }

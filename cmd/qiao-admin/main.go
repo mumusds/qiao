@@ -5,12 +5,14 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mumusds/qiao/internal/admin"
@@ -32,6 +34,8 @@ const usage = `用法：qiao-admin <命令> [选项]
   reject    拒绝一条入网申请
   devices   列出签发登记簿
   revoke    撤销一台设备（登记簿内；撤销对象的发布在后续里程碑）
+  gateway-cert  为网关的隧道公钥签发证书（--pub 文件 --out 文件）
+  policy        签署并发布策略（--file 规则文件）；不带 --file 时显示当前策略
 
 公共选项：--dir 状态目录  --unlock-file 解锁秘密文件  --unlock-local 把秘密存在状态目录内
 `
@@ -98,6 +102,56 @@ func main() {
 		dev := fs.String("device", "", "设备编号")
 		fs.Parse(args)
 		err = withAdmin(ctx, c, func(a *admin.Admin) error { return a.Revoke(ctx, *dev) })
+	case "gateway-cert":
+		pub := fs.String("pub", "", "网关安装时导出的隧道公钥文件")
+		out := fs.String("out", "", "写入证书的文件")
+		replace := fs.Bool("replace", false, "网关已登记另一把公钥时仍然更换")
+		fs.Parse(args)
+		err = withAdmin(ctx, c, func(a *admin.Admin) error {
+			data, err := os.ReadFile(*pub)
+			if err != nil {
+				return fmt.Errorf("需要 --pub：%w", err)
+			}
+			raw, err := hex.DecodeString(strings.TrimSpace(string(data)))
+			if err != nil {
+				return errors.New("公钥文件格式不对")
+			}
+			pem, err := a.GatewayCert(ctx, raw, *replace)
+			if err != nil {
+				return err
+			}
+			if *out == "" {
+				return errors.New("需要 --out")
+			}
+			fmt.Printf("网关隧道公钥指纹：%s\n请与网关安装时显示的指纹核对一致后，再把证书交给网关。\n", core.KeyFingerprint(raw))
+			return os.WriteFile(*out, pem, 0o644)
+		})
+	case "policy":
+		file := fs.String("file", "", "规则文件（JSON）")
+		fs.Parse(args)
+		if *file == "" {
+			err = withAdmin(ctx, c, func(a *admin.Admin) error { return showPolicy(ctx, a) })
+			break
+		}
+		err = withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
+			data, err := os.ReadFile(*file)
+			if err != nil {
+				return err
+			}
+			pf, err := admin.ParsePolicyFile(data)
+			if err != nil {
+				return err
+			}
+			raw, ver, err := a.SignPolicy(ctx, pf)
+			if err != nil {
+				return err
+			}
+			if err := gw.PublishPolicy(ctx, a, raw); err != nil {
+				return fmt.Errorf("策略第 %d 版已签署并保存在本地，但交给网关失败（可原样重试）：%w", ver, err)
+			}
+			fmt.Printf("策略第 %d 版已发布，共 %d 条规则。入站规则还需目的设备在本机同意后才生效。\n", ver, len(pf.Rules))
+			return nil
+		})
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
@@ -224,4 +278,24 @@ func cmdApprove(ctx context.Context, c common, id, fp string) error {
 		}
 		return fmt.Errorf("网关上没有编号为 %s 的待批申请", id)
 	})
+}
+
+func showPolicy(ctx context.Context, a *admin.Admin) error {
+	raw, err := a.CurrentPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	if raw == nil {
+		fmt.Println("还没有发布过策略：设备之间互相发现不了，也互相访问不了。")
+		return nil
+	}
+	var p core.PolicySnapshot
+	if err := core.Verify(raw, a.Trust.NetworkID, a.Trust.Resolver(), &p); err != nil {
+		return err
+	}
+	fmt.Printf("策略第 %d 版，%d 条规则：\n", p.Version, len(p.Rules))
+	for _, r := range p.Rules {
+		fmt.Printf("  %s → %s  %s/%d\n", r.SrcDeviceID, r.DstDeviceID, r.Proto, r.DstPort)
+	}
+	return nil
 }

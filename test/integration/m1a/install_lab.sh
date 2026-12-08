@@ -67,13 +67,17 @@ in_ns "$S" "$BIN/qiao-admin" init --dir "$W/s" --unlock-file "$W/s.unlock" >/dev
 [ "$(rc in_ns "$S" "$BIN/qiao-admin" init --dir "$W/s" --unlock-file "$W/s.unlock" --overlay 10.88.0.0/24)" != 0 ] && ok "已建网的目录拒绝换网段" || bad "换网段被接受"
 
 say "== 2 装网关（G）"
-gw_install() { in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g" --trust "$W/s/trust.json" --listen "$GIP:8443" --public-url "https://$GIP:8443" "$@"; }
+printf 'gw-unlock-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/g.unlock"; chmod 600 "$W/g.unlock"
+gw_install() { in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g" --unlock-file "$W/g.unlock" --trust "$W/s/trust.json" --listen "$GIP:8443" --public-url "https://$GIP:8443" "$@"; }
 [ "$(rc gw_install --trust-fingerprint "0000-0000")" != 0 ] && [ ! -e "$W/g" ] && ok "信任根指纹不符时拒绝安装且不落文件" || bad "错误指纹被接受"
 gw_install --trust-fingerprint "$FP" >>"$LOG"
-H1="$(hashes "$W/g" 'control-tls.* bootstrap.json trust.json')"
+H1="$(hashes "$W/g" 'control-tls.* tunnel.key gateway-tunnel.pub bootstrap.json trust.json')"
 gw_install >/dev/null
-[ "$H1" = "$(hashes "$W/g" 'control-tls.* bootstrap.json trust.json')" ] && ok "重复安装网关不改变 TLS 密钥与引导文件" || bad "重复安装改变了网关密钥"
-ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" 2>"$W/gw.log" >/dev/null &
+[ "$H1" = "$(hashes "$W/g" 'control-tls.* tunnel.key gateway-tunnel.pub bootstrap.json trust.json')" ] && ok "重复安装网关不改变 TLS 密钥、隧道密钥与引导文件" || bad "重复安装改变了网关密钥"
+# 网关的隧道身份（M1-B 起）：公钥交管理端签发，证书装回网关。数据路径的验证在 test/integration/m1b。
+in_ns "$S" "$BIN/qiao-admin" gateway-cert --dir "$W/s" --unlock-file "$W/s.unlock" --pub "$W/g/gateway-tunnel.pub" --out "$W/gw.crt" >/dev/null
+gw_install --tunnel-listen "$GIP:4242" --tunnel-cert "$W/gw.crt" >/dev/null
+ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/g.unlock" 2>"$W/gw.log" >/dev/null &
 PIDS+=($!)
 for _ in $(seq 50); do in_ns "$A" bash -c "exec 3<>/dev/tcp/$GIP/8443" 2>/dev/null && break; sleep 0.1; done
 
@@ -116,7 +120,7 @@ enroll_node() { # 节点 名称 → 入网并起端点服务
   [ "$(rc "${inst[@]}")" = 0 ] && [ "$all" = "$(hashes "$d" '*.key binding.cbor cert.pem state.json')" ] && ok "已入网后重复安装：身份与密钥逐字节不变" || bad "已入网后重复安装改变了身份"
   [ -e "$d/invite.pending" ] && bad "邀请码文件未清除" || ok "入网完成后本机不再保存邀请码"
 
-  ip netns exec "$ns" "$BIN/qiaod" --dir "$d" 2>"$d.qiaod.log" >/dev/null &
+  ip netns exec "$ns" "$BIN/qiaod" --dir "$d" --unlock-file "$d.unlock" --listen "$(lab_ip "$n"):4242" 2>"$d.qiaod.log" >/dev/null &
   local pid=$!; PIDS+=($pid); echo "$pid" >"$d.pid"
   for _ in $(seq 50); do in_ns "$ns" ip link show qiao0 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
   sleep 0.2
@@ -173,8 +177,8 @@ in_ns "$C" ip link del m1adummy
 say "== 7 自定义网段（CL-02）"
 in_ns "$S" "$BIN/qiao-admin" init --dir "$W/s2" --unlock-file "$W/s.unlock" --overlay 172.20.5.0/24 >"$W/init2.out"
 FP2="$(sed -n 's/^信任根指纹：//p' "$W/init2.out")"
-in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g2" --trust "$W/s2/trust.json" --trust-fingerprint "$FP2" --listen "$GIP:8444" --public-url "https://$GIP:8444" >/dev/null
-ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g2" 2>"$W/gw2.log" >/dev/null &
+in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g2" --unlock-file "$W/g.unlock" --trust "$W/s2/trust.json" --trust-fingerprint "$FP2" --listen "$GIP:8444" --public-url "https://$GIP:8444" >/dev/null
+ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g2" --unlock-file "$W/g.unlock" 2>"$W/gw2.log" >/dev/null &
 PIDS+=($!)
 for _ in $(seq 50); do in_ns "$C" bash -c "exec 3<>/dev/tcp/$GIP/8444" 2>/dev/null && break; sleep 0.1; done
 in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g2" --out "$W/c3.invite" >/dev/null
@@ -183,7 +187,7 @@ c3=(in_ns "$C" "$BIN/qiao-install" client --dir "$W/c3" --unlock-file "$W/c.unlo
 id="$(in_ns "$C" "$BIN/qiaoctl" status --dir "$W/c3" --json | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["enrollment_id"]);print(d["fingerprint"])' || true)"
 in_ns "$S" "$BIN/qiao-admin" approve --dir "$W/s2" --unlock-file "$W/s.unlock" --bootstrap "$W/g2/bootstrap.json" --id "$(echo "$id" | sed -n 1p)" --fingerprint "$(echo "$id" | sed -n 2p)" >/dev/null
 [ "$(rc "${c3[@]}")" = 0 ] || bad "自定义网段：领取身份"
-ip netns exec "$C" "$BIN/qiaod" --dir "$W/c3" 2>"$W/c3.qiaod.log" >/dev/null &
+ip netns exec "$C" "$BIN/qiaod" --dir "$W/c3" --unlock-file "$W/c.unlock" --listen "$(lab_ip c):4242" 2>"$W/c3.qiaod.log" >/dev/null &
 PIDS+=($!)
 for _ in $(seq 50); do in_ns "$C" ip link show qiao0 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
 sleep 0.2
@@ -194,7 +198,7 @@ all="$(hashes "$W/c3" '*.key binding.cbor cert.pem bootstrap.json')"
   && ok "已入网设备拒绝被另一个网络的引导文件覆盖" || bad "另一个网络的引导文件覆盖了现有身份"
 
 say "== 8 秘密不外泄（T01、PRIV-01、OPS-01）"
-secrets=("$(cat "$W/a.invite")" "$(cat "$W/b.invite")" "$(cat "$W/a.unlock")" "$(cat "$W/s.unlock")")
+secrets=("$(cat "$W/g.unlock")" "$(cat "$W/a.invite")" "$(cat "$W/b.invite")" "$(cat "$W/a.unlock")" "$(cat "$W/s.unlock")")
 leak=0
 for s in "${secrets[@]}"; do
   for p in "${PIDS[@]}"; do [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' <"/proc/$p/cmdline" | grep -qF -- "$s" && leak=1; done
@@ -202,7 +206,7 @@ for s in "${secrets[@]}"; do
   grep -qaF -- "$s" "$W/g/gateway.db" "$W/g/gateway.db-wal" 2>/dev/null && leak=1
 done
 [ "$leak" = 0 ] && ok "进程参数、服务日志、网关库中都没有邀请码与解锁秘密" || bad "发现秘密外泄"
-ls "$W/g" | grep -Eq '^(auth|audit|tunnel|issuer|policy|freshness)\.key$' && bad "网关目录里有不该有的私钥" || ok "网关目录里只有控制通路 TLS 密钥，没有签名私钥与端点私钥：$(ls "$W/g" | tr '\n' ' ')"
+ls "$W/g" | grep -Eq '^(auth|audit|issuer|policy|freshness)\.key$' && bad "网关目录里有不该有的私钥" || ok "网关目录里只有控制通路 TLS 密钥与网关自己的隧道密钥，没有任何签名私钥：$(ls "$W/g" | tr '\n' ' ')"
 find "$W/a" "$W/b" "$W/s" -name '*.key' ! -perm 600 | grep -q . && bad "有密钥文件权限不是 600" || ok "所有密钥文件权限均为 600"
 
 say ""

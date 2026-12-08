@@ -65,8 +65,22 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 
 `flynn/noise`、`gaissmai/bart`、`gogo/protobuf`、`google.golang.org/protobuf`、`DefinedNet/netlink`、`vishvananda/netns`、`dario.cat/mergo`、`go.yaml.in/yaml/v3`、`filippo.io/bigmod`、`golang.org/x/{crypto,net,sys}`、`gvisor.dev/gvisor`（只链接其中的校验和计算包 `pkg/tcpip/checksum`，不含用户态网络栈）。
 
-## 7. 尚未处理
+## 7. qiao 加的检查与入口（M1-B）
 
-- 灯塔（`lighthouse.go`）整体保留：中继信息的传递目前经过它。端点侧能否只用静态主机表加中继、从而再去掉它，留给 M1-B 验证（差距 G2，[ADR 0008](../../docs/adr/0008-成员目录对端点可见.md)）。
-- `config/` 仍用 YAML 配置（`mergo`、`yaml`）。qiaod 生成配置后经它加载；是否改为直接构造，M1-B 决定。
-- 差距 G1、G3 的接入（出站先查授权、注入证书校验）尚未做，属于 M1-B / M1-C。做的时候只加检查，逐条登记到本文件。
+只加不减：没有去掉或放宽上游任何已有检查，没有改动第 4 节列出的受保护文件。qiao 自写的文件一律以 `qiao_` 开头，`scripts/upstream/check.sh` 把它们排除在“与上游比较”之外，`mkpatch.sh` 把它们计入补丁。
+
+| 文件 | 改动 | 目的 |
+|---|---|---|
+| `lighthouse.go` | 结构体加一个字段 `qiaoQueryFilter`；`handleHostQuery` 在应答前加 3 行：过滤函数说不允许就直接返回（既不应答，也不向被查者发打洞通知） | 差距 G2 前半：灯塔只向获准的一对成员透露候选地址（GW-02）。未设置过滤函数时行为与上游完全相同 |
+| `qiao_lhfilter.go`（新） | `LighthouseQueryFilter` 类型、`Control.SetLighthouseQueryFilter`、`LightHouse.qiaoQueryAllowed` | 上一行的设置入口与判定 |
+| `qiao_lhfilter_test.go`（新） | 拒绝时不应答、不发打洞通知；允许时照常应答；未设置时与上游相同 | 回归 |
+| `qiao_probe.go`（新） | `Control.QiaoRequestLivenessCheck`：把一条已有会话标记为“有发出”，让上游自己的失效检测在下一个周期核对它 | 上游不检查空闲会话，路径断了要等下一次业务流量才发现；显示当前路径与“无可用路径”诊断需要它（NET-01、T32）。它不发包、不建会话、不改判定条件 |
+
+验证：`make upstream-check`（32 个受保护文件与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。
+
+## 8. 尚未处理
+
+- 中继的建立（`relay_manager.go`，受保护文件）仍然对任何两个已入网成员开放。它不透露地址，没有规则的对端也收不到业务数据，但按“许可关系”拒绝建立中继需要在这个受保护文件里加检查。是否放开由项目负责人决定，见 [ADR 0010](../../docs/adr/0010-受控灯塔发现与中继.md)。
+- 灯塔（`lighthouse.go`）整体保留并已加查询过滤。“端点不用灯塔、只靠静态主机表加中继”经 M1-B 核实做不到：中继信息只能经灯塔消息到达（`RemoteList.unlockedSetRelay` 只在灯塔应答与更新通知的处理里被调用）。
+- `config/` 仍用 YAML 配置（`mergo`、`yaml`）。`internal/tunnel` 由代码生成固定配置后经它加载，不读用户文件。
+- 差距 G3（注入证书校验）、G5（即时阻断的顺序）属于 M1-C。做的时候只加检查，逐条登记到本文件。
