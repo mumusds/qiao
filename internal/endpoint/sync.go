@@ -29,6 +29,7 @@ const (
 )
 
 var (
+	ErrPolicyCorrupt  = errors.New("endpoint: 本机保存的策略损坏，拒绝更新以免版本回退；需重新入网或由操作者清理")
 	ErrPolicyRollback = errors.New("endpoint: 网关给出的策略版本低于本机已接受的版本")
 	ErrPolicyFork     = errors.New("endpoint: 同一版本号出现了不同内容的策略")
 )
@@ -141,7 +142,12 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	trust := &en.Bootstrap.Trust
 	curRaw, _ := os.ReadFile(filepath.Join(dir, filePolicy))
 	var cur core.PolicySnapshot
-	haveCur := curRaw != nil && core.Verify(curRaw, trust.NetworkID, trust.Resolver(), &cur) == nil
+	haveCur := curRaw != nil
+	if haveCur && core.Verify(curRaw, trust.NetworkID, trust.Resolver(), &cur) != nil {
+		// 本机保存的策略验证不过：不能据此当作“从未有过策略”而接受任意旧版本。
+		// 拒绝更新，规则保持为空（LoadView 同样拒绝这份文件），等操作者处理。
+		return ErrPolicyCorrupt
+	}
 	if resp.Policy == nil {
 		if haveCur {
 			return ErrPolicyRollback // 已经有过策略，网关却说没有
