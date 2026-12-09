@@ -31,7 +31,7 @@
 | `test/integration/m1d/local_lab.sh` | [`lab/local_lab.txt`](lab/local_lab.txt) | 60 | T20 只用 CLI 全程；T24 / T14 业务账户与只读账户被拒并留痕；T22 并发与过期卡片；T23 / T27 许可、路径、服务可用性分别显示；X05；对外暴露诊断 |
 | `test/integration/m1d/web_lab.sh` | [`lab/web_lab.txt`](lab/web_lab.txt) | 62 | T16 邮件登录；WEB-01～04：SMTP 故障分类、统一响应、CSRF、TOTP 开启与重放、恢复码、注销、停用即时生效；邮件故障不影响组网 |
 | `test/integration/m1d/site_lab.sh` | [`lab/site_lab.txt`](lab/site_lab.txt) | 56 | T19 设备页；GW-03 / X03 三态与草稿冲突；T14 网站不能签署；成员目录与在线状态；入网限速；无头浏览器检查 |
-| `test/integration/m1d/tray_lab.sh` | [`lab/tray_lab.txt`](lab/tray_lab.txt) | 34，另有界面冒烟 49 项 | 托盘与 `qiaoctl` 同一份状态；T21 锁屏气泡脱敏；UX-02 卡片指纹与真实身份逐字相同；权限由 `qiaod` 判定；T22 旧卡片被拒；立即阻断；`--ui`；终端排版；界面冒烟 |
+| `test/integration/m1d/tray_lab.sh` | [`lab/tray_lab.txt`](lab/tray_lab.txt) | 34，另有界面冒烟 56 项 | 托盘与 `qiaoctl` 同一份状态；T21 锁屏气泡脱敏；UX-02 卡片指纹与真实身份逐字相同；权限由 `qiaod` 判定；T22 旧卡片被拒；立即阻断；`--ui`；终端排版；界面冒烟 |
 
 要点（都在上面的输出文件里逐项列出）：
 
@@ -45,7 +45,7 @@
 
 ### 2.2 单元测试与静态检查
 
-`make all`（gofmt、`go vet`、全部 Go 单元测试、托盘单元测试、构建）、`make race`、`make docs-check`、`make upstream-check` 通过。本卡新增或扩充的测试：`internal/ipc`、`internal/gateway/auth`、`internal/gateway/mail`、`internal/gateway/web`、`internal/ratelimit`、`internal/doctor`、`internal/desktopui`、`cmd/qiaoctl`（终端排版）、`desktop/qiao_tray/tests`（24 项：托盘状态、筛选与查找、卡片、时长上限、批准带修订与摘要、收紧类操作不带、行上没有直达的批准、锁屏脱敏、接口错误码、事件收件箱、设备页的来源标注、确认只用于放弃类操作、空状态文字）。
+`make all`（gofmt、`go vet`、全部 Go 单元测试、托盘单元测试、构建）、`make race`、`make docs-check`、`make upstream-check` 通过。本卡新增或扩充的测试：`internal/ipc`、`internal/gateway/auth`、`internal/gateway/mail`、`internal/gateway/web`、`internal/ratelimit`、`internal/doctor`、`internal/desktopui`、`cmd/qiaoctl`（终端排版）、`desktop/qiao_tray/tests`（26 项：托盘状态、筛选与查找、卡片、时长上限、批准带修订与摘要、收紧类操作不带、行上没有直达的批准、锁屏脱敏、接口错误码、事件收件箱、设备页的来源标注、确认只用于放弃类操作、空状态文字）。
 
 ### 2.4 界面审查与体验优化（完成后的一轮）
 
@@ -56,6 +56,8 @@
 - **命令行**：`peers`、`events` 的终端排版与成功后的下一步提示；管道与 `--json` 输出不变（`local_lab.sh` 60 项照旧通过即为证）。
 
 第二轮（统一与克制）：实心强调色只留给主按钮，角标与筛选改为柔和样式，导航去掉非当前项的圆点；数字卡字号收一档；审计页“对象”“说明”并为一列、账号与操作不折行，“草稿被拒绝 / 成功”这种读着矛盾的动作名改为“退回草稿”“签署并发布草稿”；总览图例里不是来源的条目不再借用来源标签。托盘与网站的状态标签、来源标签、边线取同一组值；卡片指纹固定排成整齐的两行，说明行合并；不可选的时长一眼可辨。
+
+第三轮（负责人指出的三点，决定记在 ADR 0015）：托盘管理窗首页改为“设备”，每台电脑列出我可访问、可访问我的端口与期限，并有“申请访问”直接预选这台电脑；`qiaoctl peers` 在终端上给出同样内容。申请的默认时长改为永久，批准的默认选项在托盘与命令行统一为“对方申请的时长，超出可批准范围取范围内最长”；可批准范围与 `qiaod` 的期限裁剪没有变（`m1c/grants_lab.sh` 70 项照旧通过）。对话框与列表行的按钮改到右侧，主操作在最右。托盘界面冒烟增至 56 项、单元测试 26 项。
 
 复测：`site_lab.sh` 56、`web_lab.sh` 62、`tray_lab.sh` 34、`local_lab.sh` 60 项通过；`make all`、`make race`、`make docs-check` 通过。截图已更新。仍未做、留给后续的：策略的表单式编辑（仍是 JSON 文本框）、管理窗里改已批准的时长（本机接口没有这个操作）。
 

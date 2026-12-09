@@ -100,8 +100,10 @@ def body(app):
     st = fixture.status()
     actions = []
     opened = []
-    win = window.MainWindow(app, lambda k, r: actions.append((k, r["request_id"])), lambda: actions.append(("request", "")), lambda: actions.append(("refresh", "")), opened.append)
+    win = window.MainWindow(app, lambda k, r: actions.append((k, r["request_id"])), lambda dev=None: actions.append(("request", dev or "")), lambda: actions.append(("refresh", "")), opened.append)
     win.update(st)
+    check("打开管理窗先看到组网里的电脑", win.view == "devices")
+    win.show_view("grants")
     shot(win, "tray-window")
     t = " ".join(texts(win))
     check("管理窗两栏、筛选计数与来源标签都在", all(s in t for s in ("我访问别人", "别人访问我", "待处理 2", "已允许 1", "对端签名", "本机观察", "本机已生效", "签名器签署")))
@@ -119,6 +121,16 @@ def body(app):
     check("设备页：本机身份指纹完整显示", fixture.FP_B in t and "身份指纹" in t and "证书指纹" in t)
     check("设备页：路径（本机观察）与在线状态（网关上报）分开标注", all(x in t for x in ("直连", "经自有网关中继", "本机观察", "近期在线", "网关上报", "状态未知")) and "离线" not in t)
     check("设备页：仅在成员目录里的设备写明不能申请", "不能申请" in t and fixture.FP_C in t)
+    check("设备页：每台电脑列出已获得的授权端口", all(x in t for x in ("我可访问", "tcp/8080 · 剩", "可访问我", "tcp/443 · 永久，可随时撤回", "udp/5353 · 待本机处理")))
+    apply = [b for b in buttons(win._devices) if b.get_label() == "申请访问"]
+    check("设备页：有规则的电脑各有一个“申请访问”，仅目录的没有", len(apply) == 2)
+    apply[1].emit("clicked")
+    check("点“申请访问”带出这台电脑", actions[-1] == ("request", "dev-c"))
+    pre = window.RequestWindow(win, st, lambda op: None, "dev-c")
+    check("申请窗预选了这台电脑，时长默认永久", pre._peers[pre._peer.get_selected()]["device_id"] == "dev-c" and model.DURATIONS[pre._dur.get_selected()][0] == "permanent")
+    labels = [b.get_label() for b in buttons(pre)]
+    check("申请窗按钮靠右，主操作在最右", labels[-3:] == ["取消", "存为草稿", "发出申请"])
+    pre.close()
 
     # 事件页：收件箱；未处理的申请可从这里打开。
     now = st["updated_at"]
@@ -142,8 +154,8 @@ def body(app):
     check("成功提示显示在窗口内", win._banner.get_visible() and win._banner.has_css_class("ok"))
     win._key(Gdk.KEY_Escape, False)
     check("Esc 关掉提示条", not win._banner.get_visible())
-    win._key(Gdk.KEY_1, True)
-    check("Ctrl+1 回到访问页", win.view == "grants")
+    win._key(Gdk.KEY_2, True)
+    check("Ctrl+2 到访问页", win.view == "grants")
     win._search.set_text("构建机")
     pump(50)
     check("查找只留下匹配的行", "req-80c3" not in " ".join(texts(win)) and "构建机 02" in " ".join(texts(win)))
@@ -183,6 +195,7 @@ def body(app):
     t = " ".join(texts(card)).replace("\n", "")
     check("卡片显示双方完整指纹、范围与时长说明", fixture.FP_A in t and fixture.FP_B in t and "udp/5353" in t and "对方申请 8 小时" in t)
     check("卡片默认按对方申请的时长", any(b.get_label() == "允许 8 小时" for b in buttons(card)))
+    check("卡片按钮靠右：稍后、拒绝、允许", [b.get_label() for b in buttons(card)][-3:] == ["稍后", "拒绝", "允许 8 小时"])
     for b in buttons(card):
         if b.get_label() == "允许 8 小时":
             b.emit("clicked")
@@ -208,7 +221,7 @@ def body(app):
     check("端口不合法：不发出，窗口内提示", sent == [] and "端口" in req._err.get_label())
     req._port.set_text("22")
     req._submit(False)
-    check("合法申请交给本机接口", sent == [{"kind": "request", "peer": "dev-a", "proto": "tcp", "port": 22, "seconds": 28800}])
+    check("合法申请交给本机接口，默认永久", sent == [{"kind": "request", "peer": "dev-a", "proto": "tcp", "port": 22, "seconds": 0}])
 
     win.update(None, "连不上本机服务 qiaod：服务没有运行时，本机不放行任何访问")
     shot(win, "tray-window-down")

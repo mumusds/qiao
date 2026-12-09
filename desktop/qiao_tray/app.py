@@ -160,6 +160,9 @@ class App(Gtk.Application):
         elif key == "pending":
             self.open_window()
             self._win.show_filter("inbound", "pending")
+        elif key == "devices":
+            self.open_window()
+            self._win.show_view("devices")
         elif key == "events":
             self.open_window()
             self._win.show_view("events")
@@ -198,9 +201,9 @@ class App(Gtk.Application):
     def _card(self, row):
         window.CardWindow(self._win, self._status, row, self._decide).present()
 
-    def _request(self):
+    def _request(self, peer=None):
         if self._status is not None:
-            window.RequestWindow(self._win, self._status, self._run).present()
+            window.RequestWindow(self._win, self._status, self._run, peer).present()
 
     def _row_action(self, key, row):
         if key in ("review", "detail"):

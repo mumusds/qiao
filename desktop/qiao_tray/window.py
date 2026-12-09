@@ -159,9 +159,14 @@ class Column:
         line.append(label(v["detail"], "small", "dim", wrap=True))
         line.append(label(v["source"], "src"))
         outer.append(line)
+        row = box(False, 12, 0)
+        outer.set_hexpand(True)
+        row.append(outer)
         if v["actions"]:
             acts = box(False, 6, 0)
-            for akey, text in v["actions"]:
+            acts.set_valign(Gtk.Align.CENTER)
+            # 次要的在左、主要的在右：“详情”排最前
+            for akey, text in sorted(v["actions"], key=lambda a: a[0] != "detail"):
                 b = button(text, lambda akey=akey, r=r: self._on_action(akey, r),
                            *(["danger"] if akey in ("withdraw", "cancel") else ["primary"] if akey == "review" else ["quiet"] if akey == "detail" else []))
                 # 查看卡片不改变任何状态，只读账户也可以打开。
@@ -169,8 +174,8 @@ class Column:
                     b.set_sensitive(False)
                     b.set_tooltip_text("当前账户只能查看：操作需属于 qiao-operator 组")
                 acts.append(b)
-            outer.append(acts)
-        return outer
+            row.append(acts)
+        return row
 
 
 class MainWindow(Gtk.ApplicationWindow):
@@ -179,7 +184,7 @@ class MainWindow(Gtk.ApplicationWindow):
     快捷键：Ctrl+F 查找，Ctrl+N 申请访问，Ctrl+1/2/3 切换页签，F5 刷新，Esc 清空查找或关闭提示。
     """
 
-    VIEWS = [("grants", "访问"), ("devices", "设备"), ("events", "事件")]
+    VIEWS = [("devices", "设备"), ("grants", "访问"), ("events", "事件")]
 
     def __init__(self, app, on_action, on_request, on_refresh=None, on_open=None):
         super().__init__(application=app, title="qiao")
@@ -234,9 +239,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self.inn = Column("别人访问我", "入站 · 需要我同意", "inbound", on_action)
         cols.append(self.out.widget)
         cols.append(self.inn.widget)
-        self._stack.add_named(cols, "grants")
         self._devices = box(True, 12, 16)
         self._stack.add_named(scrolled(self._devices), "devices")
+        self._stack.add_named(cols, "grants")
         self._inbox = box(True, 0, 16)
         self._stack.add_named(scrolled(self._inbox), "events")
         root.append(self._stack)
@@ -376,27 +381,49 @@ class MainWindow(Gtk.ApplicationWindow):
         peers = model.search_devices(d["peers"], self._search.get_text())
         panel = box(True, 0, 0, "panel")
         head = box(False, 8, 14)
-        head.append(label("本机看得到的设备", "title"))
-        head.append(label("%d 台" % len(peers), "dim", "small"))
+        head.append(label("组网里的电脑", "title"))
+        head.append(label("%d 台 · 点“申请访问”向对方要一个端口" % len(peers), "dim", "small"))
         panel.append(head)
         lst = Gtk.ListBox()
         lst.set_selection_mode(Gtk.SelectionMode.NONE)
         if not peers:
             lst.append(empty("没有符合“%s”的设备。" % self._search.get_text() if self._search.get_text() else "还没有与本机相关的设备。中央策略里有规则之后，它们会出现在这里。"))
+        can = self._request.get_sensitive()
         for x in peers:
-            row = box(True, 4, 0)
+            row = box(False, 12, 0)
+            body = box(True, 4, 0)
+            body.set_hexpand(True)
             top = box(False, 8, 0)
             top.append(label(x["name"], "title"))
             top.append(label(x["ip"], "mono", "dim"))
-            row.append(top)
+            body.append(top)
             line = box(False, 8, 0)
             line.append(label(x["path"], "small", x["path_tone"]))
             line.append(label(x["path_source"], "src"))
             if x["related"]:
                 line.append(label(x["online"], "small", x["online_tone"]))
                 line.append(label(x["online_source"], "src"))
-            row.append(line)
-            row.append(label(x["fingerprint"], "fp", "dim", wrap=True, selectable=True))
+            body.append(line)
+            # 已获得的授权端口：我能访问它的、它能访问我的，各一行
+            for title, items, none in (("我可访问", x["out"], "还没有授权的端口"), ("可访问我", x["in"], "")):
+                if not items and (not none or not x["related"]):
+                    continue
+                ports = box(False, 6, 0)
+                ports.append(label(title, "small", "dim"))
+                for g in items:
+                    ports.append(label("%s · %s" % (g["scope"], g["text"]), "chip", g["tone"]))
+                if not items:
+                    ports.append(label(none, "small", "dim"))
+                body.append(ports)
+            body.append(label(x["fingerprint"], "fp", "dim", wrap=True, selectable=True))
+            row.append(body)
+            if x["related"]:
+                b = button("申请访问", lambda dev=x["device_id"]: self._on_request(dev))
+                b.set_valign(Gtk.Align.CENTER)
+                b.set_sensitive(can)
+                if not can:
+                    b.set_tooltip_text("当前账户只能查看：操作需属于 qiao-operator 组")
+                row.append(b)
             lst.append(row)
         panel.append(lst)
         self._devices.append(panel)
@@ -537,13 +564,14 @@ class CardWindow(Gtk.Window):
                     b.set_sensitive(False)
                     b.set_tooltip_text("当前账户只能查看：操作需属于 qiao-operator 组")
                 root.append(label("当前账户只能查看。批准或拒绝需属于 qiao-operator 组。", "small", "warn", wrap=True))
-            acts.append(self._allow)
-            acts.append(deny)
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         acts.append(spacer)
         later = button("稍后" if c["can_decide"] else "关闭", self.close)
         acts.append(later)
+        if c["can_decide"]:
+            acts.append(deny)
+            acts.append(self._allow)
         root.append(acts)
         self.set_child(root)
         # 默认焦点放在“稍后”：回车不会误批准，也不会把指纹显示成选中状态。
@@ -570,7 +598,7 @@ class CardWindow(Gtk.Window):
 class RequestWindow(Gtk.Window):
     """申请访问：只能选与本机有中央规则的设备；没有规则的申请 qiaod 会拒绝并说明原因。"""
 
-    def __init__(self, parent, status, on_submit):
+    def __init__(self, parent, status, on_submit, peer=None):
         super().__init__(title="申请访问", transient_for=parent, modal=True)
         self.add_css_class("qiao")
         self.set_default_size(440, -1)
@@ -588,6 +616,9 @@ class RequestWindow(Gtk.Window):
         self._fp = label("", "fp", "dim", selectable=True)
         root.append(self._fp)
         root.append(label("按指纹确认这是你要访问的那台设备；名称可以改。", "small", "dim", wrap=True))
+        for i, p in enumerate(self._peers):
+            if peer and p.get("device_id") == peer:
+                self._peer.set_selected(i)
         self._peer.connect("notify::selected", lambda *_: self._show_fp())
         line = box(False, 8, 0)
         self._proto = Gtk.DropDown.new_from_strings(["tcp", "udp"])
@@ -604,21 +635,22 @@ class RequestWindow(Gtk.Window):
         root.append(line)
         root.append(label("时长", "small", "dim"))
         self._dur = Gtk.DropDown.new_from_strings([t for _k, _s, t in model.DURATIONS])
-        self._dur.set_selected(1)
+        self._dur.set_selected([k for k, _s, _t in model.DURATIONS].index(model.DEFAULT_REQUEST))
         root.append(self._dur)
+        root.append(label("永久指直到任一方撤回；中央策略有上限时以上限为准。", "small", "dim", wrap=True))
         self._err = label("", "small", "bad", wrap=True)
         root.append(self._err)
         acts = box(False, 8, 0)
-        send = button("发出申请", lambda: self._submit(False), "primary")
-        send.set_sensitive(bool(self._peers))
-        acts.append(send)
-        draft = button("存为草稿", lambda: self._submit(True))
-        draft.set_sensitive(bool(self._peers))
-        acts.append(draft)
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         acts.append(spacer)
         acts.append(button("取消", self.close))
+        draft = button("存为草稿", lambda: self._submit(True))
+        draft.set_sensitive(bool(self._peers))
+        acts.append(draft)
+        send = button("发出申请", lambda: self._submit(False), "primary")
+        send.set_sensitive(bool(self._peers))
+        acts.append(send)
         root.append(acts)
         self.set_child(root)
         self._show_fp()

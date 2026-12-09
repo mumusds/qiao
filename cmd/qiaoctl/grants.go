@@ -507,7 +507,9 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			return ipc.Errf(ipc.CodeNotFound, "入口里没有这条申请：%s", *id)
 		}
 		if *dur == "" {
-			seconds = 3600 // 批准默认取最短的一档；要更长须明确选择
+			// 没有指定时按对方申请的时长批准（在中央上限之内；超出时取可批准的最长一档），
+			// 与托盘卡片的默认选项一致（UX-06、ADR 0015）。要缩短用 --for。
+			seconds = defaultApprove(r)
 		}
 		interactive := !*nonInteractive && !*yes && *expect == "" && isTTY(os.Stdin)
 		switch {

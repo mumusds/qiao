@@ -159,3 +159,15 @@ func TestEventTTYAndNextStep(t *testing.T) {
 		t.Error("删除不需要下一步提示")
 	}
 }
+
+func TestDefaultApproveFollowsRequestWithinCap(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		asked, cap, out uint64
+	}{{"申请永久无上限", 0, 0, 0}, {"申请永久上限8小时", 0, 8 * 3600, 8 * 3600}, {"申请1小时", 3600, 0, 3600}, {"申请24小时上限8小时", 24 * 3600, 8 * 3600, 8 * 3600}} {
+		r := &ipc.Row{Row: grants.Row{Seconds: c.asked}, HasRule: true, CapSeconds: c.cap}
+		if got := defaultApprove(r); got != c.out {
+			t.Errorf("%s：%d，应为 %d", c.name, got, c.out)
+		}
+	}
+}

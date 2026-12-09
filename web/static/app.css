@@ -121,6 +121,7 @@ button.danger{border-color:var(--bad);background:transparent;color:var(--bad)}
 form.inline{display:inline}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px}
 .row.tight{margin-top:0}
+main:not(.narrow) form>.row{justify-content:flex-end}
 .search{display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:560px;margin:0 0 16px}
 .search input{flex:1;min-width:12rem;width:auto}
 .addrow{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;max-width:720px}

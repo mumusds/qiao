@@ -212,6 +212,26 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(model.fp_wrap("SHA256:dddd"), "SHA256:dddd")   # 不是标准长度的原样显示
         self.assertEqual(model.fp_wrap(""), "")
 
+    def test_devices_list_granted_ports(self):
+        a, c, d = model.devices(self.st, NOW)["peers"]
+        self.assertEqual([(g["scope"], g["allowed"]) for g in a["out"]], [("tcp/8080", True), ("tcp/22", False)])
+        self.assertTrue(a["out"][0]["text"].startswith("剩 "))
+        self.assertEqual([g["scope"] for g in a["in"]], ["udp/5353"])
+        self.assertEqual(c["out"], [])                       # 已结束的不算已获得
+        self.assertEqual([g["scope"] for g in c["in"]], ["tcp/443", "tcp/445"])
+        self.assertEqual(c["in"][0]["text"], "永久，可随时撤回")
+        self.assertEqual((d["out"], d["in"]), ([], []))
+
+    def test_default_is_permanent_within_limits(self):
+        self.assertEqual(model.DEFAULT_REQUEST, "permanent")
+        r = fixture.row("in", "x", "wait_me", "待本机处理", seconds=0)
+        self.assertEqual(model.default_duration(r), "permanent")          # 对方申请永久、没有上限
+        r["cap_seconds"] = 8 * 3600
+        self.assertEqual(model.default_duration(r), "8h")                 # 有中央上限：取上限内最长
+        self.assertNotIn("permanent", model.allowed_durations(r)[0])
+        r = fixture.row("in", "y", "wait_me", "待本机处理", seconds=3600)
+        self.assertEqual(model.default_duration(r), "1h")                 # 对方只要 1 小时：不多给
+
     def test_menu_has_events(self):
         self.assertEqual([k for k, _t, _e in model.menu(self.st)][:4], ["pending", "open", "events", "request"])
         self.assertFalse(dict((k, e) for k, _t, e in model.menu(None))["events"])

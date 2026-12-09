@@ -42,3 +42,5 @@ window.qiao { background: #0a0e14; color: #e7edf5; }
 .qiao .tabs button.flat { padding: 4px 14px; font-weight: 600; }
 .qiao .fp.dim { color: #93a1b5; }
 .qiao .pad { padding: 14px 16px; }
+.qiao button:disabled label { color: #5d6b80; }
+.qiao button.flat:disabled label { color: #4a586b; text-decoration: line-through; }

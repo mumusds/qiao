@@ -232,8 +232,32 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 			text := map[string]string{"online": s.OK("近期在线"), "stale": s.Warn("状态陈旧"), "unknown": s.Dim("状态未知")}[p.Online]
 			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("在线"), text, s.Dim("网关上报于 "+clock(p.OnlineAt)))
 		}
+		// 已获得的授权端口：我能访问它的、它能访问我的
+		for _, side := range []struct {
+			title string
+			rows  []ipc.Row
+		}{{"我可访问", st.Outbound}, {"可访问我", st.Inbound}} {
+			var items []string
+			for i := range side.rows {
+				r := &side.rows[i]
+				if r.Peer != p.DeviceID || r.Stage == ipc.StageEnded {
+					continue
+				}
+				text := r.StageText
+				if r.Stage == ipc.StageAllowed && r.NotBefore != 0 {
+					text = "✓ " + span(r, now)
+				}
+				items = append(items, s.Accent(scope(r.Proto, r.Port))+" "+stageStyle(s, r.Stage, text))
+			}
+			if len(items) > 0 {
+				fmt.Fprintf(w, "  %s  %s\n", s.Dim(side.title), strings.Join(items, s.Dim("；")))
+			}
+		}
 		fmt.Fprintf(w, "  %s  %s\n", s.Dim("指纹"), dash(p.Fingerprint))
 		fmt.Fprintf(w, "  %s  %s\n", s.Dim("编号"), s.Dim(p.DeviceID))
+		if p.Related {
+			fmt.Fprintf(w, "  %s  %s\n", s.Dim("申请"), s.Dim("qiaoctl request --to "+p.IP+" --port <端口>"))
+		}
 	}
 	if st.PendingIn > 0 {
 		fmt.Fprintln(w)
@@ -293,4 +317,19 @@ func nextStep(kind, id string) string {
 		return "已撤回；以后再要访问需要重新申请。"
 	}
 	return ""
+}
+
+// defaultApprove 是批准时没有指定时长的取值：对方申请的时长在可批准范围内就用它，
+// 否则取可批准的最长一档。可批准范围与托盘相同（allowedDurations）。
+func defaultApprove(r *ipc.Row) uint64 {
+	opts, _ := allowedDurations(r)
+	best := uint64(3600)
+	for _, k := range opts {
+		sec := durations[k]
+		if sec == r.Seconds {
+			return sec
+		}
+		best = sec
+	}
+	return best
 }

@@ -11,6 +11,8 @@
 import time
 
 DURATIONS = [("1h", 3600, "1 小时"), ("8h", 8 * 3600, "8 小时"), ("24h", 24 * 3600, "24 小时"), ("permanent", 0, "永久")]
+# 申请时默认选的时长：永久（直到任一方撤回）。负责人决定，见 ADR 0015；中央上限更短时以上限为准。
+DEFAULT_REQUEST = "permanent"
 
 SERVICES = {22: "SSH", 80: "HTTP", 443: "HTTPS", 3389: "远程桌面", 5432: "PostgreSQL", 3306: "MySQL", 6379: "Redis", 8080: "HTTP", 11434: "模型服务"}
 
@@ -305,7 +307,19 @@ def devices(status, now=None):
         online = ONLINE_TEXT.get(p.get("online"), "状态未知")
         if p.get("online_at"):
             online += " · " + clock(p["online_at"], now)
-        peers.append({"name": name_of(p.get("name"), p.get("ip"), p.get("device_id")), "ip": p.get("ip", ""), "device_id": p.get("device_id", ""),
+        grants = {"out": [], "in": []}
+        for key, col in (("out", "outbound"), ("in", "inbound")):
+            for r in (status or {}).get(col) or []:
+                if r.get("peer") != p.get("device_id") or r.get("stage") == "ended":
+                    continue
+                v = row_view(r, now)
+                text = v["stage"]
+                if r.get("stage") in ALLOWED and r.get("not_before"):
+                    text = span(r, now)
+                grants[key].append({"scope": "%s/%s" % (r.get("proto"), r.get("port")), "text": text, "tone": v["tone"],
+                                    "allowed": r.get("stage") == "allowed", "id": r.get("request_id", "")})
+        peers.append({"out": grants["out"], "in": grants["in"],
+                      "name": name_of(p.get("name"), p.get("ip"), p.get("device_id")), "ip": p.get("ip", ""), "device_id": p.get("device_id", ""),
                       "fingerprint": p.get("fingerprint") or "（没有这台设备的已验签身份）", "related": related,
                       "path": path, "path_tone": tone, "path_source": "本机观察",
                       "online": online, "online_tone": {"online": "ok", "stale": "warn"}.get(p.get("online"), "off"), "online_source": "网关上报"})

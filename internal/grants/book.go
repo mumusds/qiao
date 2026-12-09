@@ -135,8 +135,10 @@ const (
 // 默认值（UX-06）。
 const (
 	DefaultPendingTTL = 24 * time.Hour // 待处理申请的截止
-	DefaultSeconds    = 8 * 3600
-	clockSkew         = 30 * time.Second
+	// 申请的默认时长：0 表示永久（直到任一方撤回）。规格 UX-06 的建议值是 8 小时；
+	// 负责人决定默认取永久（ADR 0015）。中央上限更短时实际期限仍以上限为准，申请时可用 --for 另选。
+	DefaultSeconds = 0
+	clockSkew      = 30 * time.Second
 )
 
 var (

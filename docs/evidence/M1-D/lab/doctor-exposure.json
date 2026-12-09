@@ -1,7 +1,7 @@
 {
   "ok": false,
   "phase": "enrolled",
-  "network_id": "net-1f26c02cfe84dd6d",
+  "network_id": "net-73d5eca282495358",
   "name": "node-b",
   "virtual_ip": "10.77.0.3",
   "overlay": "10.77.0.0/24",
@@ -51,7 +51,7 @@
     {
       "id": "state-proof",
       "status": "pass",
-      "detail": "中央状态证明有效，还剩 14m37s（提交序号 2）；到期前由同步自动续取"
+      "detail": "中央状态证明有效，还剩 14m35s（提交序号 2）；到期前由同步自动续取"
     },
     {
       "id": "exposure",
