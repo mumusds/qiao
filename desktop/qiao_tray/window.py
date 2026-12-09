@@ -346,11 +346,13 @@ class MainWindow(Gtk.ApplicationWindow):
             item.append(label(src, "src"))
             self._foot.append(item)
         if status is not None:
+            # 只在确有不能申请的设备时提示：默认规则下全部设备都可以申请（ADR 0016），不必多说。
             n = sum(1 for p in status.get("peers") or [] if not p.get("related"))
-            spacer = Gtk.Box()
-            spacer.set_hexpand(True)
-            self._foot.append(spacer)
-            self._foot.append(label("成员目录另有 %d 台（没有规则，不能申请）" % n if n else "只显示与本机有规则的设备", "dim", "small"))
+            if n:
+                spacer = Gtk.Box()
+                spacer.set_hexpand(True)
+                self._foot.append(spacer)
+                self._foot.append(label("另有 %d 台设备不能申请（管理员的访问策略没有允许）" % n, "dim", "small"))
 
     def set_events(self, events):
         self._events = events or []
