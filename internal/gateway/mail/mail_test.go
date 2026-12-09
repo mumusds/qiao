@@ -317,3 +317,41 @@ func TestQueueWithoutSender(t *testing.T) {
 		t.Error("过期邮件没清")
 	}
 }
+
+// T18：投递时限可配置。服务器慢但在时限内：送达；超过时限：按连不上归类、值得重试。
+func TestConfigTimeout(t *testing.T) {
+	base := Config{Addr: "127.0.0.1:25", TLS: TLSNone, From: "gw@qiao.test"}
+	for _, v := range []string{"0s", "500ms", "abc", "10m", "-1s"} {
+		c := base
+		c.Timeout = v
+		if c.Validate() == nil {
+			t.Errorf("timeout %q 应被拒绝", v)
+		}
+	}
+	if s, err := NewSender(base, nil); err != nil || s.Timeout != DefaultTimeout {
+		t.Fatalf("默认时限 %v（%v）", s.Timeout, err)
+	}
+
+	srv := &sink.Server{}
+	srv.Delay.Store(int64(1500 * time.Millisecond))
+	addr, _ := startSink(t, srv)
+	msg := Compose("gw@qiao.test", "a@x.test", "【站点】验证码", "验证码：12345678\n", time.Unix(1_800_000_000, 0))
+	send := func(timeout string) error {
+		c := Config{Addr: addr, TLS: TLSNone, From: "gw@qiao.test", Timeout: timeout}
+		s, err := NewSender(c, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Send(bg, "a@x.test", msg)
+	}
+	if err := send("5s"); err != nil {
+		t.Fatalf("慢但在时限内：%v", err)
+	}
+	c, temp := classOf(t, send("1s"))
+	if c != ClassConnect || !temp {
+		t.Fatalf("超时归为 %s（重试 %v）", c, temp)
+	}
+	if n := len(mailsIn(t, srv.Dir)); n != 1 {
+		t.Fatalf("收到 %d 封，预期 1", n)
+	}
+}

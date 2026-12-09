@@ -2434,3 +2434,53 @@ func TestRebindPendingRequestWhenRuleChanges(t *testing.T) {
 		t.Fatalf("没有规则覆盖的申请被重签: %d %v", n, err)
 	}
 }
+
+// UX-03：同一对端之间待处理的申请有上限。来源端超出时不提交（留作草稿）；
+// 目的端超出时拒收，来源端留在待发队列里，目的端处理掉一些之后再送就收下。
+func TestPendingLimit(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	a.book.SetPendingLimit(2)
+	b.book.SetPendingLimit(2)
+	id1 := l.request(a, b, "tcp", 22, h1)
+	l.request(a, b, "tcp", 443, h1)
+	id3, err := a.book.Draft(bg, b.id, "udp", 53, h1)
+	noErr(t, err)
+	wantErr(t, a.book.Submit(bg, a.w, id3), ErrTooManyPending, "来源端第 3 条")
+	if r := a.out(id3); r.State != StDraft || len(a.pending(b.id)) != 0 {
+		t.Fatalf("超出上限的提交改了行或进了队列：%+v", r)
+	}
+	// 发给别的设备不受影响。
+	l.request(a, l.c, "tcp", 22, h1)
+
+	// 来源端的上限被改大（例如改过的程序）：目的端自己拒收。
+	a.book.SetPendingLimit(5)
+	noErr(t, a.book.Submit(bg, a.w, id3))
+	q := a.pending(b.id)
+	if len(q) != 1 {
+		t.Fatalf("待发 %d 份", len(q))
+	}
+	_, _, _, err = b.book.Handle(bg, b.w, a.id, q[0].Kind, q[0].Raw)
+	wantErr(t, err, ErrTooManyPending, "目的端第 3 条")
+	if _, err := b.book.InRow(bg, id3); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("拒收的申请留下了入口行：%v", err)
+	}
+	// 目的端拒绝一条之后，重送的那份就收下。
+	noErr(t, b.book.Refuse(bg, b.w, id1))
+	_, _, _, err = b.book.Handle(bg, b.w, a.id, q[0].Kind, q[0].Raw)
+	noErr(t, err)
+	if st := b.in(id3).State; st != StPending {
+		t.Fatalf("重送后入口行 %q", st)
+	}
+
+	// 已在等对方的申请因规则换了而重新签发，不算新提交，不受上限限制。
+	a.book.SetPendingLimit(1)
+	for i := range a.w.Policy.Rules {
+		a.w.Policy.Rules[i].RuleID += "-v2"
+	}
+	n, err := a.book.Rebind(bg, a.w)
+	noErr(t, err)
+	if n != 4 { // 发给 B 的三条（B 的拒绝尚未送回 A）与发给 C 的一条
+		t.Fatalf("重新签发 %d 条，预期 4", n)
+	}
+}

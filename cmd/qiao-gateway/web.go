@@ -125,6 +125,7 @@ func smtpSet(dir string, args []string) error {
 	pwFile := fs.String("password-file", "", "存放 SMTP 口令的文件（仅属主可读）；不给则在终端上隐藏输入")
 	ca := fs.String("ca-file", "", "校验服务器证书用的 CA（PEM）；空则用系统信任库")
 	name := fs.String("server-name", "", "证书上的名字；空则取 addr 的主机部分")
+	timeout := fs.String("timeout", "", "一次投递的时限，如 15s（1s～5m）；不给则沿用现有配置，没有则取默认 15s")
 	fs.Parse(args)
 	ctx := context.Background()
 	e, err := openWeb(ctx, dir, *unlockFile, true)
@@ -132,7 +133,10 @@ func smtpSet(dir string, args []string) error {
 		return err
 	}
 	defer e.db.Close()
-	sc := mail.Config{Addr: *addr, TLS: *mode, From: *from, Username: *user, CAFile: *ca, ServerName: *name}
+	sc := mail.Config{Addr: *addr, TLS: *mode, From: *from, Username: *user, CAFile: *ca, ServerName: *name, Timeout: *timeout}
+	if sc.Timeout == "" && e.cfg.SMTP != nil {
+		sc.Timeout = e.cfg.SMTP.Timeout
+	}
 	if err := sc.Validate(); err != nil {
 		return err
 	}

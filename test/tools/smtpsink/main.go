@@ -26,6 +26,7 @@ func main() {
 	auth := flag.String("auth", "", "要求 AUTH PLAIN：用户名:口令（仅测试）")
 	reject := flag.String("reject-rcpt", "", "收件地址含此串时退信（550）")
 	tempFail := flag.Int64("temp-fail", 0, "前 N 封暂时拒收（451）")
+	delay := flag.Duration("delay", 0, "每个连接先等这么久再打招呼（模拟慢的或卡住的服务器）")
 	flag.Parse()
 	if flag.NArg() != 2 {
 		fmt.Fprintln(os.Stderr, "用法: smtpsink [选项] <监听地址:端口> <存放目录>")
@@ -33,6 +34,7 @@ func main() {
 	}
 	s := &sink.Server{Dir: flag.Arg(1), Implicit: *implicit, RequireTLS: *requireTLS, RejectRcpt: *reject}
 	s.TempFail.Store(*tempFail)
+	s.Delay.Store(int64(*delay))
 	if *auth != "" {
 		s.User, s.Pass, _ = strings.Cut(*auth, ":")
 	}

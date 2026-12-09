@@ -44,6 +44,7 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(c["source"]["fingerprint"], fixture.FP_A)
         self.assertEqual(c["destination"]["fingerprint"], fixture.FP_B)
         self.assertEqual(c["scope"], "udp/5353")
+        self.assertEqual(model.card(self.st, dict(self.pending, proto="tcp", port=22), NOW)["scope"], "SSH · tcp/22")
         self.assertTrue(c["can_decide"])
         self.assertEqual(c["default"], "8h")
         self.assertIn("入站", c["direction"])

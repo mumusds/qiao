@@ -207,7 +207,8 @@ func AsError(err error) *Error {
 		return &Error{CodeNotFound, err.Error()}
 	case errors.Is(err, grants.ErrBadRequest), errors.Is(err, grants.ErrDuration), errors.Is(err, grants.ErrNoPeer), errors.Is(err, grants.ErrNoRule):
 		return &Error{CodeBadRequest, err.Error()}
-	case errors.Is(err, grants.ErrState), errors.Is(err, grants.ErrStale), errors.Is(err, grants.ErrMismatch):
+	case errors.Is(err, grants.ErrState), errors.Is(err, grants.ErrStale), errors.Is(err, grants.ErrMismatch),
+		errors.Is(err, grants.ErrDuplicate), errors.Is(err, grants.ErrTooManyPending): // 状态不允许：已有有效授权、待处理已到上限（UX-03）
 		return &Error{CodeConflict, err.Error()}
 	}
 	return &Error{CodeFailed, err.Error()}

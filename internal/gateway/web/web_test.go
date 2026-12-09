@@ -33,6 +33,7 @@ import (
 type box struct {
 	mu   sync.Mutex
 	msgs map[string][]string
+	down bool // 模拟投递故障：Status 报告最近一次失败
 }
 
 func (b *box) Enqueue(_ *sql.Tx, to, _, body string, _ time.Time) error {
@@ -41,7 +42,14 @@ func (b *box) Enqueue(_ *sql.Tx, to, _, body string, _ time.Time) error {
 	b.msgs[to] = append(b.msgs[to], body)
 	return nil
 }
-func (b *box) Status(context.Context) (mail.Status, error) { return mail.Status{Configured: true}, nil }
+func (b *box) Status(context.Context) (mail.Status, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.down {
+		return mail.Status{Configured: true, LastClass: string(mail.ClassConnect)}, nil
+	}
+	return mail.Status{Configured: true}, nil
+}
 func (b *box) count() (n int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -440,5 +448,29 @@ func TestEscaping(t *testing.T) {
 	_, page, _ := u.get("/login/code")
 	if strings.Contains(page, "<img src=x") {
 		t.Error("邮箱未经编码进了页面")
+	}
+}
+
+// T18：邮件投递有故障时，登录页与验证码页都提示可能收不到、可以重发或联系管理员；恢复后提示消失。
+func TestMailFaultBanner(t *testing.T) {
+	s := newSite(t)
+	s.add("a@x.test", auth.RoleAdmin)
+	u := s.browser()
+	const banner = "邮件服务当前有故障"
+	if _, page, _ := u.get("/login"); strings.Contains(page, banner) {
+		t.Fatal("正常时登录页出现故障提示")
+	}
+	u.post("/login", "/v1/auth/email/start", url.Values{"email": {"a@x.test"}})
+	if _, page, _ := u.get("/login/code"); strings.Contains(page, banner) {
+		t.Fatal("正常时验证码页出现故障提示")
+	}
+	s.box.mu.Lock()
+	s.box.down = true
+	s.box.mu.Unlock()
+	if _, page, _ := u.get("/login/code"); !strings.Contains(page, banner) || !strings.Contains(page, "联系管理员") || !strings.Contains(page, "重新发送") {
+		t.Fatal("投递故障时验证码页没有提示重发或联系管理员")
+	}
+	if _, page, _ := u.get("/login?new=1"); !strings.Contains(page, banner) {
+		t.Fatal("投递故障时登录页没有提示")
 	}
 }

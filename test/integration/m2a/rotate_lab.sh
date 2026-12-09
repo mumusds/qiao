@@ -54,7 +54,6 @@ submit() { # 节点 名称 → 提交入网申请（第 1 世代），返回退�
   qinstall "$1" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$W/$1.invite" --name "$2"
 }
 learn() { local st; st="$(ctl "$1" status --json)"; DEV[$1]="$(echo "$st" | jget device_id)"; VIP[$1]="$(echo "$st" | jget virtual_ip)"; }
-trunc() { python3 -c 'import sys; print(sys.stdin.read().rstrip("\n")[:int(sys.argv[1])])' "$1"; }   # 按字符截断（cut -c 按字节，会截断中文）
 devcol() { "${ADM[@]}" devices "${AF[@]}" | awk -F'\t' -v d="$1" -v c="$2" '$1==d {print $c}'; }   # 设备编号 列号
 
 # B 上的真实 SSH 服务，只监听 B 的组网地址；设备用密钥登录。

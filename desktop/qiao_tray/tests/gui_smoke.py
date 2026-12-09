@@ -276,7 +276,7 @@ app.run([])
 
 
 def whole_app():
-    """整个应用对着一个假的本机服务跑几秒：轮询、更新窗口、执行一次操作、服务消失后的显示。"""
+    """整个应用对着一个假的本机服务跑几秒：轮询、更新窗口、执行一次操作、服务消失后的显示、服务回来后自动重连（T21）。"""
     import tempfile
     import threading
 
@@ -310,19 +310,34 @@ def whole_app():
 
     def step3():
         seen["down"] = a._status is None and a._win is not None and "不放行" in " ".join(texts(a._win)) and a._tray._state == model.TRAY_DOWN
-        a.quit()
+        # 本机服务重启：同一个套接字路径上重新起服务，托盘不用重开就该重连上。
+        srv2 = test_ipc._Server(path, test_ipc._Handler)
+        threading.Thread(target=srv2.serve_forever, daemon=True).start()
+        seen["srv2"] = srv2
+        GLib.timeout_add(300, step4)
         return False
+
+    def step4():
+        if a._status is not None and a._tray._state != model.TRAY_DOWN and "推理服务器" in " ".join(texts(a._win)):
+            seen["back"] = True
+            a.quit()
+            return False
+        return True  # 轮询线程失败后每 3 秒重试一次；继续等
 
     GLib.timeout_add(1200, step1)
     GLib.timeout_add(2000, step2)
     GLib.timeout_add(3000, step3)
-    GLib.timeout_add(8000, lambda: (a.quit(), False)[1])
+    GLib.timeout_add(12000, lambda: (a.quit(), False)[1])
     a.run([])
+    if seen.get("srv2"):
+        seen["srv2"].shutdown()
+        seen["srv2"].server_close()
     check("整个应用：启动后轮询到状态，窗口与托盘图标随之更新", seen.get("window") and seen.get("tray"))
     check("整个应用：批准经工作线程发到本机服务，带修订与摘要", seen.get("op"))
     if not seen.get("op"):
         print("    实际发出：%r" % seen.get("ops"))
     check("整个应用：服务消失后窗口与图标转为未连接", seen.get("down"))
+    check("整个应用：服务重启后托盘自动重连，窗口与图标恢复（不用重开托盘）", seen.get("back"))
     tmp.cleanup()
 
 

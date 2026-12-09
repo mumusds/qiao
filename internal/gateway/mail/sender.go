@@ -33,6 +33,20 @@ type Config struct {
 	From       string `json:"from"`                  // 发件地址
 	CAFile     string `json:"ca_file,omitempty"`     // 校验服务器证书用的 CA（PEM）；空则用系统信任库
 	ServerName string `json:"server_name,omitempty"` // 证书上的名字；空则取 addr 的主机部分
+	// Timeout 是一次投递（连接、TLS、认证与发信全程）的时限，如 "15s"；空则取 DefaultTimeout。
+	// 超时按连不上处理：留在队列里重试，直到验证码过期（WEB-04、T18）。
+	Timeout string `json:"timeout,omitempty"`
+}
+
+// DefaultTimeout 是一次投递的默认时限（docs/dev/10）。
+const DefaultTimeout = 15 * time.Second
+
+// timeout 给出配置的时限；空或不合法时取默认（Validate 已拒绝不合法的值）。
+func (c *Config) timeout() time.Duration {
+	if d, err := time.ParseDuration(c.Timeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultTimeout
 }
 
 // Validate 检查配置。
@@ -51,6 +65,11 @@ func (c *Config) Validate() error {
 	}
 	if c.TLS == TLSNone && c.Username != "" {
 		return fmt.Errorf("mail: 不加密的连接上不发送凭据：请改用 starttls 或 implicit，或去掉用户名")
+	}
+	if c.Timeout != "" {
+		if d, err := time.ParseDuration(c.Timeout); err != nil || d < time.Second || d > 5*time.Minute {
+			return fmt.Errorf("mail: timeout 须为 1s 到 5m 之间的时长，如 15s")
+		}
 	}
 	return nil
 }
@@ -101,7 +120,7 @@ func NewSender(cfg Config, password []byte) (*Sender, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	s := &Sender{cfg: cfg, password: password, Timeout: 15 * time.Second}
+	s := &Sender{cfg: cfg, password: password, Timeout: cfg.timeout()}
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
 		if err != nil {

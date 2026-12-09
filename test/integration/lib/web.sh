@@ -7,8 +7,8 @@ GW=(in_ns "$G" "$BIN/qiao-gateway")
 GD=(--dir "$W/g" --unlock-file "$W/unlock")
 SMTP_PW="lab-smtp-$(head -c 9 /dev/urandom | base64 | tr -d '/+=')"
 
-start_sink() {
-  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$SIP:2525" "$MAILDIR" >"$W/sink.out" 2>&1 &
+start_sink() { # [附加选项，如 --delay 5s]
+  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" >"$W/sink.out" 2>&1 &
   SINKPID=$!; PIDS+=($SINKPID)
   for _ in $(seq 50); do grep -q READY "$W/sink.out" 2>/dev/null && break; sleep 0.1; done
 }

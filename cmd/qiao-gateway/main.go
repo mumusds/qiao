@@ -42,7 +42,7 @@ const usage = `用法：qiao-gateway <命令> [选项]
   serve    运行网关控制服务
   invite   生成一次性邀请码，写入 --out 指定的新文件（仅属主可读）
   web-set      配置后台网站的监听地址与访问地址（--listen --public-url --site-name --tls-cert --tls-key）
-  smtp-set     配置发验证码用的内网 SMTP（--addr --tls --from --username --password-file --ca-file）
+  smtp-set     配置发验证码用的内网 SMTP（--addr --tls --from --username --password-file --ca-file --timeout）
   smtp-test    试发一封测试邮件（--to），回填收到的验证码后才启用网页登录（WEB-04）
   mail-status  邮件队列与最近一次投递的情况；--json
   account      管理账号白名单：add|list|disable|enable|role（--email --role admin|operator|auditor）；

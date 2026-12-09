@@ -136,6 +136,9 @@ const (
 // 默认值（UX-06）。
 const (
 	DefaultPendingTTL = 24 * time.Hour // 待处理申请的截止
+	// DefaultMaxPendingPerPeer 是同一对端之间待处理申请的条数上限（UX-03“限制重复提交与通知频率”；
+	// 规格没有给数，本项目取 10，见 docs/dev/10）。来源端超出时不提交，目的端超出时拒收、对方稍后重送。
+	DefaultMaxPendingPerPeer = 10
 	// 申请的默认时长：0 表示永久（直到任一方撤回）。规格 UX-06 的建议值是 8 小时；
 	// 负责人决定默认取永久（ADR 0015）。中央上限更短时实际期限仍以上限为准，申请时可用 --for 另选。
 	DefaultSeconds = 0
@@ -153,6 +156,10 @@ var (
 	ErrMismatch   = errors.New("grants: 对象与本机记录的申请不一致")
 	ErrNotFresh   = errors.New("grants: 没有有效的中央状态证明")
 	ErrBadRequest = errors.New("grants: 参数不合法")
+	// ErrDuplicate：同一对端、协议与端口已有有效授权（UX-03“直接定位原行”）。
+	ErrDuplicate = errors.New("grants: 对这台设备的这个端口已有有效授权，不另行申请")
+	// ErrTooManyPending：与这台设备之间待对方处理的申请已到上限（UX-03）。
+	ErrTooManyPending = errors.New("grants: 与这台设备之间待处理的申请已到上限，等目的端处理一些之后再提交")
 )
 
 // World 是判定所依据的、已经验证过的当前中央状态。由调用方（internal/endpoint）
@@ -234,6 +241,55 @@ type Book struct {
 	synced map[string]bool
 	// auditMax 是审计队列的字节上限（AUD-04）；0 = 不限。
 	auditMax int64
+	// maxPending 是同一对端待处理申请的条数上限（UX-03）；0 = 不限。
+	maxPending int
+}
+
+// SetPendingLimit 设定同一对端之间待处理申请的条数上限；0 表示不限。
+func (b *Book) SetPendingLimit(n int) {
+	b.mu.Lock()
+	b.maxPending = n
+	b.mu.Unlock()
+}
+
+func (b *Book) pendingLimit() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.maxPending
+}
+
+// CheckNotAllowed 在本机新建申请之前调用：同一对端、协议与端口已有“已允许”的出口记录时返回 ErrDuplicate
+// （带那条记录的编号），由界面直接定位原行，不另建一条（UX-03）。只看已允许的：申请中的重复不拦，
+// 由每对端的待处理上限限制。
+func (b *Book) CheckNotAllowed(ctx context.Context, peer, proto string, port uint16) error {
+	return b.db.View(ctx, func(tx *sql.Tx) error {
+		var id string
+		err := tx.QueryRow(`SELECT request_id FROM outbound WHERE peer = ? AND proto = ? AND port = ? AND state = ? LIMIT 1`,
+			peer, proto, port, StAllowed).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%w：%s", ErrDuplicate, id)
+	})
+}
+
+// tooManyPending 判断与 peer 之间（除 id 本身之外）处于 state 的记录是否已到上限。
+func (b *Book) tooManyPending(tx *sql.Tx, table, peer, state, id string) error {
+	max := b.pendingLimit()
+	if max <= 0 {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM `+table+` WHERE peer = ? AND state = ? AND request_id <> ?`, peer, state, id).Scan(&n); err != nil {
+		return err
+	}
+	if n >= max {
+		return fmt.Errorf("%w（已有 %d 条）", ErrTooManyPending, n)
+	}
+	return nil
 }
 
 // Open 打开授权库。signer 为 nil 时只能读。
@@ -489,6 +545,11 @@ func (b *Book) Submit(ctx context.Context, w *World, id string) error {
 		rule := w.rule(w.Self.DeviceID, r.Peer, r.Proto, r.Port)
 		if rule == nil {
 			return ErrNoRule
+		}
+		if r.State != StRequested { // 已在等对方的那一条重新签发（规则换了）不算新提交
+			if err := b.tooManyPending(tx, "outbound", r.Peer, StRequested, id); err != nil {
+				return err
+			}
 		}
 		req := core.AccessRequest{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision + 1,
 			SrcDeviceID: w.Self.DeviceID, DstDeviceID: r.Peer, Proto: r.Proto, Port: r.Port, Seconds: r.Seconds,
@@ -815,6 +876,12 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 				return ErrNoRule
 			}
 			// 申请的时长超过中央上限时仍然收下：批准时按三者中最短的截止。
+			if cur == nil || cur.State != StPending {
+				// 同一对端的待处理已到上限：这一份先不收，对方留在待发队列里稍后重送（UX-03）。
+				if err := b.tooManyPending(tx, "inbound", from, StPending, req.RequestID); err != nil {
+					return err
+				}
+			}
 		}
 		changed = cur != nil && cur.State == StApproved
 		kind := core.AuditRequestReceived

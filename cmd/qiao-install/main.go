@@ -30,6 +30,8 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/conf"
 	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
+	"github.com/mumusds/qiao/internal/hostnet"
+	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
@@ -46,6 +48,7 @@ const usage = `用法：qiao-install <gateway|client|ui> [选项]
   client   在端点上安装并入网：核对信任根指纹、生成本机密钥、提交入网申请、领取身份
              --rejoin 网络换到新信任世代后重新入网（旧状态归档，全新密钥，授权不继承）
              --ui auto|cli|tray 选择操作界面：auto（默认）在有 GTK 4 的桌面上装托盘，否则只用命令行
+             --operator 账户 把这个本机账户加进操作组（可批准、撤回）；组不存在时先建
   ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
 
 都可重复执行。加 -h 查看各自选项。
@@ -359,6 +362,9 @@ func installClient(args []string) (int, error) {
 	abandon := fs.Bool("abandon", false, "放弃尚未完成的入网申请（保留本机密钥）")
 	rejoin := fs.Bool("rejoin", false, "换到同一网络的新信任世代后重新入网（--bootstrap 新引导文件 --trust-fingerprint 新指纹 --invite-file 新邀请）：旧状态归档，用全新的密钥按新设备入网；qiaod 须先停止")
 	ui := fs.String("ui", desktopui.ModeAuto, "操作界面：auto（有 GTK 4 就装托盘）、cli（只用命令行）、tray（必须装托盘）")
+	operator := fs.String("operator", "", "把这个本机账户加进操作组（托盘与 qiaoctl 的批准、拒绝、撤回）；组不存在时先建")
+	readGroup := fs.String("read-group", ipc.DefaultReadGroup, "本机接口的读取组，须与 qiaod --read-group 一致")
+	opGroup := fs.String("operator-group", ipc.DefaultOperatorGroup, "本机接口的操作组，须与 qiaod --operator-group 一致")
 	fs.Parse(args)
 	ctx := context.Background()
 	switch *ui {
@@ -431,6 +437,12 @@ func installClient(args []string) (int, error) {
 	if local {
 		fmt.Println("注意：解锁秘密存放在状态目录内，本机密钥的保护只相当于文件权限。")
 	}
+	// 账户组（ADR 0012）：默认安装位置总是建组；别的状态目录（测试、同机多实例）只在给了 --operator 时动系统账户库。
+	if *operator != "" || *dir == cli.DefaultClientDir {
+		if err := setupGroups(ctx, *readGroup, *opGroup, *operator); err != nil {
+			return cli.ExitFailed, err
+		}
+	}
 	switch st.Phase {
 	case endpoint.PhaseEnrolled:
 		fmt.Printf("本机已入网（已注册待激活）。\n  名称：%s\n  组网地址：%s\n  设备编号：%s\n", st.Name, st.VirtualIP, st.DeviceID)
@@ -446,6 +458,30 @@ func installClient(args []string) (int, error) {
 		return cli.ExitPending, nil
 	}
 	return cli.ExitFailed, fmt.Errorf("入网未完成：%s %s", st.Phase, st.Reason)
+}
+
+// setupGroups 建本机接口的读取组与操作组，并把操作者加进操作组（ADR 0012）。只加不减。
+func setupGroups(ctx context.Context, readGroup, opGroup, operator string) error {
+	made, err := hostnet.EnsureGroups(ctx, readGroup, opGroup)
+	if err != nil {
+		return err
+	}
+	if len(made) > 0 {
+		fmt.Printf("本机账户组：已建 %s（%s 可查看，%s 可申请、批准、撤回）。\n", strings.Join(made, "、"), readGroup, opGroup)
+	}
+	if operator == "" {
+		return nil
+	}
+	added, err := hostnet.AddToGroup(ctx, operator, opGroup)
+	if err != nil {
+		return err
+	}
+	if added {
+		fmt.Printf("已把账户 %s 加进 %s：立即可以用托盘或 qiaoctl 申请、批准、撤回（qiaod 每次调用现查组成员）。\n", operator, opGroup)
+	} else {
+		fmt.Printf("账户 %s 已在 %s 里。\n", operator, opGroup)
+	}
+	return nil
 }
 
 // installUI 单独安装或移除桌面托盘（OPS-03）。与入网无关，可在任何时候重复执行。
@@ -466,7 +502,7 @@ func applyUI(mode, root, python string) (int, error) {
 	switch {
 	case r.Installed:
 		fmt.Println("操作界面：已安装桌面托盘 qiao-tray，下次登录图形会话时自动启动；也可以从应用菜单打开 qiao。")
-		fmt.Println("  托盘与 qiaoctl 用同一个本机接口：查看需属于 qiao 组，批准、拒绝、撤回需属于 qiao-operator 组。本命令不改动任何账户的组。")
+		fmt.Println("  托盘与 qiaoctl 用同一个本机接口：查看需属于 qiao 组，批准、拒绝、撤回需属于 qiao-operator 组；qiao-install client --operator 账户 可把人加进操作组。")
 	case r.Removed:
 		fmt.Println("操作界面：已移除桌面托盘，使用 qiaoctl。")
 	case mode == desktopui.ModeCLI:

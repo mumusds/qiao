@@ -48,6 +48,7 @@ type options struct {
 	socket, readGroup, opGroup   string
 	checkEvery, alertAfter       time.Duration
 	auditMax                     int64
+	maxPending                   int
 	auditKeep                    time.Duration
 	linksMax                     int
 	staleAfter                   time.Duration
@@ -77,6 +78,7 @@ func main() {
 	fs.StringVar(&o.drillFailFile, "drill-fail-file", "", "演练用：该文件存在期间把规则下发当作失败处理——本机全部阻断，并向网关签名上报“未应用”（X03）。只会收紧，不会放行")
 	fs.DurationVar(&o.staleAfter, "stale-after", 0, "对端最近一次同步早于这么久即显示“状态陈旧”；0 取同步间隔的 3 倍（presence.stale_after）")
 	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件（OPS-04）")
+	fs.IntVar(&o.maxPending, "max-pending-per-peer", grants.DefaultMaxPendingPerPeer, "同一对端之间待处理申请的条数上限：本机发出的超出时不提交，对方发来的超出时先不收、对方稍后重送（UX-03）。0 = 不限")
 	fs.Int64Var(&o.auditMax, "audit-max-bytes", grants.DefaultAuditMaxBytes, "本机审计队列的字节上限；满了以后在日志传到网关之前拒绝新建申请与批准，已生效的授权、拒绝与撤回不受影响（AUD-04）。0 = 不限")
 	fs.DurationVar(&o.auditKeep, "audit-keep", grants.DefaultAuditKeep, "网关已确认的审计批次在本机再保留多久（AUD-04）")
 	fs.IntVar(&o.linksMax, "connections-max", grants.DefaultLinksMax, "本机连接日志保留的条数；写满后覆盖最旧的，不影响业务（勘误 D2）")
@@ -182,6 +184,7 @@ func run(o options) error {
 	}
 	defer book.Close()
 	book.SetAuditLimit(o.auditMax)
+	book.SetPendingLimit(o.maxPending)
 	// 上次运行留下的未结束连接记录：结束时间无从得知，照实标为未知。
 	if err := book.LinksCloseUnknown(ctx); err != nil {
 		return err

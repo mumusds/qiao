@@ -55,7 +55,8 @@ func (s *Server) codePage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "code", struct {
 		page
 		Masked string
-	}{p, auth.MaskEmail(email)})
+		MailOK bool
+	}{p, auth.MaskEmail(email), s.mailOK(r)})
 }
 
 // emailStart 发起或重发登录验证码。无论邮箱是否在名单里，应答都一样（WEB-02）。

@@ -476,3 +476,182 @@
 - 旧世代审计中没传完的部分只留在各端归档里，新世代网关不收。
 - 安装器判断 qiaod 是否在运行，只看 qiaod 不带 `--socket` 时的位置；改过套接字位置的部署要操作者自己先停 qiaod（手册已写）。
 - `qiao-admin reconcile` 重建登记簿时不恢复“替换自”这一列；它只是记录，不参与任何判定。
+
+# 第六批：三机业务、邮件故障、首次使用、桌面故障、端点失陷
+
+本批对应任务卡分批表第 6 行：三机业务（T05）、邮件延时（T18）、用户实操的脚本化部分（T25）。计划里的桌面故障（T21）、端点失陷的网络层（T08）、申请防重复与频率限制（UX-03）也放在这一批。
+
+几项由我按“只收紧”定，写在文档里，没有另立 ADR：
+
+- 同一对端之间待处理申请的上限默认 10 条（规格 UX-03 要求频率限制但没给数；dev/10）。
+- SMTP 一次投递的时限默认 15 秒（规格没给数；dev/10）。
+- 规格没有定义“C 的管理页”。实验里取 C 的 9443，从不授权。
+- 安装器在默认安装位置建读取组与操作组，`--operator` 把人加进操作组；只加不减（ADR 0012 原文就写了“安装器负责建组”，此前代码没做）。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 防重复：同一对端同一端口已有有效授权时不另建，提示原来那条的编号 | `grants.Book.CheckNotAllowed`；`cmd/qiaod/local.go`（request、draft）；本机接口返回 409（`ipc.AsError`） |
+| 频率限制：两台设备之间待处理的申请有上限；源端超出留作草稿，目的端超出拒收、对方排队重发 | `grants.Book.SetPendingLimit`、`tooManyPending`；`qiaod --max-pending-per-peer` |
+| 同一端口两条授权时撤回或取消一条不连累另一条；撤回后读回仍放行时指出另一条 | `cmd/qiaod/local.go`（`block`、`otherApproved`） |
+| SMTP 投递时限可配置；验证码页的邮件故障提示 | `mail.Config.Timeout`、`qiao-gateway smtp-set --timeout`；`web/login.go`（`MailOK`）、`web/templates/login.html` |
+| 安装器建组、加人 | `qiao-install client --operator / --read-group / --operator-group`；`internal/hostnet/groups_linux.go`（`EnsureGroups`、`AddToGroup`） |
+| 终端批准卡片与托盘卡片写出服务名（“SSH · tcp/22”），与管道输出的卡片一致 | `cmd/qiaoctl/render.go`（`cardTTY`）；`desktop/qiao_tray/model.py`（`card`） |
+| 托盘：服务重启后自动重连的界面冒烟 | `desktop/qiao_tray/tests/gui_smoke.py`（整个应用一段） |
+| 实验工具 | `test/tools/rogue`（失陷节点：用 A 自己的证书与密钥直接起上游节点，不带 qiao 策略层；与 `tunneld` 一样只在实验网用、不进发行包）；`test/integration/lib/modelapi.py`（假模型 API）；`smtpsink --delay`；`tray_ops.py` 加“申请”“搜索” |
+| 实验网脚本 | `test/integration/m2a/business_lab.sh`、`mail_lab.sh`、`firstuse_lab.sh`；`lib/lab.sh` 支持每个节点各自的解锁文件 |
+| 文档 | ADR 0012（安装器建组）；dev/06、07、10；`api/openapi/local-v1.yaml`；`docs/README.md` |
+
+- 没有新增依赖；`third_party/nebula/` 没有改动。
+- 设备接口与管理接口没有改动。本机接口 `POST /v1/ops` 的 request、draft 新增两种 409。
+
+### 修掉的缺口
+
+- **qiaod 的数据面阻断**：撤回、拒绝、取消先直接在数据面封住，之后重算规则。同一端口有两条已批准的授权时，撤回一条之后规则摘要与上次相同，qiaod 认为没有变化、不再下发，另一条也就一直被挡着。三机实验第 3 步发现。现在每次直接封住之后都强制重算。
+- UX-03 防重复：此前同一端口已有有效授权时仍可再建一条。
+- UX-03 频率限制：此前没有待处理申请的数量限制。
+- SMTP 投递时限写死 15 秒；验证码页没有邮件故障提示（只有登录页有）。
+- 安装器不建组，与 ADR 0012 不符。
+- 终端里的批准卡片和托盘卡片只写“tcp/22”，看不出是什么服务（首次使用实验发现）。
+- 收信桩重启后从 1 重新编号，覆盖先前收到的邮件（邮件实验发现）。
+
+## 2. 已运行验证
+
+### 2.1 实验网
+
+**三机业务与端点失陷** `m2a/business_lab.sh`（新增），输出 [`lab/business_lab.txt`](lab/business_lab.txt)，62 项全部通过（另有 4 条记录）。中央策略只有 A→B tcp/22 与 B→C tcp/8443 两条。A、B、C 各用自己的解锁文件。B 上跑真实 sshd，C 上跑假模型 API（HTTPS，合成令牌认证，8443）和一个从不授权的“管理页”（9443）。
+
+1. **两跳业务（T05）**：
+   - A 以 B 上的低权限账户 `qiaolab-agent`（不在 qiao 组）经真实 SSH 登录 B，在会话里调 C 的 API：令牌对时 200，不对时 401。网络层放行不等于应用放行。
+   - 不通的：A 直连 C:8443 与 9443；B→C:9443；C→B:22；B→A:22；A→B 的 5432、8080、9000（都有服务在监听）。B 申请 C:9443、A 申请 C:8443：本机就拒绝。
+   - 三端的规则各自只列与本机有关的（[`lab/business-rules-a.txt`](lab/business-rules-a.txt)、[`-b`](lab/business-rules-b.txt)、[`-c`](lab/business-rules-c.txt)）。
+   - C 上 API 的访问记录只有 B 的地址；C 的连接日志只有与 B 的隧道（[`lab/business-connections-c.txt`](lab/business-connections-c.txt)）；C 的入口记录有 B 的 8443 申请与批准（[`lab/business-inbound-c.txt`](lab/business-inbound-c.txt)）。第二跳在网络层只能归到 B；分清是谁用了 B，要靠 B 上的账户与 C 上应用的令牌和访问记录（按勘误 D1、D2）。
+2. **C 本机撤回 B→C**：SSH 长会话里每 0.2 秒调一次 API（[`lab/business-session.txt`](lab/business-session.txt)）。撤回后第二跳立即失败，SSH 会话照常输出。之后以下情况都仍拒绝：重新同步（发布新一版策略）、C 换一份构建（版本号不同）重启、再重启、把撤回之前的旧回执重放给 B。B 重新申请时，C 那边是一条新的待处理申请。
+3. **防重复与频率（UX-03）**：
+   - A→B:22 已有有效授权时再申请：不另建，提示原来那条的编号。
+   - 7001 上两条已允许的授权：A 取消一条，另一条照常放行。7002 上两条：B 撤回一条时提示另一条仍在放行；再撤回另一条后不通。
+   - A 对 B 已有 10 条待处理时，第 11 条留作草稿。A 改大自己的上限照发，B 拒收，待处理仍是 10 条；A 显示“已申请 · 待送达对端”，B 的服务日志写明原因。B 拒绝两条后，积压的两条自动送达。
+   - B 上的 `qiaolab-agent` 执行 `qiaoctl approve`、`withdraw`：被拒（退出码 5），状态不变，本机事件记下越权尝试。
+4. **端点失陷（T08），假设攻击者有 A 的 root**：
+   - B 的状态目录拷到 A，用 A 的解锁材料打不开 B 的隧道密钥。
+   - A 申请 B:5432：中央策略没有，本机就拒绝。
+   - 停掉 A 的 qiaod、删掉出站保护，用 A 自己的证书与密钥起一个不带 qiao 策略层、防火墙全开的节点（`rogue`）：
+     - 已批准的 A→B:22 仍可用（失陷设备保有已得到的授权，风险单列，靠撤销处置）；
+     - B 的 12 个、C 的 6 个未授权端口逐个探测，全不通（含有服务在监听的端口和 C 的控制端口）；
+     - 冒用 B 的地址访问 C:8443（此刻 B→C:8443 有效）：C 不放行；B 自己照常调用；
+     - 改了一个字节的 A 的申请送给 B：不被采用，B 的记录不变；C 签给 B 的旧回执从 A 转送给 B：不被采用；A 连 C 的控制端口都到不了。
+   - 管理端撤销 A：约 4 秒后 A 经自起的节点也连不上 B:22，再过 3 秒仍不通。B→C 不受影响（在 B 本机以 Agent 账户调 C 的 API 仍是 200）。
+5. **秘密**：日志、证据与进程参数里没有 API 令牌和三台端点的解锁秘密。
+
+**邮件故障与出口** `m2a/mail_lab.sh`（新增），输出 [`lab/mail_lab.txt`](lab/mail_lab.txt)，23 项全部通过（另有 1 条记录）。为省时间，验证码有效期取下限 1 分钟，投递时限取 3 秒。
+
+1. 退信（服务器 550）：归为退信，不留在队列里重试；之后一封正常投递后状态恢复正常。
+2. 服务器 1 秒后才应答（时限 3 秒）：送达，能用来登录。
+3. 服务器 5 秒后才应答：按连不上归类，留在队列里重试（[`lab/mail-status-timeout.txt`](lab/mail-status-timeout.txt)）。验证码页提示故障，可以稍后重新发送或联系管理员（[`lab/mail-code-page.html`](lab/mail-code-page.html)，已抹去 CSRF 令牌）。已登录的后台照常可用。服务器恢复后几秒内补发到，仍在有效期内，能登录。恢复后验证码页不再提示。
+4. G 到 S:2525 不通超过 1 分钟：队列里那封过期后清掉，状态记为“排队超过有效期，未投递”。恢复连通后没有补发；重新申请的验证码几百毫秒内送达，能登录。
+5. 整个故障期间，A→B 的 SSH 长会话每 0.2 秒往返一次，最长间隔 407 毫秒；管理员的后台会话全程可用。
+6. 整个实验期间，G 主动发起的 TCP 连接只有 S:2525，没有主动发起的 UDP（[`lab/mail-egress.txt`](lab/mail-egress.txt)，nft 动态集合记录）。
+7. 网关日志、配置与证据里没有 SMTP 口令、解锁秘密、验证码。
+
+**首次使用与桌面故障** `m2a/firstuse_lab.sh`（新增），输出 [`lab/firstuse_lab.txt`](lab/firstuse_lab.txt)，27 项全部通过（另有 3 条记录）。两台设备各由一个普通账户操作（A：`qiaolab-ua`，B：`qiaolab-ub`）。
+
+1. **安装注册**：
+   - 同一条安装命令跑两次：第一次提交申请，屏幕上给出本机指纹；管理员核对后批准；第二次领取身份。
+   - `--operator` 建了读取组与操作组，并把账户加进操作组；再跑不重复加。组成员关系当场生效，不用重新登录。
+2. **命令行**：
+   - A 按名字申请 node-b 的 22。B 用 `qiaoctl in` 看到来源 node-a 和它的地址（[`lab/firstuse-cli-in.txt`](lab/firstuse-cli-in.txt)）。
+   - B 在终端里交互批准：卡片写明来源名称、地址、服务（SSH · tcp/22）与完整指纹，输入 yes（[`lab/firstuse-cli-approve.txt`](lab/firstuse-cli-approve.txt)）。
+   - A 经 SSH 登录 B。“仅允许”：A→B:80、B→A:22（都有服务）都不通，A 申请 B:80 被中央策略拒绝。
+   - B 在“已允许”里找到这条并撤回，A 随即连不上。
+3. **桌面**：用托盘自己的接口客户端与显示逻辑（`tray_ops.py`，代替点击）走同样三步：
+   - A 在“申请访问”里按名字选 node-b；B 打开卡片（[`lab/firstuse-tray-card.txt`](lab/firstuse-tray-card.txt)），点批准。
+   - A 在两栏里搜 node-b，找到这条，按钮有“不再需要”；点了之后 A 连不上，B 那边记为源端取消。
+4. **桌面故障（T21）**：真实托盘进程在 `qiaolab-ua` 的图形会话（虚拟显示加会话总线）里运行，连着 A 的本机服务。另有一条以 root 运行的 SSH 长会话。
+   - 托盘被强行杀掉：长会话照常，授权仍生效，`qiaoctl` 照样能查。
+   - “注销”（该账户的全部进程被结束，含图形会话）：组网照常，长会话不受影响。
+   - A 的 qiaod 重启：托盘约 3 秒后自己重连上，不用重开；授权仍生效；长会话没断。
+5. **耗时**（[`lab/firstuse-timing.txt`](lab/firstuse-timing.txt)）：按 NFR-01 分预备、审批、投递、操作四类逐步记录。两台设备的安装注册、发布策略、两条路径各三步合计约 7 秒（证据这一遍 7187 毫秒）。“审批”是脚本代替真人，只是命令本身的耗时。
+6. 真人观察（误点、重试、能否说出客户端、IP 与服务、真人耗时）未执行，记录为未执行。
+
+实验网里查到并修正的脚本问题：
+
+- tcp.py 的 `send` 要求服务回显。C 的 8443、9443 和 B 的 sshd 都不回显，A 上 22 原先没有服务，因此几条“不通”的检查无论如何都成立，反过来撤销 A 之后检查 B→C 一直失败。改为“TCP 连得上就算通”，并在 A:22 起了服务。
+- B→C 的最后一项原先经 A→B 的 SSH 调用，A 被撤销后这条路本来就没有。改为在 B 本机以 Agent 账户调。
+- A 取消 7001 那条之后没等 B 收到就停了 A 的 qiaod，导致 B:7001 仍开着。改为等 B 记为已取消再往下走。
+- 邮件实验：退出时的清理遇到不存在的表就中止，进程留下；`mail-status` 不收 `--unlock-file`；nft 单行写法有误。
+- 首次使用实验：按命令行找托盘进程时先找到了外层的 `dbus-run-session`；“连接关闭”一步计时的其实是探测自己的超时，已不计入。
+
+脚本先输出到临时目录跑到全部通过，再写进证据目录跑一遍，全部通过。
+
+回归（输出写到临时目录，未改写原证据）：在本批工作树里把 M0～M2-A 其余的实验脚本各跑一遍。
+
+| 脚本 | 通过 | 未通过 |
+|---|---|---|
+| `m0a/relay_ciphertext` | 结论：通过（第二遍，见下） | — |
+| `m0c/smtp_lab` | 结论：通过 | — |
+| `m0c/tun_leak` | 结论：通过 | — |
+| `m1a/install_lab` | 45 | 0 |
+| `m1b/paths_lab` | 48 | 0 |
+| `m1c/grants_lab` | 70 | 0 |
+| `m1d/local_lab` | 60 | 0 |
+| `m1d/site_lab` | 56 | 0 |
+| `m1d/tray_lab` | 34 | 0（第二遍，见下） |
+| `m1d/web_lab` | 62 | 0 |
+| `m1e/audit_lab` | 27 | 0 |
+| `m1e/links_lab` | 18 | 0 |
+| `m1f/open_lab` | 39 | 0 |
+| `m2a/revoke_lab` | 24 | 0 |
+| `m2a/renew_lab` | 40 | 0 |
+| `m2a/restore_lab` | 58 | 0 |
+| `m2a/account_lab` | 64 | 0 |
+| `m2a/rotate_lab` | 53 | 0 |
+
+- `m1d/tray_lab` 第一遍 33 项通过、1 项未通过：本批把托盘卡片的范围改成了“SSH · tcp/22”，脚本原来期望“tcp/22”。改了期望值后重跑，34 项全部通过。M1-D 的证据没有改写。
+- `m0a/relay_ciphertext` 第一遍退出码 1。它开头调用 `scripts/lab/up.sh`，其中的两两 ping 检查有一项没通；输出被脚本丢弃，看不到是哪一对。单独执行 `up.sh` 全通，随后重跑 m0a 通过。又在 tray_lab 之后立即做了两次连通检查，没有复现。原因未查明。
+
+### 2.2 单元测试
+
+- `internal/grants`：`TestPendingLimit`。上限 2 时第 3 条提交被拒，与别的设备无关。B 在 A 调大上限后仍拒收，处理掉一条后收下。换绑时上限为 1，照样重签全部 4 行。
+- `internal/ipc`：`TestAsError` 加上防重复与上限两种错误归为 409。
+- `internal/gateway/mail`：`TestConfigTimeout`。时限的合法范围、默认 15 秒；服务器 1.5 秒后应答、时限 5 秒时送达；时限 1 秒时归为连不上、可重试，只投一封。
+- `internal/gateway/web`：`TestMailFaultBanner`（验证码页的故障横幅）。
+- `internal/hostnet`：`TestAccountNamesRejected`（形似选项的名字一律拒绝）；`TestGroupsAsRoot`（真实建组、加人，重复执行不重复做）。
+- `cmd/qiaoctl`：`TestCardTTYShowsFullFingerprints` 加上服务名。托盘 `test_model.py` 的卡片测试同样加上。
+- `test/tools/smtpsink/sink`：`TestSeqContinuesAfterRestart`。
+- `make tray-gui-test TRAY_PY=/usr/bin/python3.12`：整个应用一段加上“服务重启后托盘自动重连，窗口与图标恢复”，全部通过。
+- `make all`、`make race`、`make docs-check`、`make upstream-check` 通过。
+
+## 3. 已从源码核实
+
+- **冒用别的设备的地址进不来。**
+  - 上游收包路径对每个入站包都先过 `firewall.Drop`（`third_party/nebula/outside.go:491`）。
+  - `Drop` 先核对源地址是否在对方证书的网段里，不在就丢（`firewall.go` 的 `ErrInvalidRemoteIP`）。
+  - 这一步在任何规则匹配之前，与 qiao 的闸门无关，A 一方改不了。上游测试 `firewall_test.go` 第 1050 行起覆盖了冒用别的节点地址。
+- **B 的隧道密钥离开 B 也用不了。**
+  - 密钥文件用 B 自己的解锁秘密加密（`internal/keystore`）；拷到 A，用 A 的解锁材料解密失败。
+  - 实验网里各节点共用一个文件系统，“A 的 root 读不到 B 的文件”这一层没有可比对象。
+- **托盘重连。** 托盘的轮询线程在本机服务不可用时每 3 秒重试一次（`desktop/qiao_tray/app.py` 的 `_poll`）。连上后用新的状态与事件刷新窗口和图标，不需要重开。
+- **安装器建组不受注入。**
+  - 账户名与组名只接受常见的 Linux 写法，以字母或下划线开头，所以不会被当作 `groupadd`、`usermod` 的选项。
+  - 命令以参数列表执行，不经 shell。
+
+## 4. 尚待验证
+
+- **T25 真人观察**：首次使用者的误点、重试、能否说出客户端、IP 与服务、真人耗时。待内网真机。
+- **NFR-01 的真实耗时**：实验网的数字是一台机器上的网络命名空间，没有人工阅读与网络往返。
+- **T21 的真实桌面**：托盘宿主、气泡、锁屏、随登录自动启动、真实注销（logind 结束会话）。待内网真机。
+- **T08 的文件层隔离**：A 的 root 读不到 B 机器上的文件。实验网做不到，待内网真机。
+- **真实 SMTP 服务器**：慢应答、灰名单（4xx）、证书轮换。实验里用的是收信桩。
+- **真实的模型服务与 Agent**：实验用的是假 API 与合成令牌。
+
+## 5. 已知限度
+
+- 失陷设备保有它已经得到的授权，直到撤销送达（规格 T08 要求“原已授权服务的风险单列”）。
+- 第二跳在网络层只能归到设备 B。区分 B 上是哪个账户或哪个 Agent 在用，要靠 B 的账户与应用自己的令牌和记录。
+- 防重复只针对“已允许”的同一范围；待处理中的同一范围仍可重复申请（现有流程与测试依赖这一点，规格只要求已有有效授权时定位原行）。
+- “定位原行”只在提示里给出原来那条的编号，托盘不会自动跳到那一行。
+- 目的端拒收超出上限的申请后，源端每个探测周期重发一次，直到对方处理掉一些。
+- 安装器只加不减组成员；收回权限用系统工具。
+- 出口记录只看 G 所在网络命名空间里主动发起的新连接；真实主机上别的进程不在其内。
+- 规格 L224 的交互安装向导（OPS-01）没有做，登记在任务卡“遗留”。

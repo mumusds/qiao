@@ -424,7 +424,8 @@ def card(status, row, now=None):
         "revision": row.get("revision", 0),
         "digest": row.get("digest", ""),
         "headline": ("%s 想访问本机的" if inbound else "本机想访问 %s 的") % peer["name"],
-        "scope": scope_text(row.get("proto"), row.get("port")),
+        # 常见端口写出服务名（“SSH · tcp/22”），与 qiaoctl 的卡片一致；全部端口另有警示，不加括注。
+        "scope": scope_text(row.get("proto"), row.get("port")) if row.get("proto") == PROTO_ANY else target(row.get("proto"), int(row.get("port", 0))),
         "direction": "入站（对方访问本机）" if inbound else "出站（本机访问对方）",
         "source": peer if inbound else mine,
         "destination": mine if inbound else peer,

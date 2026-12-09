@@ -267,6 +267,9 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if err := portOK(); err != nil {
 			return "", err
 		}
+		if err := d.book.CheckNotAllowed(ctx, peer, op.Proto, uint16(op.Port)); err != nil {
+			return "", err // 已有有效授权：界面定位原行（UX-03）
+		}
 		id, err := d.book.Draft(ctx, peer, op.Proto, uint16(op.Port), op.Seconds)
 		if err != nil {
 			return "", err
@@ -292,7 +295,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		}
 		sent := r.Revision > 0
 		if tr, ok := rule(r); ok {
-			d.tn.Block(false, tr)
+			d.block(false, tr)
 		}
 		err = d.book.Edit(ctx, op.ID, op.Proto, uint16(op.Port), op.Seconds)
 		if err == nil && sent {
@@ -312,7 +315,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 			return "", err
 		}
 		if tr, ok := rule(r); ok {
-			d.tn.Block(false, tr) // 先封
+			d.block(false, tr) // 先封
 		}
 		err = d.book.Cancel(ctx, w, op.ID)
 		delete(d.checks, op.ID)
@@ -349,7 +352,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		// 然后下发完整规则并读回。通知对端是最后一步，不影响本机已经生效的阻断。
 		tr, ok := rule(r)
 		if ok {
-			d.tn.Block(true, tr)
+			d.block(true, tr)
 		}
 		if err := d.book.Refuse(ctx, w, op.ID); err != nil {
 			d.recompute(ctx) // 没改成：按库里的实际状态恢复
@@ -357,6 +360,9 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		}
 		d.recompute(ctx)
 		if ok && d.tn.IsOpen(true, tr) {
+			if other := d.otherApproved(ctx, r); other != "" {
+				return "", ipc.Errf(ipc.CodeFailed, "决定已记录；同一来源对同一端口还有一条已批准的申请 %s 在放行，要一并阻断请对它同样操作", other)
+			}
 			return "", ipc.Errf(ipc.CodeFailed, "决定已记录，但数据面读回仍显示放行：请检查服务日志")
 		}
 		return op.ID, nil
@@ -476,4 +482,26 @@ func (d *daemon) conditions(ctx context.Context) {
 		down := p.Path == string(tunnel.PathNone) && now.Sub(time.Unix(p.Since, 0)) >= d.o.alertAfter
 		set(down, grants.EvPathDown, "path/"+p.DeviceID, p.DeviceID, p.IP+" 持续没有可用数据路径")
 	}
+}
+
+// block 在闸门上先封住一个范围，并让下一次 recompute 无论规则集是否变化都重新下发。
+// 同一范围可能另有一条仍然有效的记录（例如对同一端口的第二份申请）：规则集不变时 recompute 不重下发，
+// 闸门会一直停在封住的状态，直到别的变化触发下发，表现为“取消一条申请，另一条有效授权也断了”。
+func (d *daemon) block(inbound bool, r tunnel.Rule) {
+	d.tn.Block(inbound, r)
+	d.lastKey = ""
+}
+
+// otherApproved 找出与 r 同来源、同协议、同端口、仍在生效的另一条入口记录。
+func (d *daemon) otherApproved(ctx context.Context, r *grants.Row) string {
+	in, _, err := d.book.Evaluate(ctx, d.world(), time.Now())
+	if err != nil {
+		return ""
+	}
+	for _, e := range in {
+		if e.RequestID != r.RequestID && e.Peer == r.Peer && e.Proto == r.Proto && e.Port == r.Port {
+			return e.RequestID
+		}
+	}
+	return ""
 }

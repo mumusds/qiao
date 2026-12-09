@@ -85,6 +85,11 @@ func TestCardTTYShowsFullFingerprints(t *testing.T) {
 			t.Errorf("缺少 %q：\n%s", want, out)
 		}
 	}
+	buf.Reset()
+	cardTTY(&buf, cli.Style{}, st, &rows[1], time.Unix(100, 0))
+	if !strings.Contains(buf.String(), "HTTPS · tcp/443") {
+		t.Errorf("常见端口应写出服务名，与托盘卡片一致：\n%s", buf.String())
+	}
 	rows[0].HasRule = false
 	buf.Reset()
 	cardTTY(&buf, cli.Style{}, st, &rows[0], time.Unix(100, 0))

@@ -124,7 +124,11 @@ func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time
 		field("    ", x.fp)
 	}
 	field("编号", s.Dim("对方设备 "+r.Peer))
-	field("范围", s.Accent(scope(r.Proto, r.Port))+"  "+dir)
+	sc := scope(r.Proto, r.Port)
+	if n, ok := services[r.Port]; ok && r.Proto == "tcp" {
+		sc = n + " · " + sc // 与托盘卡片一样写出常见服务名（UX-02、T25）
+	}
+	field("范围", s.Accent(sc)+"  "+dir)
 	if r.Proto == core.ProtoAny && inbound {
 		field("    ", s.Warn(allPortsWarning))
 	}

@@ -1,5 +1,5 @@
 // Package sink 是开发期用的测试邮件接收器：接受发来的邮件并按序存成文件，不转发。
-// 可选 STARTTLS / 隐式 TLS（自签证书）、AUTH PLAIN、按收件人退信、前若干封暂时拒收。不得用于生产。
+// 可选 STARTTLS / 隐式 TLS（自签证书）、AUTH PLAIN、按收件人退信、前若干封暂时拒收、延迟应答。不得用于生产。
 package sink
 
 import (
@@ -31,6 +31,7 @@ type Server struct {
 	User, Pass string           // 非空：MAIL 之前必须 AUTH PLAIN 通过
 	RejectRcpt string           // 收件地址含此串时 550
 	TempFail   atomic.Int64     // 前 N 次 DATA 应答 451
+	Delay      atomic.Int64     // 每个连接先等这么多纳秒再打招呼：模拟慢的或卡住的服务器（T18）
 	seq        atomic.Int64
 }
 
@@ -62,6 +63,15 @@ func (s *Server) Serve(ln net.Listener) error {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
+	// 接着目录里已有的编号往下写：收信桩重启（模拟 SMTP 故障与恢复）后不覆盖先前收到的邮件。
+	if old, _ := filepath.Glob(filepath.Join(s.Dir, "*.eml")); len(old) > 0 {
+		for _, p := range old {
+			var n int64
+			if _, err := fmt.Sscanf(filepath.Base(p), "%d.eml", &n); err == nil && n > s.seq.Load() {
+				s.seq.Store(n)
+			}
+		}
+	}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -76,6 +86,9 @@ func (s *Server) Count() int { return int(s.seq.Load()) }
 
 func (s *Server) handle(c net.Conn) {
 	defer c.Close()
+	if d := time.Duration(s.Delay.Load()); d > 0 {
+		time.Sleep(d)
+	}
 	c.SetDeadline(time.Now().Add(30 * time.Second))
 	secure := false
 	if s.Implicit && s.Cert != nil {

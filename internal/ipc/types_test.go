@@ -49,6 +49,7 @@ func TestAsError(t *testing.T) {
 		grants.ErrNotFound: CodeNotFound, grants.ErrState: CodeConflict, grants.ErrStale: CodeConflict, grants.ErrMismatch: CodeConflict,
 		grants.ErrDuration: CodeBadRequest, grants.ErrNoRule: CodeBadRequest, grants.ErrNotFresh: CodeFailed, errors.New("x"): CodeFailed,
 		fmt.Errorf("包了一层：%w", grants.ErrState): CodeConflict, Errf(CodeForbidden, "no"): CodeForbidden,
+		fmt.Errorf("%w：req-1", grants.ErrDuplicate): CodeConflict, grants.ErrTooManyPending: CodeConflict,
 	} {
 		if got := AsError(err).Code; got != want {
 			t.Errorf("%v → %s，应为 %s", err, got, want)

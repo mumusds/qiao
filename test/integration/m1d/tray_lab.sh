@@ -92,12 +92,12 @@ echo "$U" | grep -q "node-a 申请访问 tcp/22" && ok "解锁时：气泡写明
 say "== 4 卡片上的身份与真实身份一致（UX-02）"
 AFP="$(ctl a peers --json | jget self.fingerprint)"; BFP="$(ctl b peers --json | jget self.fingerprint)"
 tops qiaolab-oper b card "$ID" >"$OUT/tray/card-b.json"
-python3 - "$OUT/tray/card-b.json" "$AFP" "$BFP" "${VIP[a]}" "${VIP[b]}" <<'PY' && ok "卡片：来源是 A 的完整身份指纹与组网地址，目的是本机；范围 tcp/22；可选时长不超过中央上限 8 小时" || bad "卡片内容不符"
+python3 - "$OUT/tray/card-b.json" "$AFP" "$BFP" "${VIP[a]}" "${VIP[b]}" <<'PY' && ok "卡片：来源是 A 的完整身份指纹与组网地址，目的是本机；范围 SSH · tcp/22；可选时长不超过中央上限 8 小时" || bad "卡片内容不符"
 import json, sys
 c = json.load(open(sys.argv[1]))
 assert c["source"]["fingerprint"] == sys.argv[2] and c["destination"]["fingerprint"] == sys.argv[3], c
 assert c["source"]["ip"] == sys.argv[4] and c["destination"]["ip"] == sys.argv[5]
-assert c["scope"] == "tcp/22" and c["durations"] == ["1h", "8h"] and c["default"] == "8h" and c["can_decide"], c
+assert c["scope"] == "SSH · tcp/22" and c["durations"] == ["1h", "8h"] and c["default"] == "8h" and c["can_decide"], c
 assert len(c["digest"]) == 64 and c["revision"] >= 1
 PY
 

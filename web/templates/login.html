@@ -19,6 +19,7 @@
 <div class="card">
 <h1>输入验证码</h1>
 {{if .Err}}<div class="note bad">验证码不正确或已失效。请核对后重试，或重新发送。</div>{{end}}
+{{if not .MailOK}}<div class="note warn">邮件服务当前有故障，验证码可能迟到或收不到；恢复后仍在有效期内的会补发，过期的不再发。可以稍后重新发送，或联系管理员检查内网 SMTP。已建立的组网连接不受影响。</div>{{end}}
 <p>如果 <b>{{.Masked}}</b> 在名单里，验证码已经发出。</p>
 <form method="post" action="/v1/auth/email/verify">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

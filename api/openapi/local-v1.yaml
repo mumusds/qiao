@@ -66,7 +66,7 @@ paths:
       description: >
         角色：operate。approve 必须带 expect_revision 与 expect_digest（操作者所见申请的修订号与摘要），
         不符返回 409；deny、withdraw、edit 可以不带，带了就必须相符。
-        幂等性：request / draft 每次新建一条；其余操作重复执行得到相同终态或 409。
+        幂等性：request / draft 每次新建一条（同一对端同一端口已有有效授权时不新建，返回 409）；其余操作重复执行得到相同终态或 409。
         deny / withdraw 的顺序固定：先在数据面封住，再落盘决定与待发通知，再读回核对。
       requestBody:
         required: true
@@ -76,7 +76,7 @@ paths:
         "400": {$ref: "#/components/responses/Error"}   # bad_request
         "403": {$ref: "#/components/responses/Error"}   # forbidden
         "404": {$ref: "#/components/responses/Error"}   # not_found
-        "409": {$ref: "#/components/responses/Error"}   # conflict：申请已变化或状态不允许
+        "409": {$ref: "#/components/responses/Error"}   # conflict：申请已变化或状态不允许；request / draft 时同一对端同一端口已有有效授权（message 里带原来那条的编号），或与这台设备之间待处理的申请已到上限（qiaod --max-pending-per-peer，UX-03）
         "422": {$ref: "#/components/responses/Error"}   # failed：已受理但未能完成（如规则未生效，未签回执）
         "503": {$ref: "#/components/responses/Error"}   # unavailable
   /v1/check:
