@@ -1,7 +1,7 @@
 {
   "ok": false,
   "phase": "enrolled",
-  "network_id": "net-d3983bcb490d6af1",
+  "network_id": "net-d1d36faa225cc65d",
   "name": "node-b",
   "virtual_ip": "10.77.0.3",
   "overlay": "10.77.0.0/24",
