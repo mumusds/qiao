@@ -17,7 +17,7 @@
 <td class="nowrap">{{ts .At}}</td><td>{{.Reporter}}</td><td class="nowrap">{{.What}}</td><td>{{.Src}}</td><td>{{.Dst}}</td><td class="nowrap">{{.Scope}}</td>
 </tr>{{else}}<tr><td colspan="6" class="mute">还没有设备上报授权事件。</td></tr>{{end}}</tbody>
 </table></div>
-<p class="mute">最近 300 条。每条都由上报的设备用自己的日志密钥签名，网关只能原样保存，改不了也造不出；网关可能漏存，漏了会在上面标出“缺少日志”。时间是设备自己的时钟。这里只有授权的经过，<b>没有连接记录</b>：不能据此判断某台设备是否真的被访问过。当前各设备之间的授权见<a href="/grants">授权</a>页。</p>
+<p class="mute">最近 300 条。每条都由上报的设备用自己的日志密钥签名，网关只能原样保存，改不了也造不出；网关可能漏存，漏了会在上面标出“缺少日志”。时间是设备自己的时钟。这里只有授权的经过，<b>没有连接记录</b>：连接记录不上传网关，不能据此判断某台设备是否真的被访问过。当前各设备之间的授权见<a href="/grants">授权</a>页。</p>
 </div>
 <h2>网关操作记录</h2>
 <div class="row tight filter"><a href="/audit"{{if not .Only}} class="on"{{end}}>全部</a><a href="/audit?result=denied"{{if eq .Only "denied"}} class="on"{{end}}>被拒绝</a><a href="/audit?result=failed"{{if eq .Only "failed"}} class="on"{{end}}>失败</a><a href="/audit?result=ok"{{if eq .Only "ok"}} class="on"{{end}}>成功</a></div>
