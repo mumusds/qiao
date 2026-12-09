@@ -7,7 +7,7 @@
 #   2 撤销消息到不了（签名器停着，网关一直给旧状态）：旧状态最多用到证明到期，之后各端一律拒绝
 #   3 撤销送达：成员之间恢复；被撤销的 C 进出都不通，别人看不到它，它自己得知已被撤销
 #   4 网关重启：撤销仍然有效
-#   5 换机：旧名字不能被新设备占用；新设备是新的编号与地址，不继承旧设备的授权，须重新申请、重新批准
+#   5 换机：新设备可以沿用旧名字（撤销后名字回收，ADR 0019），但编号与地址都是新的；不继承旧设备的授权，须重新申请、重新批准
 #   6 旧设备拿着原来的身份回来：仍然不通
 #
 # 用法：test/integration/m2a/revoke_lab.sh [证据输出目录]
@@ -77,13 +77,9 @@ blocked c "${VIP[b]}" 9000 && [ "$(path a "${VIP[c]}")" = absent ] && ok "网关
 
 say "== 5 换机：在 C 那台机器上重新入网"
 stop_qiaod c
-in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$W/d.invite" >/dev/null
-R="$(rc in_ns "$C" "$BIN/qiao-install" client --dir "$W/d" --unlock-file "$W/unlock" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$W/d.invite" --name node-c)"
-cp "$W/last.out" "$OUT/replace-same-name.txt"
-[ "$R" != 3 ] && [ "$R" != 0 ] && ok "新设备不能占用被撤销设备的名字（退出码 $R）" || bad "新设备用旧名字提交成功了"
-rm -rf "$W/d" "$W/d.invite"
-enroll d
-[ -n "${DEV[d]:-}" ] && [ "${DEV[d]}" != "${DEV[c]}" ] && [ "${VIP[d]}" != "${VIP[c]}" ] && ok "新设备是新的编号与地址（${VIP[d]}，旧 ${VIP[c]}）" || bad "新设备沿用了旧编号或旧地址"
+enroll d node-c
+[ "$(ctl d status --json | jget name)" = node-c ] && ok "新设备沿用旧名字 node-c 入网（撤销送达网关后名字回收）" || bad "新设备不能使用旧名字"
+[ -n "${DEV[d]:-}" ] && [ "${DEV[d]}" != "${DEV[c]}" ] && [ "${VIP[d]}" != "${VIP[c]}" ] && ok "新设备是新的编号与地址（${VIP[d]}，旧 ${VIP[c]}；地址不回收）" || bad "新设备沿用了旧编号或旧地址"
 start_d
 wait_proof d || bad "新设备没有拿到状态证明"
 blocked d "${VIP[b]}" 9000 && ok "新设备不继承旧设备的授权：D→B tcp/9000 不通" || bad "新设备没有申请就能访问 B"

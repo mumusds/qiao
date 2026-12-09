@@ -3,14 +3,17 @@ package enroll
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/identity"
+	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
 
 // Handler 返回控制接口的 HTTP 处理器。日志只记动作与结果，不记邀请码、申请原文或凭据。
@@ -87,6 +90,36 @@ func (s *Service) Mux(l *slog.Logger) *http.ServeMux {
 		}
 		return nil, s.Issue(r.Context(), p.EnrollmentID, p.Binding, []byte(p.CertPEM), p.Name)
 	})
+	admin(control.PathAdminRenew, control.ActionRenew, func(r *http.Request, payload []byte) (any, error) {
+		var p control.RenewPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return nil, ErrBadRequest
+		}
+		var b core.DeviceBinding
+		if err := s.Renew(r.Context(), p.Binding, []byte(p.CertPEM)); err != nil {
+			return nil, err
+		}
+		if core.Verify(p.Binding, s.trust.NetworkID, s.trust.Resolver(), &b) == nil {
+			s.event(r.Context(), sourceOf(r), "device.renew", b.DeviceID,
+				fmt.Sprintf("换发隧道证书：绑定第 %d 版，证书指纹 %s，有效至 %s", b.BindingVersion, b.CertFingerprint, time.Unix(b.NotAfter, 0).Format("2006-01-02 15:04")))
+		}
+		return nil, nil
+	})
+	admin(control.PathAdminName, control.ActionName, func(r *http.Request, payload []byte) (any, error) {
+		var p control.NamePayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return nil, ErrBadRequest
+		}
+		old, err := s.Rename(r.Context(), p.Name)
+		if err != nil {
+			return nil, err
+		}
+		var n core.DeviceName
+		if old != "" && core.Verify(p.Name, s.trust.NetworkID, s.trust.Resolver(), &n) == nil {
+			s.event(r.Context(), sourceOf(r), "device.rename", n.DeviceID, fmt.Sprintf("%s → %s（名称第 %d 版）", old, n.Name, n.NameVersion))
+		}
+		return nil, nil
+	})
 	admin(control.PathAdminReject, control.ActionReject, func(r *http.Request, payload []byte) (any, error) {
 		var p control.RejectPayload
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -141,7 +174,7 @@ func toAPIError(err error) (int, control.APIError) {
 		return http.StatusConflict, control.APIError{Code: control.CodeState, Message: err.Error()}
 	case errors.Is(err, ErrPoolFull):
 		return http.StatusConflict, control.APIError{Code: control.CodePoolFull, Message: ErrPoolFull.Error()}
-	case errors.Is(err, ErrBadRequest), errors.Is(err, identity.ErrIssuedMismatch), isVerifyErr(err):
+	case errors.Is(err, ErrBadRequest), errors.Is(err, identity.ErrIssuedMismatch), errors.Is(err, nebcert.ErrNonConforming), isVerifyErr(err):
 		return http.StatusBadRequest, control.APIError{Code: control.CodeBadRequest, Message: err.Error()}
 	}
 	// 内部错误的细节不回给调用方。

@@ -137,12 +137,13 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	// 状态证明：整组验证（证明、策略、成员、撤销互相匹配，序号与版本不回退）。
 	// 验不过时什么都不写：本机继续按上一份已接受的状态执行，直到它的截止时间（POL-03、POL-05）。
 	var hw *freshness.HighWater
+	var st *freshness.State
 	if resp.Proof != nil {
 		v, err := newVerifier(dir, en, now)
 		if err != nil {
 			return err
 		}
-		if _, err := v.Accept(freshness.Bundle{Proof: resp.Proof, Policy: resp.Policy, Membership: resp.Membership, Revocation: resp.Revocation}); err != nil {
+		if st, err = v.Accept(freshness.Bundle{Proof: resp.Proof, Policy: resp.Policy, Membership: resp.Membership, Revocation: resp.Revocation}); err != nil {
 			if errors.Is(err, freshness.ErrEquivocation) {
 				saveHighWater(dir, v.HighWater()) // 隔离标志必须留下
 			}
@@ -177,9 +178,13 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	}
 	if resp.Proof != nil {
 		// 证明最后写：崩溃在中途时，磁盘上是“旧证明 + 新内容”，摘要对不上，按没有证明处理（只紧不松）。
-		return writeAtomic(filepath.Join(dir, fileProof), resp.Proof, 0o600)
+		if err := writeAtomic(filepath.Join(dir, fileProof), resp.Proof, 0o600); err != nil {
+			return err
+		}
 	}
-	return nil
+	// 本机的续证结果：复核通过才落盘（T19）。
+	_, err = acceptSelf(dir, trust, resp, st, now)
+	return err
 }
 
 func loadHighWater(dir string) (freshness.HighWater, error) {

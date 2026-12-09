@@ -66,7 +66,12 @@ type Options struct {
 	Now      time.Time
 	Nft      hostnet.Runner // 默认 hostnet.ExecNft
 	Timeout  time.Duration  // 访问网关的超时，默认 5 秒
+	// CertWarnBefore：隧道证书剩余有效期不足这么久时提示续证；0 取 DefaultCertWarnBefore。
+	CertWarnBefore time.Duration
 }
+
+// DefaultCertWarnBefore 是证书到期提醒的默认提前量（与网关的 devices.cert_warn_before 一致）。
+const DefaultCertWarnBefore = 240 * time.Hour
 
 func (r *Report) add(id string, st Status, detail, fix string) {
 	r.Checks = append(r.Checks, Check{ID: id, Status: st, Detail: detail, Fix: fix})
@@ -79,6 +84,9 @@ func Run(ctx context.Context, o Options) *Report {
 	}
 	if o.Timeout == 0 {
 		o.Timeout = 5 * time.Second
+	}
+	if o.CertWarnBefore <= 0 {
+		o.CertWarnBefore = DefaultCertWarnBefore
 	}
 	if o.Now.IsZero() {
 		o.Now = time.Now()
@@ -110,6 +118,7 @@ func Run(ctx context.Context, o Options) *Report {
 			r.add("enrollment", Fail, "已注册身份未通过验证："+short(err), "不要手工修改状态目录；必要时重新入网")
 		} else {
 			r.add("enrollment", Pass, fmt.Sprintf("已注册为 %s（%s），设备绑定与证书验证通过", st.Name, st.VirtualIP), "")
+			r.checkCert(en, o.Now, o.CertWarnBefore)
 		}
 	}
 
@@ -132,6 +141,18 @@ func Run(ctx context.Context, o Options) *Report {
 	r.checkProof(live, o.Now)
 	r.checkExposure(live, ip, o.MeshOnly, peerctl.DefaultPort)
 	return r.finish()
+}
+
+// checkCert 报告本机隧道证书的剩余有效期；不足 warn 时提示续证（T19）。证书已过期时 LoadEnrolled 就已失败。
+func (r *Report) checkCert(en *endpoint.Enrolled, now time.Time, warn time.Duration) {
+	end := time.Unix(en.Binding.NotAfter, 0)
+	left := end.Sub(now)
+	detail := fmt.Sprintf("隧道证书有效至 %s（还剩 %s），绑定第 %d 版", end.Format("2006-01-02 15:04"), control.DurationText(left.Round(time.Minute)), en.Binding.BindingVersion)
+	if left <= warn {
+		// 不算失败：证书还有效，业务照常；提醒放进说明里。
+		detail += "。即将到期：请管理员在签发端运行 qiao-admin renew --device " + en.Binding.DeviceID + "，续证后本机自动换上，连接不中断"
+	}
+	r.add("certificate", Pass, detail, "")
 }
 
 func (r *Report) finish() *Report {

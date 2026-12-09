@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -62,8 +64,13 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 	w := d.world()
 	st := *d.st
 	st.UpdatedAt, st.PolicyVersion = now.Unix(), d.loaded.PolicyVersion
-	st.Self = ipc.Self{DeviceID: d.en.Binding.DeviceID, Name: d.en.State.Name, IP: d.en.Binding.VirtualIP,
-		Fingerprint: core.KeyFingerprint(d.en.Binding.AuthPublicKey), CertFingerprint: d.en.Binding.CertFingerprint}
+	selfName := d.names[d.en.Binding.DeviceID] // 签名的名称对象（UX-01）；还没同步到时用入网时登记的名称
+	if selfName == "" {
+		selfName = d.en.State.Name
+	}
+	st.Self = ipc.Self{DeviceID: d.en.Binding.DeviceID, Name: selfName, IP: d.en.Binding.VirtualIP,
+		Fingerprint: core.KeyFingerprint(d.en.Binding.AuthPublicKey), CertFingerprint: d.en.Binding.CertFingerprint,
+		CertNotAfter: d.en.Binding.NotAfter, CertWarn: time.Unix(d.en.Binding.NotAfter, 0).Sub(now) <= d.o.certWarn}
 	st.ProofSequence, st.ProofProblem, st.Unfinished = d.loaded.ProofSequence, d.loaded.ProofProblem, d.unfinished
 	st.ProofValidUntil = 0
 	if !w.ValidUntil.IsZero() {
@@ -98,6 +105,7 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 				}
 			}
 			row.PeerName, row.PeerIP, row.PeerFingerprint = d.peerInfo(r.Peer)
+			row.Digest = cardDigest(r, row.PeerName)
 			row.CapSeconds, row.HasRule = w.Cap(src, dst, r.Proto, r.Port)
 			row.Stage, row.StageText = ipc.Classify(inbound, r, row.Effective, queued[r.RequestID])
 			if row.Stage == ipc.StageApplyFailed && d.unfinished != "" {
@@ -204,15 +212,26 @@ func (d *daemon) resolvePeer(s string) (string, error) {
 	return "", ipc.Errf(ipc.CodeBadRequest, "没有这个对端（须是与本机有中央规则的设备的编号、组网地址或名称）：%s", s)
 }
 
+// cardDigest 是本机接口给出的“申请摘要”：签名申请原文的摘要与对端此刻的显示名一起再取 SHA-256。
+// 对端改名后它随之变化，按旧卡片给出的修订与摘要不再匹配，待审批卡片须重新展示（UX-01、T19）。
+// 修订号来自申请方的签名对象，本机不能改，所以名称放进摘要里。
+func cardDigest(r *grants.Row, name string) string {
+	if r.Digest == "" {
+		return ""
+	}
+	s := sha256.Sum256([]byte("qiao-card-v1\x00" + r.Digest + "\x00" + name))
+	return hex.EncodeToString(s[:])
+}
+
 // expect 核对操作者所见的修订与摘要（OPS-02）。must 为真时两者必须给出。
-func expect(r *grants.Row, op ipc.Op, must bool) error {
+func (d *daemon) expect(r *grants.Row, op ipc.Op, must bool) error {
 	if op.ExpectDigest == "" && op.ExpectRevision == 0 {
 		if must {
 			return ipc.Errf(ipc.CodeBadRequest, "批准须带上所见申请的修订号与摘要")
 		}
 		return nil
 	}
-	if op.ExpectRevision != r.Revision || !strings.EqualFold(op.ExpectDigest, r.Digest) {
+	if op.ExpectRevision != r.Revision || !strings.EqualFold(op.ExpectDigest, cardDigest(r, d.names[r.Peer])) {
 		return ipc.Errf(ipc.CodeConflict, "这条申请在你查看之后已经变化（当前修订 %d）：请重新查看后再操作", r.Revision)
 	}
 	return nil
@@ -268,7 +287,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := expect(r, op, false); err != nil {
+		if err := d.expect(r, op, false); err != nil {
 			return "", err
 		}
 		sent := r.Revision > 0
@@ -304,7 +323,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := expect(r, op, true); err != nil {
+		if err := d.expect(r, op, true); err != nil {
 			return "", err
 		}
 		if err := d.book.Approve(ctx, w, op.ID, op.Seconds); err != nil {
@@ -323,7 +342,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := expect(r, op, false); err != nil {
+		if err := d.expect(r, op, false); err != nil {
 			return "", err
 		}
 		// 顺序（POL-04）：先在闸门上封住——新旧流此刻起不再交付；再把决定与待发通知同事务落盘；

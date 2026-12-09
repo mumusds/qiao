@@ -71,6 +71,7 @@ type site struct {
 	box  *box
 	net  *fakeNet
 	enr  *fakeEnroll
+	srv  *Server
 	logs *bytes.Buffer
 	now  time.Time
 	mu   sync.Mutex
@@ -104,7 +105,7 @@ func newSite(t *testing.T) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ts.Config.Handler = srv
+	s.ts.Config.Handler, s.srv = srv, srv
 	return s
 }
 

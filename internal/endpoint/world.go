@@ -33,7 +33,7 @@ type Loaded struct {
 	// Directory 是与本机没有规则的其他成员：绑定验签通过，且与已验证的成员快照登记的那一份一致。
 	// 没有可用的状态证明时为空——对不上成员快照的条目不显示为成员。
 	Directory []Peer
-	// Names 是设备编号 → 已验签的显示名（对端与目录条目）。没有的设备界面上显示地址。
+	// Names 是设备编号 → 已验签的显示名（对端、目录条目与本机）。没有的设备界面上显示地址。
 	Names map[string]string
 	// Presence 是网关上报的各设备最近一次同步时间（网关的时钟，未签名）；PresenceAt 是本机收到它的时间。
 	Presence   map[string]int64
@@ -173,7 +173,7 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	if data, err := os.ReadFile(filepath.Join(dir, fileDirectory)); err == nil && cbor.Unmarshal(data, &df) != nil {
 		df = directoryFile{} // 损坏：当作没有目录
 	}
-	nameVer := map[string]uint64{} // 设备 → 绑定要求的最低名称版本
+	nameVer := map[string]uint64{en.Binding.DeviceID: en.Binding.NameVersion} // 设备 → 绑定要求的最低名称版本
 	for id, b := range w.Peers {
 		nameVer[id] = b.NameVersion
 	}

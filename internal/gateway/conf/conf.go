@@ -39,6 +39,7 @@ type Config struct {
 	Directory *Directory `json:"directory,omitempty"`
 	Presence  *Presence  `json:"presence,omitempty"`
 	Audit     *Audit     `json:"audit,omitempty"`
+	Devices   *Devices   `json:"devices,omitempty"`
 	// EnrollRate 是入网接口按来源地址的限速；nil 取默认（GW-01）。
 	EnrollRate *Rate        `json:"enroll_rate,omitempty"`
 	Web        *Web         `json:"web,omitempty"`  // 后台网站；nil 或未启用时不监听
@@ -57,6 +58,23 @@ type Audit struct {
 	// Keep：事件在网关保留多久。默认 720h（30 天）。
 	Keep string `json:"keep,omitempty"`
 }
+
+// Devices 是设备生命周期的配置（T19、GW-06）。
+type Devices struct {
+	// CertWarnBefore：设备证书（以及网关自己的隧道证书）剩余有效期不足这么久时，网站提示续证。默认 240h（10 天）。
+	CertWarnBefore string `json:"cert_warn_before,omitempty"`
+}
+
+// CertWarnBefore 返回证书到期提醒的提前量；def 是没有配置时的值。
+func (c *Config) CertWarnBefore(def time.Duration) time.Duration {
+	if c.Devices == nil {
+		return def
+	}
+	return Dur(c.Devices.CertWarnBefore, def)
+}
+
+// DefaultCertWarnBefore 是证书到期提醒的默认提前量（devices.cert_warn_before）。
+const DefaultCertWarnBefore = 240 * time.Hour
 
 // Presence 是在线状态的配置。
 type Presence struct {
@@ -178,6 +196,11 @@ func (c *Config) Validate() error {
 	if c.SMTP != nil {
 		if err := c.SMTP.Validate(); err != nil {
 			return err
+		}
+	}
+	if c.Devices != nil && c.Devices.CertWarnBefore != "" {
+		if d, err := time.ParseDuration(c.Devices.CertWarnBefore); err != nil || d <= 0 {
+			return fmt.Errorf("conf: devices.cert_warn_before 须是大于 0 的时长（如 240h），实际 %q", c.Devices.CertWarnBefore)
 		}
 	}
 	return nil

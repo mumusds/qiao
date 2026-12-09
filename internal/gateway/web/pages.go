@@ -60,6 +60,12 @@ type overviewData struct {
 	StaleAfter                  string
 	Directory                   bool
 	Recent                      []opRow
+	// 证书到期提醒（T19）：CertDue 台设备的证书在 WarnText 之内到期（证书已过期的设备网关已不列出）；
+	// WarnFlag 是同一时长的命令行写法；GatewayCert 是网关隧道证书的截止时间。
+	CertDue                 int
+	WarnText, WarnFlag      string
+	GatewayCert             int64
+	GatewaySoon, GatewayBad bool
 }
 
 func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
@@ -79,9 +85,16 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "读取设备失败", err)
 		return
 	}
+	warn := s.cfg.CertWarnBefore
+	d.WarnText, d.WarnFlag = control.DurationText(warn), flagDur(warn)
+	d.GatewayCert, d.GatewayBad = s.cfg.GatewayCertNotAfter, s.cfg.GatewayCertNotAfter < 0
+	d.GatewaySoon = d.GatewayCert > 0 && s.certSoon(d.GatewayCert)
 	for i := range devs {
 		x := &devs[i]
 		d.Devices++
+		if s.certSoon(x.CertNotAfter) {
+			d.CertDue++
+		}
 		switch x.Presence {
 		case gwsync.PresenceOnline:
 			d.Online++
@@ -132,6 +145,23 @@ type deviceRow struct {
 	gwsync.Device
 	PresenceText, PresenceClass string
 	Ago                         string
+	CertSoon                    bool // 证书在 devices.cert_warn_before 之内到期
+}
+
+// flagDur 把时长写成命令行参数接受的形式（240h、7m）。
+func flagDur(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	}
+	return d.String()
+}
+
+// certSoon 报告截止时间 notAfter 是否已在到期提醒的范围内。
+func (s *Server) certSoon(notAfter int64) bool {
+	return s.cfg.CertWarnBefore > 0 && notAfter > 0 && time.Unix(notAfter, 0).Sub(s.now()) <= s.cfg.CertWarnBefore
 }
 
 func ago(now time.Time, unix int64) string {
@@ -157,7 +187,7 @@ func (s *Server) deviceRows(devs []gwsync.Device) []deviceRow {
 	now := s.now()
 	out := make([]deviceRow, 0, len(devs))
 	for _, d := range devs {
-		row := deviceRow{Device: d, Ago: ago(now, d.LastSync)}
+		row := deviceRow{Device: d, Ago: ago(now, d.LastSync), CertSoon: s.certSoon(d.CertNotAfter)}
 		switch d.Presence {
 		case gwsync.PresenceOnline:
 			row.PresenceText, row.PresenceClass = "近期在线", "ok"
@@ -482,6 +512,7 @@ var actionText = map[string]string{
 	"access.denied": "越权访问", "request.forged": "伪造或过期的请求", "totp.begin": "生成动态码种子", "totp.confirm": "确认动态码", "totp.enable": "开启动态码",
 	"account.add": "添加账号", "account.set": "修改账号", "policy.draft": "提交策略草稿", "policy.draft.withdraw": "撤回策略草稿",
 	"policy.draft.signed": "签署并发布草稿", "policy.draft.rejected": "退回草稿", "smtp.test": "邮件试发",
+	"device.renew": "续证", "device.rename": "设备改名",
 }
 
 // actorText 是不属于任何登录账号的操作者：页面上写明它是谁，不显示内部名。

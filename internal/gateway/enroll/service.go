@@ -57,6 +57,8 @@ const (
 	StatePending  State = "pending"  // 等待签发端核对并签发
 	StateIssued   State = "issued"   // 已签发并经网关验证，设备可以领取
 	StateRejected State = "rejected" // 签发端拒绝
+	// StateRevoked：已签发、后来出现在签名器交来的撤销名单上（GW-04）。名称随之释放，地址不回收（ADR 0019）。
+	StateRevoked State = "revoked"
 )
 
 // Migrations 是网关入网相关的表。
@@ -91,6 +93,39 @@ create table admin_nonces(nonce blob primary key, seen_at integer not null) stri
 // MigrationNames 给入网表加上显示名对象一列。它排在网关库迁移的第 5 版（见 internal/gateway/sync）。
 const MigrationNames = `alter table enrollments add column name_obj blob;`
 
+// MigrationRenew 排在网关库迁移的第 7 版：入网表加上一版绑定与证书（续证后成员快照还没跟上时下发旧的那份），
+// 并允许“已撤销”状态。SQLite 改不了 check 约束，只能重建表。
+// 名称在撤销后释放给新设备；地址不回收（ADR 0019）。
+const MigrationRenew = `
+create table enrollments_v7(
+  id           text primary key,
+  auth_key     blob not null unique,
+  invite_hash  blob not null unique references invites(token_hash),
+  request      blob not null,
+  name         text not null,
+  name_key     text not null,
+  candidate_ip text not null,
+  state        text not null check(state in ('pending','issued','rejected','revoked')),
+  binding      blob,
+  cert_pem     text,
+  reason       text not null default '',
+  created_at   integer not null,
+  updated_at   integer not null,
+  name_obj     blob,
+  prev_binding blob,
+  prev_cert    text
+) strict;
+insert into enrollments_v7(id, auth_key, invite_hash, request, name, name_key, candidate_ip, state, binding, cert_pem, reason, created_at, updated_at, name_obj)
+  select id, auth_key, invite_hash, request, name, name_key, candidate_ip, state, binding, cert_pem, reason, created_at, updated_at, name_obj from enrollments;
+drop table enrollments;
+alter table enrollments_v7 rename to enrollments;
+create unique index enrollments_ip   on enrollments(candidate_ip) where state <> 'rejected';
+create unique index enrollments_name on enrollments(name_key)     where state not in ('rejected','revoked');
+`
+
+// nameHeld 是“名称仍被占用”的条件：被拒绝的申请与已撤销的设备不占名称。
+const nameHeld = `state not in ('rejected','revoked')`
+
 // Enrollment 是返回给调用方的申请视图。
 type Enrollment struct {
 	ID          string
@@ -113,6 +148,19 @@ type Service struct {
 	now     func() time.Time
 	limiter *ratelimit.Limiter
 	limit   atomic.Pointer[ratelimit.Limit] // nil：不限速
+	events  atomic.Pointer[EventFunc]
+}
+
+// EventFunc 接收管理接口上值得进操作记录的事（续证、改名、策略发布等）。
+type EventFunc func(ctx context.Context, action, object, result, detail, source string)
+
+// SetEventLog 设置事件的去向（网站的操作记录）。不设置时事件只进日志。
+func (s *Service) SetEventLog(f EventFunc) { s.events.Store(&f) }
+
+func (s *Service) event(ctx context.Context, source, action, object, detail string) {
+	if f := s.events.Load(); f != nil {
+		(*f)(ctx, action, object, "ok", detail, source)
+	}
 }
 
 // SetRateLimit 设置入网接口按来源地址的限速；n<=0 关闭。
@@ -211,7 +259,7 @@ func (s *Service) Enroll(ctx context.Context, invite string, rawRequest []byte) 
 		}
 		taken := func(k string) bool {
 			var n int
-			tx.QueryRowContext(ctx, `select count(*) from enrollments where name_key = ? and state <> 'rejected'`, k).Scan(&n)
+			tx.QueryRowContext(ctx, `select count(*) from enrollments where name_key = ? and `+nameHeld, k).Scan(&n)
 			return n > 0
 		}
 		if taken(key) {
@@ -373,6 +421,155 @@ func (s *Service) Issue(ctx context.Context, id string, bindingRaw, certPEM, nam
 			bindingRaw, string(certPEM), nameRaw, s.now().Unix(), id)
 		return err
 	})
+}
+
+// Renew 保存签发端送回的续证结果（T19）：新绑定与新证书用信任根完整验证，并且必须是这台设备当前绑定的续证——
+// 同编号、同三把公钥、同地址、版本更高（identity.CheckRenewal）。原来的一份留作上一版：
+// 成员快照还登记着它时，同步仍给出它（见 internal/gateway/sync）。同一结果重复提交是幂等的。
+func (s *Service) Renew(ctx context.Context, bindingRaw, certPEM []byte) error {
+	var nb core.DeviceBinding
+	if err := core.Verify(bindingRaw, s.trust.NetworkID, s.trust.Resolver(), &nb); err != nil {
+		return fmt.Errorf("%w: %v", identity.ErrIssuedMismatch, err)
+	}
+	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		e, err := s.get(ctx, tx, `auth_key = ?`, nb.AuthPublicKey)
+		if err != nil {
+			return err
+		}
+		if e.State != StateIssued {
+			return fmt.Errorf("%w: 当前为 %s", ErrState, e.State)
+		}
+		if bytes.Equal(e.Binding, bindingRaw) && e.CertPEM == string(certPEM) {
+			return nil
+		}
+		var cur core.DeviceBinding
+		if err := core.Verify(e.Binding, s.trust.NetworkID, s.trust.Resolver(), &cur); err != nil {
+			return fmt.Errorf("网关保存的绑定验证失败: %w", err)
+		}
+		b, _, err := identity.VerifyIssued(s.trust, bindingRaw, certPEM,
+			identity.DeviceKeys{Tunnel: cur.TunnelPublicKey, Auth: cur.AuthPublicKey, Audit: cur.AuditPublicKey}, s.now())
+		if err != nil {
+			return err
+		}
+		if err := identity.CheckRenewal(cur, *b); err != nil {
+			return fmt.Errorf("%w: %v", identity.ErrIssuedMismatch, err)
+		}
+		res, err := tx.ExecContext(ctx, `update enrollments set prev_binding = binding, prev_cert = cert_pem, binding = ?, cert_pem = ?, updated_at = ?
+			where id = ? and state = 'issued' and binding = ?`, bindingRaw, string(certPEM), s.now().Unix(), e.ID, e.Binding)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrState
+		}
+		return nil
+	})
+}
+
+// Rename 保存签发端签的新显示名对象（UX-01）：验签、指向一台已签发的设备、名称版本更高、名称已规范化，
+// 且规范化后不与别的设备重名（重名时给出可用的候选，不静默覆盖）。
+// 返回改名前的名称；同一对象重复提交时返回空串。
+func (s *Service) Rename(ctx context.Context, nameRaw []byte) (string, error) {
+	var dn core.DeviceName
+	if err := core.Verify(nameRaw, s.trust.NetworkID, s.trust.Resolver(), &dn); err != nil {
+		return "", fmt.Errorf("%w: 显示名对象验证失败", identity.ErrIssuedMismatch)
+	}
+	display, key, err := identity.NormalizeName(dn.Name)
+	if err != nil || display != dn.Name {
+		return "", fmt.Errorf("%w: 名称不合规", ErrBadRequest)
+	}
+	var old string
+	err = s.db.Update(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `select id, binding, name_obj, name from enrollments where state = 'issued'`)
+		if err != nil {
+			return err
+		}
+		var id, curDisplay string
+		var curName []byte
+		for rows.Next() {
+			var eid, nm string
+			var raw, nobj []byte
+			if err := rows.Scan(&eid, &raw, &nobj, &nm); err != nil {
+				rows.Close()
+				return err
+			}
+			var b core.DeviceBinding
+			if core.Verify(raw, s.trust.NetworkID, s.trust.Resolver(), &b) == nil && b.DeviceID == dn.DeviceID {
+				id, curName, curDisplay = eid, nobj, nm
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if id == "" {
+			return ErrNotFound
+		}
+		if bytes.Equal(curName, nameRaw) {
+			return nil
+		}
+		if curName != nil {
+			var cur core.DeviceName
+			if core.Verify(curName, s.trust.NetworkID, s.trust.Resolver(), &cur) == nil && dn.NameVersion <= cur.NameVersion {
+				return fmt.Errorf("%w: 名称版本不高于网关已有的 %d", ErrState, cur.NameVersion)
+			}
+		}
+		taken := func(k string) bool {
+			var n int
+			tx.QueryRowContext(ctx, `select count(*) from enrollments where name_key = ? and id <> ? and `+nameHeld, k, id).Scan(&n)
+			return n > 0
+		}
+		if taken(key) {
+			sug, _ := identity.SuggestName(display, taken)
+			return &NameTakenError{Name: display, Suggestion: sug}
+		}
+		if _, err = tx.ExecContext(ctx, `update enrollments set name = ?, name_key = ?, name_obj = ?, updated_at = ? where id = ?`, display, key, nameRaw, s.now().Unix(), id); err != nil {
+			return err
+		}
+		old = curDisplay
+		return nil
+	})
+	return old, err
+}
+
+// MarkRevoked 在事务 tx 里把撤销名单上的已签发设备记为已撤销，释放它们的名称（地址不回收）。
+// 调用方已验过名单的签名。
+func MarkRevoked(ctx context.Context, tx *sql.Tx, trust *core.TrustBundle, now time.Time, deviceIDs, certFPs []string) error {
+	if len(deviceIDs) == 0 && len(certFPs) == 0 {
+		return nil
+	}
+	ids, fps := map[string]bool{}, map[string]bool{}
+	for _, v := range deviceIDs {
+		ids[v] = true
+	}
+	for _, v := range certFPs {
+		fps[v] = true
+	}
+	rows, err := tx.QueryContext(ctx, `select id, binding from enrollments where state = 'issued'`)
+	if err != nil {
+		return err
+	}
+	var hit []string
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var b core.DeviceBinding
+		if core.Verify(raw, trust.NetworkID, trust.Resolver(), &b) == nil && (ids[b.DeviceID] || fps[b.CertFingerprint]) {
+			hit = append(hit, id)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range hit {
+		if _, err := tx.ExecContext(ctx, `update enrollments set state = 'revoked', updated_at = ? where id = ? and state = 'issued'`, now.Unix(), id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reject 把一条待签发的申请记为拒绝，释放它占用的候选地址与名称。

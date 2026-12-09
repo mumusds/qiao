@@ -65,6 +65,37 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /v1/admin/devices/renew:
+    post:
+      summary: 交付续证结果（同一设备的新绑定与新证书）
+      description: >
+        认证：issuer-request（动作 device.renew）。角色：可信管理端（ADR 0019）。
+        正文 RenewPayload：binding 为签名的新设备绑定，cert_pem 为新证书。网关用信任根完整验证，并核对它是这台设备
+        当前绑定的续证：同编号、同三把公钥、同地址、绑定版本更高、名称版本不回退；原来的一份留作上一版。
+        同步时给出与成员快照相符的那一版，签名器推送新快照之前各端仍看到旧绑定。
+        幂等：同一结果重复提交成功。设备不存在返回 not_found；登记不是已签发状态（如已撤销）返回 state_conflict。写入网站操作记录（device.renew）。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 已保存}
+        "400": {$ref: "#/components/responses/Error"}   # 验签失败；不是续证（含版本不高于网关已有）
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}   # state_conflict：登记不是已签发状态
+  /v1/admin/devices/name:
+    post:
+      summary: 交付设备的新显示名（改名）
+      description: >
+        认证：issuer-request（动作 device.name）。角色：可信管理端（ADR 0019）。
+        正文 NamePayload：name 为签发密钥签署的 qiao.device-name.v1，须已规范化、名称版本高于网关已有。
+        网关在其他未拒绝、未撤销的登记中按规范化键判重，重名返回 name_taken（带 suggestion）。旧名留在网站操作记录（device.rename）。
+        幂等：同一名称对象重复提交成功。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 已保存}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}   # name_taken、state_conflict
   /v1/admin/policy/publish:
     post:
       summary: 发布策略快照
@@ -319,7 +350,14 @@ components:
           description: >
             成员目录（ADR 0008）：与本机没有规则的其他成员的签名绑定原文。只在网关开启 directory.visible_to_members 时给出。
             不含真实地址、策略与授权关系；设备只展示能验签且与已验证成员快照一致的条目。
-        names: {type: array, items: {type: string, format: byte}, description: 签名的 qiao.device-name.v1（显示名）；设备验签后才显示}
+        names: {type: array, items: {type: string, format: byte}, description: 签名的 qiao.device-name.v1（显示名，含本机）；设备验签后才显示}
+        self_binding:
+          type: string
+          format: byte
+          description: >
+            本机的签名设备绑定，按成员快照选取（与 peers 的规则相同，ADR 0019）。端点只在本轮证明通过、它是当前绑定的续证、
+            且成员快照登记了它时接受，随后换上 self_cert。
+        self_cert: {type: string, description: 与 self_binding 配套的隧道证书（PEM）}
         presence:
           type: array
           description: 网关上报的在线提示（未签名，只作提示）：各设备最近一次已认证同步的时间；0 表示从未同步

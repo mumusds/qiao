@@ -2,7 +2,9 @@ package admin_test
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -551,6 +553,52 @@ func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
 }
 
 // 提交序号落盘：重新打开签名器后不从头开始，端点不会把新证明当作回退，也不会把旧序号配上新内容。
+// 两轮之间登记簿出了多个新版本（接连批准、续证、撤销）：签名器按顺序逐个提交，父摘要链不断；
+// 中间版本被改过时照样拒绝。
+func TestSignerCatchesUpSeveralVersions(t *testing.T) {
+	f := newFixture(t)
+	a := f.approve("甲", "10.77.0.2").DeviceID
+	sg := f.signer(0)
+	if _, err := sg.Issue(ctx, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	v := f.verifier(freshness.HighWater{}, 0)
+	b := f.approve("乙", "10.77.0.3").DeviceID
+	c := f.approve("丙", "10.77.0.4").DeviceID
+	if _, err := f.adm.Renew(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.adm.Revoke(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	f.sign(admin.PolicyRule{Src: a, Dst: c, Proto: "tcp", Port: 22})
+	bundle, err := sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatalf("多个新版本之后签不出证明: %v", err)
+	}
+	cur := f.state()
+	if !bytes.Equal(bundle.Policy, cur.raw.Policy) || !bytes.Equal(bundle.Membership, cur.raw.Membership) || !bytes.Equal(bundle.Revocation, cur.raw.Revocation) {
+		t.Error("追上之后证明所附的不是当前状态")
+	}
+	if _, err := v.Accept(*bundle); err != nil {
+		t.Fatalf("端点不接受追上之后的证明: %v", err)
+	}
+	// 中间缺了一版：链条断开，拒绝。
+	f.approve("丁", "10.77.0.5")
+	f.approve("戊", "10.77.0.6")
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(f.dir, "admin.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(`delete from state_objects where kind = 'membership' and version = (select max(version) - 1 from state_objects where kind = 'membership')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sg.Issue(ctx, time.Minute); !errors.Is(err, freshness.ErrBrokenChain) {
+		t.Errorf("中间缺了一版成员快照: 得到 %v，预期 ErrBrokenChain", err)
+	}
+}
+
 func TestSignerSequencePersistsAcrossReopen(t *testing.T) {
 	f := newFixture(t)
 	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID

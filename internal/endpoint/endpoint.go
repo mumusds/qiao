@@ -331,27 +331,11 @@ func LoadEnrolled(dir string, now time.Time) (*Enrolled, error) {
 	if st.Phase != PhaseEnrolled {
 		return nil, fmt.Errorf("endpoint: 本机尚未完成入网（当前阶段 %q）", st.Phase)
 	}
-	bindingRaw, err := os.ReadFile(filepath.Join(dir, fileBinding))
+	p, err := loadPair(dir, now) // 续证替换到一半时取续证日志里的一对
 	if err != nil {
 		return nil, err
 	}
-	certPEM, err := os.ReadFile(filepath.Join(dir, fileCert))
-	if err != nil {
-		return nil, err
-	}
-	var want identity.DeviceKeys
-	for file, dst := range map[string]*[]byte{fileAuth: &want.Auth, fileAudit: &want.Audit, fileTunnel: &want.Tunnel} {
-		_, pub, err := keystore.PublicOf(filepath.Join(dir, file))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-		*dst = pub
-	}
-	b, _, err := identity.VerifyIssued(&boot.Trust, bindingRaw, certPEM, want, now)
-	if err != nil {
-		return nil, err
-	}
-	return &Enrolled{Bootstrap: boot, Binding: b, State: st, CertPEM: certPEM}, nil
+	return &Enrolled{Bootstrap: boot, Binding: p.binding, State: st, CertPEM: p.certPEM}, nil
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {

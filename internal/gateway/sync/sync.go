@@ -76,7 +76,7 @@ create table policy_drafts(
   created_at     integer not null,
   resolved_at    integer not null default 0
 ) strict;
-`}, migrationAudit)
+`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew})
 
 var (
 	ErrStale      = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -93,6 +93,7 @@ type member struct {
 	authKey  []byte
 	auditKey []byte // 日志签名公钥：只用来验审计批次
 	binding  []byte
+	cert     string // 与 binding 配套的隧道证书（下发给设备自己，T19）
 	// name 是入网时登记的规范化名称（网关自己的记录，网站用）；nameObj 是签发密钥签署的显示名对象（下发给端点）。
 	name     string
 	nameObj  []byte
@@ -134,7 +135,7 @@ type Service struct {
 }
 
 // EventFunc 接收管理接口上发生的、值得进操作记录的事：策略发布、草稿被签署或拒绝。
-type EventFunc func(ctx context.Context, action, object, result, detail, source string)
+type EventFunc = enroll.EventFunc
 
 // SetEventLog 设置事件的去向（网站的操作记录）。不设置时事件只进日志。
 func (s *Service) SetEventLog(f EventFunc) { s.events.Store(&f) }
@@ -180,11 +181,20 @@ func (s *Service) Refresh(ctx context.Context) error {
 		wide: map[netip.Addr]struct{}{}, ips: map[netip.Addr]struct{}{}}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
 		// 撤销名单取自签名器交来的那组对象（入库时已随证明验过，这里再验一次）。
-		// 网关自己的 enrollments 表没有“已撤销”状态：不看这份名单，被撤销的设备会继续通过设备鉴权、继续被发现。
+		// 入网表里的“已撤销”是收到名单时顺带记下的，以名单为准：不看名单，被撤销的设备会继续通过设备鉴权、继续被发现。
 		revID, revFP := map[string]struct{}{}, map[string]struct{}{}
-		var rawRev []byte
-		if e := tx.QueryRowContext(ctx, `select revocation from state_bundle where id = 1`).Scan(&rawRev); e != nil && !errors.Is(e, sql.ErrNoRows) {
+		var rawRev, rawMem []byte
+		if e := tx.QueryRowContext(ctx, `select revocation, membership from state_bundle where id = 1`).Scan(&rawRev, &rawMem); e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
+		}
+		// 成员快照登记的绑定摘要：续证后、签名器推来新快照之前，各端仍按旧快照核对，
+		// 这期间下发旧的一份；新快照到了再换新的（T19）。没有快照时下发当前一份。
+		memberDigest := map[string][]byte{}
+		var mem core.MembershipSnapshot
+		if rawMem != nil && core.Verify(rawMem, s.trust.NetworkID, s.trust.Resolver(), &mem) == nil {
+			for _, m := range mem.Members {
+				memberDigest[m.DeviceID] = m.BindingDigest
+			}
 		}
 		if rawRev != nil {
 			var rev core.RevocationState
@@ -199,22 +209,30 @@ func (s *Service) Refresh(ctx context.Context) error {
 				revFP[fp] = struct{}{}
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `select binding, name, name_obj, updated_at from enrollments where state = 'issued'`)
+		rows, err := tx.QueryContext(ctx, `select binding, cert_pem, prev_binding, prev_cert, state, name, name_obj, updated_at from enrollments where state in ('issued','revoked')`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var raw, nameObj []byte
-			var name string
+			var raw, prev, nameObj []byte
+			var cert, prevCert sql.NullString
+			var name, state string
 			var issuedAt int64
-			if err := rows.Scan(&raw, &name, &nameObj, &issuedAt); err != nil {
+			if err := rows.Scan(&raw, &cert, &prev, &prevCert, &state, &name, &nameObj, &issuedAt); err != nil {
 				return err
 			}
 			var b core.DeviceBinding
 			// 入库时验过一次；这里再验，库文件被改动的绑定不会进入视图。
 			if err := core.Verify(raw, s.trust.NetworkID, s.trust.Resolver(), &b); err != nil {
 				continue
+			}
+			if want := memberDigest[b.DeviceID]; prev != nil && want != nil {
+				var pb core.DeviceBinding
+				if d := core.Digest(prev); bytes.Equal(d[:], want) && core.Verify(prev, s.trust.NetworkID, s.trust.Resolver(), &pb) == nil &&
+					pb.DeviceID == b.DeviceID && bytes.Equal(pb.AuthPublicKey, b.AuthPublicKey) {
+					raw, cert, b = prev, prevCert, pb
+				}
 			}
 			if identity.CheckBinding(s.trust.NetworkID, s.trust.Prefix(), b) != nil || s.now().Unix() >= b.NotAfter {
 				continue
@@ -223,7 +241,8 @@ func (s *Service) Refresh(ctx context.Context) error {
 			if err != nil {
 				continue
 			}
-			m := &member{deviceID: b.DeviceID, ip: ip, authKey: b.AuthPublicKey, auditKey: b.AuditPublicKey, binding: raw, name: name, certFP: b.CertFingerprint, notAfter: b.NotAfter, issuedAt: issuedAt}
+			m := &member{deviceID: b.DeviceID, ip: ip, authKey: b.AuthPublicKey, auditKey: b.AuditPublicKey, binding: raw, cert: cert.String,
+				name: name, certFP: b.CertFingerprint, notAfter: b.NotAfter, issuedAt: issuedAt}
 			// 显示名对象同样重新验签；验不过的不下发（端点会显示地址而不是一个没人担保的名字）。
 			var dn core.DeviceName
 			if nameObj != nil && core.Verify(nameObj, s.trust.NetworkID, s.trust.Resolver(), &dn) == nil && dn.DeviceID == b.DeviceID && dn.NameVersion >= b.NameVersion {
@@ -231,7 +250,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 			}
 			_, r1 := revID[b.DeviceID]
 			_, r2 := revFP[b.CertFingerprint]
-			if r1 || r2 {
+			if r1 || r2 || state == string(enroll.StateRevoked) {
 				m.revoked = true
 				v.revoked[string(core.KeyID(core.PurposeDeviceAuth, b.AuthPublicKey))] = m
 				continue
@@ -369,6 +388,11 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		}
 		return resp, who.deviceID, nil
 	}
+	// 本机自己的绑定、证书与显示名：续证后由此领到新证书（T19），本机名取签名的名称对象（UX-01）。
+	resp.SelfBinding, resp.SelfCert = who.binding, who.cert
+	if who.nameObj != nil {
+		resp.Names = append(resp.Names, who.nameObj)
+	}
 	dir := s.directory.Load()
 	var visible []string
 	for _, m := range v.byID {
@@ -451,7 +475,11 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) error {
 			on conflict(id) do update set sequence=excluded.sequence, issued_at=excluded.issued_at, proof=excluded.proof,
 			policy=excluded.policy, membership=excluded.membership, revocation=excluded.revocation`,
 			st.Proof.Sequence, st.Proof.IssuedAt, b.Proof, b.Policy, b.Membership, b.Revocation)
-		return e
+		if e != nil {
+			return e
+		}
+		// 名单上的设备在入网表里记为已撤销：名称释放给新设备，地址不回收（ADR 0019）。
+		return enroll.MarkRevoked(ctx, tx, s.trust, s.now(), st.Revocation.RevokedDeviceIDs, st.Revocation.RevokedCertFingerprints)
 	})
 	if err != nil {
 		return err

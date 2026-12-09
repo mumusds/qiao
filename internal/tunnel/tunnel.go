@@ -1,14 +1,17 @@
 package tunnel
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
@@ -58,7 +61,8 @@ type Tunnel struct {
 	gate *gate
 	base renderInput
 
-	certs atomic.Pointer[map[netip.Addr]string]
+	// certs：每个对端此刻接受的隧道证书指纹（续证的重叠窗口内新旧两张都接受，T19）。
+	certs atomic.Pointer[map[netip.Addr][]string]
 
 	mu      sync.Mutex
 	lastRaw string // 最近一次交给上游的配置；相同就不重载
@@ -226,14 +230,46 @@ func (t *Tunnel) IsOpen(inbound bool, r Rule) bool {
 	return ok
 }
 
-// SetPeerCerts 给出每个对端当前有效的隧道证书指纹（来自已验证的设备绑定）。
-// Path 发现某个会话出示的证书不是登记的那一张时拆除会话（差距 G3；ID-01、CRY-02）。
-func (t *Tunnel) SetPeerCerts(fp map[netip.Addr]string) {
-	m := make(map[netip.Addr]string, len(fp))
+// SetPeerCerts 给出每个对端此刻接受的隧道证书指纹（来自已验证的设备绑定；续证的重叠窗口内是新旧两张）。
+// Path 发现某个会话出示的证书不在其中时拆除会话（差距 G3；ID-01、CRY-02）。
+func (t *Tunnel) SetPeerCerts(fp map[netip.Addr][]string) {
+	m := make(map[netip.Addr][]string, len(fp))
 	for k, v := range fp {
-		m[k] = v
+		m[k] = append([]string(nil), v...)
 	}
 	t.certs.Store(&m)
+}
+
+// SetCert 把本机的隧道证书换成续证后的新证书（T19），不重启数据面。新证书必须由同一根证书签发、
+// 地址与隧道公钥不变（调用方已按续证规则复核；上游在地址不同时拒绝热换）。已有会话随后由上游重新握手换上新证书。
+func (t *Tunnel) SetCert(certPEM []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	info, err := nebcert.VerifyDevice([]byte(t.base.ca), certPEM, time.Now())
+	if err != nil {
+		return fmt.Errorf("tunnel: 新证书验证失败: %w", err)
+	}
+	if info.IP != t.cfg.Self || !bytes.Equal(info.TunnelPublicKey, t.cfg.Key.Public()) {
+		return errors.New("tunnel: 新证书的地址或隧道公钥与本机不符")
+	}
+	next := t.base
+	next.cert = string(certPEM)
+	raw, err := render(next)
+	if err != nil {
+		return err
+	}
+	if raw != t.lastRaw {
+		res := t.conf.ReloadConfigString(raw)
+		switch {
+		case res.Err != nil:
+			return fmt.Errorf("tunnel: 换证书: %w", res.Err)
+		case res.Failed || res.RestartRequired:
+			return errors.New("tunnel: 上游未能热换证书，需重启 qiaod")
+		}
+		t.lastRaw = raw
+	}
+	t.base = next
+	return nil
 }
 
 // SetQueryFilter 设置网关按许可关系应答候选地址查询的判定函数（仅网关）。nil 表示全部拒绝。
@@ -274,7 +310,7 @@ func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	}
 	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
 		fp, err := h.Cert.Fingerprint()
-		if want, ok := (*certs)[peer]; !ok || err != nil || !strings.EqualFold(fp, want) {
+		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(fp, w) }) {
 			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行。
 			t.ctrl.CloseTunnel(peer, false)
 			return PathInfo{State: PathNone}

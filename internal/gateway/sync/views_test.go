@@ -49,7 +49,8 @@ func TestDirectorySwitch(t *testing.T) {
 	if !hasPeers(resp, b) || len(resp.Directory) != 1 || !contains(resp.Directory, c.raw) {
 		t.Fatalf("目录开启: 对端 %d 目录 %d", len(resp.Peers), len(resp.Directory))
 	}
-	if got := names(w, resp); got[b.id] != "推理机" || got[c.id] != "财务终端" || len(got) != 2 {
+	// 名称对象里也有本机自己的（UX-01：本机名取签名的名称对象）。
+	if got := names(w, resp); got[b.id] != "推理机" || got[c.id] != "财务终端" || got[a.id] != "开发笔记本" || len(got) != 3 {
 		t.Errorf("名称 %v", got)
 	}
 	seen := map[string]int64{}
@@ -69,12 +70,12 @@ func TestDirectorySwitch(t *testing.T) {
 	if !hasPeers(resp, b) || len(resp.Directory) != 0 || len(resp.Presence) != 1 {
 		t.Errorf("目录关闭: 对端 %d 目录 %d 在线提示 %d", len(resp.Peers), len(resp.Directory), len(resp.Presence))
 	}
-	if got := names(w, resp); len(got) != 1 || got[b.id] != "推理机" {
+	if got := names(w, resp); len(got) != 2 || got[b.id] != "推理机" {
 		t.Errorf("目录关闭后的名称 %v", got)
 	}
-	// c 与谁都没有规则：关闭后什么都看不到。
+	// c 与谁都没有规则：关闭后除了自己的名称，什么都看不到。
 	w.now = w.now.Add(time.Second)
-	if resp = w.sync(c); len(resp.Peers)+len(resp.Directory)+len(resp.Names)+len(resp.Presence) != 0 {
+	if resp = w.sync(c); len(resp.Peers)+len(resp.Directory)+len(resp.Presence) != 0 || len(names(w, resp)) != 1 || names(w, resp)[c.id] == "" {
 		t.Errorf("无关设备仍看到了别人: %+v", resp)
 	}
 }

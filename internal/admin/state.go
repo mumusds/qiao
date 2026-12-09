@@ -365,18 +365,96 @@ func (s *Signer) StateKey(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%x/%x/%x", p[:8], m[:8], r[:8]), nil
 }
 
+// catchUp 用在登记簿两轮之间出了不止一个新版本时（例如接连批准两台设备、批量续证）：按版本顺序逐个提交
+// 已提交版本之后的每一份对象。每一步仍由 Commit 核对签名、世代、父摘要与策略—成员一致，不跳过任何版本，
+// 也不放宽链条：中间缺了一份或被改过，照样拒绝。中间版本只提交、不签证明。
+func (s *Signer) catchUp(ctx context.Context) error {
+	sv := s.auth.Saved()
+	var pols, mems, revs [][]byte
+	err := s.db.View(ctx, func(tx *sql.Tx) error {
+		for _, q := range []struct {
+			sql string
+			ver uint64
+			out *[][]byte
+		}{
+			{`select raw from policies where version >= ? order by version`, sv.Versions[0], &pols},
+			{`select raw from state_objects where kind = 'membership' and version >= ? order by version`, sv.Versions[1], &mems},
+			{`select raw from state_objects where kind = 'revocation' and version >= ? order by version`, sv.Versions[2], &revs},
+		} {
+			rows, err := tx.QueryContext(ctx, q.sql, q.ver)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var raw []byte
+				if err := rows.Scan(&raw); err != nil {
+					rows.Close()
+					return err
+				}
+				*q.out = append(*q.out, raw)
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(pols) == 0 || len(mems) == 0 || len(revs) == 0 {
+		return fmt.Errorf("%w: 登记簿里找不到已提交的那一版", freshness.ErrBrokenChain)
+	}
+	// 第一份是已提交的那一版（Commit 会核对它的摘要没变）。撤销对象与另两份互不约束，先逐个追上；
+	// 策略绑定成员版本：每出一版策略，若与当前成员版本对不上，就把成员推进一版再试。
+	p, m, r := pols[0], mems[0], revs[0]
+	for _, next := range revs[1:] {
+		if err := s.auth.Commit(p, m, next); err != nil {
+			return err
+		}
+		r = next
+	}
+	j := 1
+	for _, next := range pols[1:] {
+		err := s.auth.Commit(next, m, r)
+		if errors.Is(err, freshness.ErrInconsistent) && j < len(mems) {
+			m, j = mems[j], j+1
+			err = s.auth.Commit(next, m, r)
+		}
+		if err != nil {
+			return err
+		}
+		p = next
+	}
+	if j < len(mems) {
+		return fmt.Errorf("%w: 成员版本之后没有与之对应的策略", freshness.ErrBrokenChain)
+	}
+	return nil
+}
+
 // Issue 读取登记簿里的当前状态，核验并提交，把提交序号落盘，然后签发一份全网证明。
+// 两轮之间有多个新版本时先按顺序逐个提交（catchUp）。
 // 返回可直接交给网关转发的整组对象。
 func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.Bundle, error) {
-	st, err := currentState(ctx, s.db)
-	if err != nil {
-		return nil, err
-	}
-	if st.Policy == nil || st.Membership == nil || st.Revocation == nil {
-		return nil, ErrNoState
-	}
-	if err := s.auth.Commit(st.Policy, st.Membership, st.Revocation); err != nil {
-		return nil, err
+	var st *State
+	for try := 0; ; try++ {
+		var err error
+		if st, err = currentState(ctx, s.db); err != nil {
+			return nil, err
+		}
+		if st.Policy == nil || st.Membership == nil || st.Revocation == nil {
+			return nil, ErrNoState
+		}
+		err = s.auth.Commit(st.Policy, st.Membership, st.Revocation)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, freshness.ErrBrokenChain) || try == 2 {
+			return nil, err
+		}
+		if err := s.catchUp(ctx); err != nil {
+			return nil, err
+		}
 	}
 	enc, err := cbor.Marshal(s.auth.Saved())
 	if err != nil {

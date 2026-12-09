@@ -453,6 +453,35 @@ func TestReadablePages(t *testing.T) {
 	want(t, page, "dev-a", `placeholder="按名称、组网地址或指纹开头查找"`)
 }
 
+// 证书到期提醒（T19）：横幅里的命令参数可以直接复制（分钟级阈值不写成 0h）；网关自身证书同样提醒。
+func TestCertExpiryNotices(t *testing.T) {
+	s := newSite(t)
+	now := time.Now() // 页面用真实时钟判断到期
+	s.srv.cfg.CertWarnBefore = 7 * time.Minute
+	s.srv.cfg.GatewayCertNotAfter = now.Add(3 * time.Minute).Unix()
+	s.net.devs = []gwsync.Device{
+		{DeviceID: "dev-a", Name: "soon", CertNotAfter: now.Add(5 * time.Minute).Unix()},
+		{DeviceID: "dev-c", Name: "fine", CertNotAfter: now.Add(time.Hour).Unix()},
+	}
+	op := s.user("op@x.test", auth.RoleOperator)
+	_, page, _ := op.get("/overview")
+	want(t, page, "有 1 台设备的证书在 7 分钟内到期", "qiao-admin renew --due 7m", "网关的隧道证书将于")
+	_, page, _ = op.get("/devices")
+	if n := strings.Count(page, ">即将到期<"); n != 1 {
+		t.Errorf("设备页：即将到期 %d 处，应 1 处", n)
+	}
+	s.srv.cfg.GatewayCertNotAfter = -1
+	_, page, _ = op.get("/overview")
+	want(t, page, "网关的隧道证书无效或已过期")
+	s.srv.cfg.CertWarnBefore, s.srv.cfg.GatewayCertNotAfter = 240*time.Hour, 0
+	s.net.devs = s.net.devs[1:]
+	_, page, _ = op.get("/overview")
+	want(t, page, "qiao-admin renew --due 240h")
+	if strings.Contains(page, "网关的隧道证书") {
+		t.Error("网关没有隧道证书时不该提示它的证书")
+	}
+}
+
 func TestDurationText(t *testing.T) {
 	for d, w := range map[time.Duration]string{8 * time.Hour: "8 小时", 90 * time.Minute: "1 小时 30 分钟", 45 * time.Second: "45 秒", 2 * time.Minute: "2 分钟", 0: "0 秒"} {
 		if g := control.DurationText(d); g != w {

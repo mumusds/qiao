@@ -541,6 +541,10 @@ def footer(status, now=None):
         out.append(("状态证明", "不可用：" + (status.get("proof_problem") or "尚未取得"), "bad", "本机观察"))
     if status.get("unfinished"):
         out.append(("规则下发", "未完成，相关范围保持阻断", "bad", "本机观察"))
+    me = status.get("self", {})
+    if me.get("cert_warn") and me.get("cert_not_after"):
+        # 证书快到期：续证在签发端做，本机领到后自动换上（T19）。
+        out.append(("隧道证书", "%s 到期，请联系管理员续证" % time.strftime("%m-%d %H:%M", time.localtime(me["cert_not_after"])), "warn", "本机观察"))
     return out
 
 

@@ -154,6 +154,10 @@ class ModelTest(unittest.TestCase):
         self.st["proof_problem"] = "已过期"
         self.assertEqual(model.footer(self.st)[2][2], "bad")
         self.assertEqual(model.footer(None)[0][1], "未运行")
+        # 证书快到期时多一项提醒，标明来源
+        self.st["self"]["cert_warn"], self.st["self"]["cert_not_after"] = True, NOW + 3600
+        last = model.footer(self.st)[-1]
+        self.assertEqual((last[0], last[2], last[3]), ("隧道证书", "warn", "本机观察"))
 
     def test_every_row_opens_detail(self):
         for r in self.st["outbound"] + self.st["inbound"]:

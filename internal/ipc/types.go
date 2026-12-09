@@ -36,6 +36,9 @@ type Self struct {
 	IP              string `json:"ip"`
 	Fingerprint     string `json:"fingerprint"`      // 身份（授权公钥）指纹，不随续证变化
 	CertFingerprint string `json:"cert_fingerprint"` // 当前隧道证书指纹，随续证变化
+	CertNotAfter    int64  `json:"cert_not_after"`   // 当前隧道证书的截止时间
+	// CertWarn：证书剩余有效期已不足 qiaod --cert-warn-before，界面提示联系管理员续证（T19）。
+	CertWarn bool `json:"cert_warn,omitempty"`
 }
 
 // Peer 是一台对端及到它的数据路径。不含对端的真实地址。
@@ -83,7 +86,9 @@ type Service struct {
 // Row 是两栏里的一行：授权库里的记录加上本机此刻的真实判定与显示所需的对端资料。
 type Row struct {
 	grants.Row
-	Direction       string `json:"direction"` // in：别人访问本机；out：本机访问别人
+	Direction string `json:"direction"` // in：别人访问本机；out：本机访问别人
+	// 嵌入的 Digest 在本机接口上是“卡片摘要”：申请原文摘要与对端此刻显示名一起的 SHA-256（见 cmd/qiaod 的 cardDigest）。
+	// 对端改名后它随之变化，按旧卡片给出的修订与摘要不再匹配（UX-01、T19）。
 	PeerName        string `json:"peer_name,omitempty"`
 	PeerIP          string `json:"peer_ip"`
 	PeerFingerprint string `json:"peer_fingerprint,omitempty"`

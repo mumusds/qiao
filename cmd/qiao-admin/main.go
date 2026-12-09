@@ -36,7 +36,9 @@ const usage = `用法：qiao-admin <命令> [选项]
   pending   列出网关上等待批准的入网申请
   approve   核对设备指纹后签发，并把结果交给网关
   reject    拒绝一条入网申请
-  devices   列出签发登记簿
+  devices   列出签发登记簿（第 6 列是证书到期时间）；--history 设备编号 查看它的续证与改名历史
+  renew     换发隧道证书：--device 设备编号，或 --due 240h 续所有 10 天内到期的；身份与地址不变，授权照旧
+  rename    改名：--device 设备编号 --name 新名称；旧名留在历史里
   revoke    撤销一台设备：登记簿与签名的撤销状态同时更新，由状态签名器随下一份证明发布
   gateway-cert  为网关的隧道公钥签发证书（--pub 文件 --out 文件）
   policy        签署并发布策略（--file 规则文件）；不带 --file 时显示当前策略
@@ -89,8 +91,9 @@ func main() {
 	case "approve":
 		id := fs.String("id", "", "入网申请编号")
 		fp := fs.String("fingerprint", "", "设备屏幕上显示的完整指纹")
+		life := fs.Duration("cert-lifetime", admin.DefaultCertLifetime, "设备证书的有效期（不超过 90 天）")
 		fs.Parse(args)
-		err = cmdApprove(ctx, c, *id, *fp)
+		err = cmdApprove(ctx, c, *id, *fp, *life)
 	case "reject":
 		id := fs.String("id", "", "入网申请编号")
 		reason := fs.String("reason", "", "原因（会显示给申请设备）")
@@ -102,14 +105,13 @@ func main() {
 			return gw.Reject(ctx, a, control.RejectPayload{EnrollmentID: *id, Reason: *reason})
 		})
 	case "devices":
+		history := fs.String("history", "", "设备编号：列出它的续证与改名历史")
 		fs.Parse(args)
-		err = withAdmin(ctx, c, func(a *admin.Admin) error {
-			ds, err := a.Devices(ctx)
-			for _, d := range ds {
-				fmt.Printf("%s\t%s\t%s\t%s\t%s\n", d.DeviceID, d.VirtualIP, d.State, d.Name, d.Fingerprint)
-			}
-			return err
-		})
+		err = cmdDevices(ctx, c, *history)
+	case "renew":
+		err = cmdRenew(ctx, c, fs, args)
+	case "rename":
+		err = cmdRename(ctx, c, fs, args)
 	case "revoke":
 		dev := fs.String("device", "", "设备编号")
 		fs.Parse(args)
@@ -280,11 +282,15 @@ func cmdPending(ctx context.Context, c common) error {
 	})
 }
 
-func cmdApprove(ctx context.Context, c common, id, fp string) error {
+func cmdApprove(ctx context.Context, c common, id, fp string, life time.Duration) error {
 	if id == "" || fp == "" {
 		return errors.New("需要 --id 与 --fingerprint（从设备屏幕带外读到的完整指纹）")
 	}
+	if err := checkLifetime(life); err != nil {
+		return err
+	}
 	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
+		a.CertLifetime = life
 		items, err := gw.Pending(ctx, a)
 		if err != nil {
 			return err

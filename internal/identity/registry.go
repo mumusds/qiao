@@ -24,8 +24,8 @@ var (
 // Registry 是签发侧的设备登记簿，保证同一网络内同一地址至多一台活跃设备（ID-01、T04、T13）。
 // 判定与登记在同一把锁内完成，并发的两次确认只有一次成功。
 //
-// 当前为内存实现，用于确定规则与并发语义；持久化接到 internal/store 时须保持
-// “检查与写入在同一事务内，并由地址上的唯一约束兜底”。
+// 它是内存实现，只在测试里用来确定规则与并发语义。持久化的登记簿在 internal/admin，
+// 规则相同（CheckBinding、CheckRenewal），“检查与写入在同一事务内，并由地址上的唯一约束兜底”。
 type Registry struct {
 	network string
 	prefix  netip.Prefix
@@ -107,11 +107,23 @@ func (r *Registry) Renew(b core.DeviceBinding) error {
 	if !ok {
 		return ErrUnknownDevice
 	}
-	if b.VirtualIP != cur.VirtualIP || b.BindingVersion <= cur.BindingVersion ||
-		!bytes.Equal(b.TunnelPublicKey, cur.TunnelPublicKey) || !bytes.Equal(b.AuthPublicKey, cur.AuthPublicKey) || !bytes.Equal(b.AuditPublicKey, cur.AuditPublicKey) {
-		return ErrNotRenewal
+	if err := CheckRenewal(cur, b); err != nil {
+		return err
 	}
 	r.active[b.DeviceID] = b
+	return nil
+}
+
+// CheckRenewal 判定 next 是不是 cur 的续证（T19、ADR 0019）：同一网络、同一 device_id、同三把公钥、同一地址，
+// 绑定版本更高，名称版本不回退。证书指纹与有效期可以变，其余一律不许变。
+// 签发端、网关、端点用同一条规则：任何一处都不接受“借续证换掉密钥或地址”。
+func CheckRenewal(cur, next core.DeviceBinding) error {
+	if next.NetworkID != cur.NetworkID || next.DeviceID != cur.DeviceID || next.VirtualIP != cur.VirtualIP ||
+		next.BindingVersion <= cur.BindingVersion || next.NameVersion < cur.NameVersion ||
+		!bytes.Equal(next.TunnelPublicKey, cur.TunnelPublicKey) || !bytes.Equal(next.AuthPublicKey, cur.AuthPublicKey) ||
+		!bytes.Equal(next.AuditPublicKey, cur.AuditPublicKey) {
+		return ErrNotRenewal
+	}
 	return nil
 }
 

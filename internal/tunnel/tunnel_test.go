@@ -551,3 +551,106 @@ func TestCipherMismatchFails(t *testing.T) {
 		t.Fatal("网关一侧残留了套件不一致节点的半开会话")
 	}
 }
+
+// reissue 用同一把隧道密钥、同一地址再签一张证书（续证）。
+func (c *loopCA) reissue(id, ip string, k *keystore.TunnelKey, start time.Time) []byte {
+	ca, _ := nebcert.ParseCA(c.pem)
+	crt, err := nebcert.Issue(ca, c.sign, nebcert.Request{DeviceID: id, VirtualIP: netip.MustParseAddr(ip), TunnelPublicKey: k.Public(), NotBefore: start, NotAfter: start.Add(2 * time.Hour)})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	p, _ := crt.MarshalPEM()
+	return p
+}
+
+func (c *loopCA) fp(crt []byte) string {
+	info, err := nebcert.VerifyDevice(c.pem, crt, time.Now())
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return info.Fingerprint
+}
+
+// 续证热换（T19）：A 换上同钥同址的新证书，不重启数据面；B 在重叠窗口内新旧都接受，会话重新握手换上新证书，
+// 流量不断；窗口结束后只认新证书。地址或密钥不同的证书不能热换。
+func TestSetCertRenewal(t *testing.T) {
+	ca := newLoopCA(t)
+	gk, gcrt := ca.issue("gateway", "10.77.0.1")
+	gwAddr := freePort(t)
+	g, err := Start(Config{Gateway: true, CAPEM: ca.pem, CertPEM: gcrt, Key: gk, Self: netip.MustParseAddr("10.77.0.1"), Overlay: overlayNet, Listen: gwAddr, Relay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Stop)
+	ak, acrt := ca.issue("dev-a", "10.77.0.2")
+	ap := newPipeTun()
+	atn, err := Start(Config{CAPEM: ca.pem, CertPEM: acrt, Key: ak, Self: netip.MustParseAddr("10.77.0.2"), Overlay: overlayNet,
+		Listen: freePort(t), GatewayUnderlay: gwAddr.String(), TunName: "qiaotest", Tun: ap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(atn.Stop)
+	a := &node{tun: atn, pipe: ap, ip: netip.MustParseAddr("10.77.0.2")}
+	b := startEndpoint(t, ca, "dev-b", "10.77.0.3", gwAddr)
+	g.SetQueryFilter(func(q, target netip.Addr) bool { return q != target })
+	if err := a.tun.SetRules([]netip.Addr{b.ip}, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}}, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.tun.SetRules([]netip.Addr{a.ip}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000}}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000}}); err != nil {
+		t.Fatal(err)
+	}
+	oldFP := ca.fp(acrt)
+	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {oldFP}})
+	ping := func(what string) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, what)
+			if recv(b.pipe, 300*time.Millisecond) == what {
+				b.pipe.toTunnel <- udpPacket(b.ip, a.ip, 5000, what)
+				if recv(a.pipe, 300*time.Millisecond) == what {
+					return
+				}
+			}
+		}
+		t.Fatalf("%s：流量未双向送达", what)
+	}
+	ping("before")
+
+	// 地址或密钥不对的证书不能热换。
+	_, other := ca.issue("dev-a", "10.77.0.2")
+	if err := a.tun.SetCert(other); err == nil {
+		t.Error("换了隧道公钥的证书被热换上了")
+	}
+	if err := a.tun.SetCert(ca.reissue("dev-a", "10.77.0.9", ak, time.Now().Add(-time.Minute))); err == nil {
+		t.Error("换了地址的证书被热换上了")
+	}
+
+	newCrt := ca.reissue("dev-a", "10.77.0.2", ak, time.Now().Add(-30*time.Second))
+	newFP := ca.fp(newCrt)
+	if newFP == oldFP {
+		t.Fatal("新证书与旧证书相同")
+	}
+	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {newFP, oldFP}}) // 重叠窗口
+	if err := a.tun.SetCert(newCrt); err != nil {
+		t.Fatal(err)
+	}
+	// 有流量时上游发现本机证书已换，重新握手；B 看到的会话证书变成新的。
+	deadline := time.Now().Add(20 * time.Second)
+	seen := ""
+	for time.Now().Before(deadline) && seen != newFP {
+		ping("during")
+		if h := b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false); h != nil {
+			seen, _ = h.Cert.Fingerprint()
+		}
+	}
+	if seen != newFP {
+		t.Fatalf("B 看到的 A 证书仍是 %s", seen)
+	}
+	// 窗口结束：只认新证书，会话保留。
+	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {newFP}})
+	if p := b.tun.Path(a.ip); p.State == PathNone {
+		t.Fatal("只认新证书后会话被拆了")
+	}
+	ping("after")
+}

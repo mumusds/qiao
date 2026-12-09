@@ -37,6 +37,8 @@ var (
 const (
 	CALifetime          = 10 * 365 * 24 * time.Hour
 	DefaultCertLifetime = 30 * 24 * time.Hour
+	// MinCertLifetime 是设备证书有效期的下限：起点向前留 1 分钟容忍时钟偏差，更短的证书签出来就已过期或只剩几秒。
+	MinCertLifetime = 2 * time.Minute
 )
 
 const (
@@ -66,7 +68,7 @@ create table used_keys(pubkey blob primary key, device_id text not null) strict;
 `}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}, {Version: 4, SQL: `
 -- 显示名对象（core.DeviceName，签发密钥签署）。早先登记的设备在下次批准重试或改名时补签。
 alter table devices add column name_obj blob;
-`}}
+`}, {Version: 5, SQL: migrationsV5}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {
@@ -75,7 +77,7 @@ type Admin struct {
 	policy *keystore.Key
 	db     *store.DB
 	now    func() time.Time
-	// CertLifetime 是签发的设备证书有效期；只能短于 nebcert.MaxDeviceCertLifetime。
+	// CertLifetime 是签发的设备证书有效期，在 MinCertLifetime 与 nebcert.MaxDeviceCertLifetime 之间；为 0 时取默认值。
 	CertLifetime time.Duration
 	// DefaultOpen：这个网络从未签过策略时，首次签状态签入默认规则“任意设备之间都可以申请”（ADR 0016）。
 	// 放不放行仍由目的设备的所有者决定。取自状态目录里的 default-policy 文件；没有该文件时为真。
@@ -339,31 +341,13 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 		}
 		deviceID := "dev-" + hex.EncodeToString(idRaw)
 		now := a.now()
-		life := a.CertLifetime
-		if life <= 0 || life > nebcert.MaxDeviceCertLifetime {
-			life = DefaultCertLifetime
-		}
-		ca, err := nebcert.ParseCA([]byte(a.Trust.CACertPEM))
-		if err != nil {
-			return err
-		}
-		start := now.Add(-time.Minute).Truncate(time.Second)
-		c, err := nebcert.Issue(ca, a.issuer.Sign, nebcert.Request{DeviceID: deviceID, VirtualIP: netip.MustParseAddr(rv.CandidateIP),
-			TunnelPublicKey: req.TunnelPublicKey, NotBefore: start, NotAfter: start.Add(life)})
-		if err != nil {
-			return err
-		}
-		pem, err := c.MarshalPEM()
-		if err != nil {
-			return err
-		}
-		fp, err := c.Fingerprint()
-		if err != nil {
-			return err
-		}
 		b := core.DeviceBinding{NetworkID: a.Trust.NetworkID, DeviceID: deviceID, VirtualIP: rv.CandidateIP,
 			TunnelPublicKey: req.TunnelPublicKey, AuthPublicKey: req.AuthPublicKey, AuditPublicKey: req.AuditPublicKey,
-			CertFingerprint: fp, BindingVersion: 1, NameVersion: 1, NotBefore: c.NotBefore().Unix(), NotAfter: c.NotAfter().Unix()}
+			BindingVersion: 1, NameVersion: 1}
+		pem, err := a.issueCert(&b)
+		if err != nil {
+			return err
+		}
 		if err := identity.CheckBinding(a.Trust.NetworkID, a.Trust.Prefix(), b); err != nil {
 			return err
 		}
@@ -394,6 +378,41 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 	return out, err
 }
 
+// issueCert 为绑定 b 签一张隧道证书（设备编号、地址、隧道公钥取自 b），有效期从现在起算，
+// 并把证书指纹与有效期填回 b。
+func (a *Admin) issueCert(b *core.DeviceBinding) ([]byte, error) {
+	life := a.CertLifetime
+	if life <= 0 {
+		life = DefaultCertLifetime
+	}
+	if life < MinCertLifetime || life > nebcert.MaxDeviceCertLifetime {
+		return nil, fmt.Errorf("admin: 证书有效期 %s 不在 %s 与 %s 之间", life, MinCertLifetime, nebcert.MaxDeviceCertLifetime)
+	}
+	ca, err := nebcert.ParseCA([]byte(a.Trust.CACertPEM))
+	if err != nil {
+		return nil, err
+	}
+	ip, err := netip.ParseAddr(b.VirtualIP)
+	if err != nil {
+		return nil, err
+	}
+	start := a.now().Add(-time.Minute).Truncate(time.Second)
+	c, err := nebcert.Issue(ca, a.issuer.Sign, nebcert.Request{DeviceID: b.DeviceID, VirtualIP: ip,
+		TunnelPublicKey: b.TunnelPublicKey, NotBefore: start, NotAfter: start.Add(life)})
+	if err != nil {
+		return nil, err
+	}
+	pem, err := c.MarshalPEM()
+	if err != nil {
+		return nil, err
+	}
+	if b.CertFingerprint, err = c.Fingerprint(); err != nil {
+		return nil, err
+	}
+	b.NotBefore, b.NotAfter = c.NotBefore().Unix(), c.NotAfter().Unix()
+	return pem, nil
+}
+
 // Revoke 撤销一台活跃设备并释放地址。它的 device_id 与公钥留在已用集合里。
 // 撤销状态、成员快照与策略在同一事务里重签；由状态签名器随下一份证明下发。
 func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
@@ -413,24 +432,31 @@ func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
 // Device 是登记簿里的一行。
 type Device struct {
 	DeviceID, VirtualIP, Name, State, Fingerprint string
+	// NotAfter 是当前证书的截止时间；BindingVersion 每续证一次加一。取自登记簿里验过签的绑定。
+	NotAfter       time.Time
+	BindingVersion uint64
 }
 
 // Devices 列出登记簿。
 func (a *Admin) Devices(ctx context.Context) ([]Device, error) {
 	var out []Device
 	err := a.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `select device_id, virtual_ip, name, state, auth_key from devices order by created_at, device_id`)
+		rows, err := tx.QueryContext(ctx, `select device_id, virtual_ip, name, state, auth_key, binding from devices order by created_at, device_id`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var d Device
-			var key []byte
-			if err := rows.Scan(&d.DeviceID, &d.VirtualIP, &d.Name, &d.State, &key); err != nil {
+			var key, raw []byte
+			if err := rows.Scan(&d.DeviceID, &d.VirtualIP, &d.Name, &d.State, &key, &raw); err != nil {
 				return err
 			}
 			d.Fingerprint = core.KeyFingerprint(key)
+			var b core.DeviceBinding
+			if core.Verify(raw, a.Trust.NetworkID, a.Trust.Resolver(), &b) == nil {
+				d.NotAfter, d.BindingVersion = time.Unix(b.NotAfter, 0), b.BindingVersion
+			}
 			out = append(out, d)
 		}
 		return rows.Err()

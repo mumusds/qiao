@@ -34,6 +34,9 @@ const (
 	PathAdminPending = "/v1/admin/enroll/pending"
 	PathAdminIssue   = "/v1/admin/enroll/issue"
 	PathAdminReject  = "/v1/admin/enroll/reject"
+	// 续证与改名（T19、ADR 0019）：签发端签好的新绑定与证书、新的显示名对象交给网关。
+	PathAdminRenew = "/v1/admin/devices/renew"
+	PathAdminName  = "/v1/admin/devices/name"
 
 	PathAdminPolicy = "/v1/admin/policy/publish"
 	// 网站提交的策略草稿：管理端拉取、处理（GW-03）。
@@ -51,6 +54,8 @@ const (
 	ActionPending      = "enroll.pending"
 	ActionIssue        = "enroll.issue"
 	ActionReject       = "enroll.reject"
+	ActionRenew        = "device.renew"
+	ActionName         = "device.name"
 
 	MaxBody = 128 << 10
 )
@@ -95,6 +100,17 @@ type IssuePayload struct {
 	CertPEM      string `json:"cert_pem"`
 	// Name 是签发密钥签署的显示名对象（core.DeviceName）。网关验签后保存并随同步下发。
 	Name []byte `json:"name,omitempty"`
+}
+
+// RenewPayload 是续证的正文：签发端为同一设备签的新绑定与新证书。
+type RenewPayload struct {
+	Binding []byte `json:"binding"`
+	CertPEM string `json:"cert_pem"`
+}
+
+// NamePayload 是改名的正文：签发密钥签署的新显示名对象（core.DeviceName）。
+type NamePayload struct {
+	Name []byte `json:"name"`
 }
 
 type RejectPayload struct {
@@ -169,6 +185,10 @@ type SyncResponse struct {
 	Directory [][]byte   `json:"directory,omitempty"`
 	Names     [][]byte   `json:"names,omitempty"`
 	Presence  []Presence `json:"presence,omitempty"`
+	// SelfBinding、SelfCert 是请求设备自己的绑定与隧道证书，取成员快照登记的那一份（T19）。
+	// 端点按续证规则复核（同编号、同三把公钥、同地址、版本更高、根证书验过）才换上，验不过不采用。
+	SelfBinding []byte `json:"self_binding,omitempty"`
+	SelfCert    string `json:"self_cert,omitempty"`
 }
 
 // DraftRule 是策略草稿里的一条规则，与 qiao-admin policy 读取的策略文件同一格式。
@@ -460,6 +480,16 @@ func (c *Client) Issue(ctx context.Context, s Signer, p IssuePayload) error {
 }
 
 // Reject 拒绝一条申请。
+// Renew 把续证结果交给网关。
+func (c *Client) Renew(ctx context.Context, s Signer, p RenewPayload) error {
+	return c.admin(ctx, s, PathAdminRenew, ActionRenew, p, nil)
+}
+
+// Rename 把新的显示名对象交给网关。
+func (c *Client) Rename(ctx context.Context, s Signer, p NamePayload) error {
+	return c.admin(ctx, s, PathAdminName, ActionName, p, nil)
+}
+
 func (c *Client) Reject(ctx context.Context, s Signer, p RejectPayload) error {
 	return c.admin(ctx, s, PathAdminReject, ActionReject, p, nil)
 }

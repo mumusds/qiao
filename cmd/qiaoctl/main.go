@@ -86,6 +86,7 @@ func main() {
 		}
 	case "doctor":
 		meshOnly := fs.String("mesh-only", "", "声明仅组网可达的本机 TCP 端口，逗号分隔；它们在其他接口也可达时自检不通过")
+		warn := fs.Duration("cert-warn-before", doctor.DefaultCertWarnBefore, "隧道证书剩余有效期不足这么久时提示续证")
 		fs.Parse(os.Args[2:])
 		var ports []uint16
 		for _, f := range strings.Split(*meshOnly, ",") {
@@ -98,7 +99,7 @@ func main() {
 			}
 			ports = append(ports, uint16(p))
 		}
-		r := doctor.Run(context.Background(), doctor.Options{Dir: *dir, Socket: *socket, Tun: *tun, Now: time.Now(), MeshOnly: ports})
+		r := doctor.Run(context.Background(), doctor.Options{Dir: *dir, Socket: *socket, Tun: *tun, Now: time.Now(), MeshOnly: ports, CertWarnBefore: *warn})
 		if *asJSON {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")

@@ -3,6 +3,9 @@
 <h1>总览</h1>
 <p class="sub">{{.Site}} 的当前状态。数字旁的标签说明它来自谁。</p>
 {{if not .Mail.Healthy}}<div class="note bad">邮件投递故障：{{.MailClass}}。新的登录可能收不到验证码；已建立的组网连接不受影响。</div>{{end}}
+{{if .CertDue}}<div class="note warn"><b>有 {{.CertDue}} 台设备的证书在 {{.WarnText}}内到期。</b>在签发端运行 <code>qiao-admin renew --due {{.WarnFlag}}</code> 续证；身份与地址不变，连接不中断。</div>{{end}}
+{{if .GatewayBad}}<div class="note bad"><b>网关的隧道证书无效或已过期。</b>设备之间经网关的发现与中继不可用。在签发端运行 <code>qiao-admin gateway-cert</code> 重新签发，换上后重启 qiao-gateway。</div>
+{{else if .GatewaySoon}}<div class="note warn"><b>网关的隧道证书将于 {{ts .GatewayCert}} 到期。</b>在签发端运行 <code>qiao-admin gateway-cert</code> 换发，换上后重启 qiao-gateway。</div>{{end}}
 {{if .Failed}}<div class="note bad"><b>有 {{.Failed}} 台设备签名报告当前策略应用失败。</b>该设备已自行阻断相关访问，详见<a href="/policy">访问策略</a>。</div>{{end}}
 <div class="grid">
 <a class="card stat" href="/devices"><span>已入网设备</span><b>{{.Devices}}</b>

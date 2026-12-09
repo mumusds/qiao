@@ -55,6 +55,11 @@ type daemon struct {
 	ack        []byte // 待随下次同步上交的策略应用确认
 	ackFor     string // ack 对应的“版本/结果”，避免重复签
 	ackSent    string
+	// peerCert：各对端上次见到的证书（指纹、绑定版本、地址）；overlap：续证后仍接受的旧证书及截止时间（T19）。
+	peerCert map[string]certSeen
+	overlap  map[string]certSeen
+	// renewSyncs：本机已领到续证后的新证书、尚未换上时，此后成功同步的轮数（满 renewWait 轮才换，等对端得知新指纹）。
+	renewSyncs int
 
 	msgs     chan peerMsg
 	synced   chan error
@@ -63,6 +68,16 @@ type daemon struct {
 	sendBusy bool
 	sendMore bool
 }
+
+type certSeen struct {
+	fp    string
+	ver   uint64
+	ip    netip.Addr
+	until time.Time
+}
+
+// renewWait 是领到新证书之后再等几轮成功同步才换上：对端同步周期相同，两轮后大都已得知新指纹（T19）。
+const renewWait = 2
 
 type peerMsg struct {
 	from netip.Addr
@@ -173,11 +188,27 @@ func (d *daemon) recompute(ctx context.Context) {
 	}
 	var kb strings.Builder
 	peers := make([]netip.Addr, 0, len(d.loaded.Peers))
-	certs := map[netip.Addr]string{}
+	certs := map[netip.Addr][]string{}
 	for _, p := range d.loaded.Peers {
 		peers = append(peers, p.IP)
-		certs[p.IP] = p.CertFingerprint
-		fmt.Fprintf(&kb, "p %s %s\n", p.IP, p.CertFingerprint)
+		certs[p.IP] = []string{p.CertFingerprint}
+		// 续证的重叠窗口（T19、规格 L339）：同一台设备、同一地址、绑定版本更高时，旧证书在 --cert-overlap 内仍接受，
+		// 对端换证书时已有会话不断。窗口过了，出示旧证书的会话由 Path 拆除。
+		ver := w.Peers[p.DeviceID].BindingVersion
+		if old, ok := d.peerCert[p.DeviceID]; ok && old.fp != p.CertFingerprint {
+			if ver > old.ver && old.ip == p.IP {
+				d.overlap[p.DeviceID] = certSeen{fp: old.fp, ip: p.IP, until: now.Add(d.o.certOverlap)}
+			} else {
+				delete(d.overlap, p.DeviceID)
+			}
+		}
+		d.peerCert[p.DeviceID] = certSeen{fp: p.CertFingerprint, ver: ver, ip: p.IP}
+		if o, ok := d.overlap[p.DeviceID]; ok && o.ip == p.IP && now.Before(o.until) {
+			certs[p.IP] = append(certs[p.IP], o.fp)
+		} else {
+			delete(d.overlap, p.DeviceID)
+		}
+		fmt.Fprintf(&kb, "p %s %s\n", p.IP, strings.Join(certs[p.IP], ","))
 	}
 	for _, e := range in {
 		fmt.Fprintf(&kb, "i %s %s %d\n", e.PeerIP, e.Proto, e.Port)
@@ -394,6 +425,9 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 		d.syncFails = 0
 		d.startAudit(ctx) // 网关可达：把攒下的审计批次传上去
 	}
+	if err == nil {
+		d.renewCert()
+	}
 	d.reload()
 	d.recompute(ctx)
 	d.makeAck()
@@ -401,6 +435,30 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 		d.startSync(ctx) // 新版本的应用结果尽快交给网关（GW-03），不等下一个周期
 	}
 	d.probe(ctx)
+}
+
+// renewCert 在本机领到续证后的新证书（同步时已按续证规则复核并落盘）之后，再等 renewWait 轮成功同步，
+// 把隧道证书热换成新的（T19）。等这几轮是为了让对端先得知新指纹：它们在重叠窗口内新旧都接受。
+func (d *daemon) renewCert() {
+	en, err := endpoint.LoadEnrolled(d.o.dir, time.Now())
+	if err != nil || en.Binding.BindingVersion <= d.en.Binding.BindingVersion {
+		d.renewSyncs = 0
+		return
+	}
+	d.renewSyncs++
+	if d.renewSyncs == 1 {
+		d.log.Info("已领到续证后的新证书，等对端得知新指纹后换上", "binding_version", en.Binding.BindingVersion, "cert", en.Binding.CertFingerprint)
+	}
+	if d.renewSyncs <= renewWait {
+		return
+	}
+	if err := d.tn.SetCert(en.CertPEM); err != nil {
+		d.log.Error("换上续证后的新证书失败，继续用原证书", "error", err)
+		return
+	}
+	d.en, d.renewSyncs = en, 0
+	d.log.Info("隧道证书已换成续证后的新证书", "binding_version", en.Binding.BindingVersion, "cert", en.Binding.CertFingerprint,
+		"not_after", time.Unix(en.Binding.NotAfter, 0).Format(time.RFC3339))
 }
 
 // startAudit 封批并上传审计事件（AUD-01、AUD-03）。不占主循环；同一时刻只跑一轮。

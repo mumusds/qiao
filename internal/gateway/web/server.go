@@ -73,6 +73,10 @@ type Config struct {
 	Log              *slog.Logger
 	// MinResponse 是登录接口的响应时间下限，用来盖住“是否真的发了信”造成的时间差。
 	MinResponse time.Duration
+	// CertWarnBefore：证书剩余有效期不足这么久时提示续证（devices.cert_warn_before）。
+	// GatewayCertNotAfter 是网关自己隧道证书的截止时间（Unix 秒）；0 表示还没有证书，-1 表示证书验不过。
+	CertWarnBefore      time.Duration
+	GatewayCertNotAfter int64
 }
 
 // Server 是后台网站。

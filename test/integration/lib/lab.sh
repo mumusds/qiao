@@ -18,6 +18,7 @@ PIDS=()
 FAILS=0
 SYNC_INTERVAL="${SYNC_INTERVAL:-3s}"
 SIGNER_ARGS=(${SIGNER_ARGS:-})
+APPROVE_ARGS=(${APPROVE_ARGS:-})   # 批准入网时的附加参数，如 --cert-lifetime 6m
 say() { echo "$*" | tee -a "$LOG"; }
 ok() { say "  通过  $*"; }
 bad() { say "  未通过 $*"; FAILS=$((FAILS + 1)); }
@@ -68,13 +69,13 @@ lab_setup() {
   "${GWI[@]}" --tunnel-cert "$W/gw.crt" >"$W/gwi2.out"
   start_gw
 }
-enroll() { # 节点
-  local n="$1" ns="${NSOF[$1]}" d="$W/$1"
+enroll() { # 节点 [名称]
+  local n="$1" ns="${NSOF[$1]}" d="$W/$1" name="${2:-node-$1}"
   in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$d.invite" >/dev/null
   local inst=(in_ns "$ns" "$BIN/qiao-install" client --dir "$d" --unlock-file "$W/unlock")
-  [ "$(rc "${inst[@]}" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$d.invite" --name "node-$n")" = 3 ] || { bad "$n 提交申请"; cat "$W/last.out"; }
+  [ "$(rc "${inst[@]}" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$d.invite" --name "$name")" = 3 ] || { bad "$n 提交申请"; cat "$W/last.out"; }
   local st; st="$(ctl "$n" status --json || true)"
-  "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$st" | jget enrollment_id)" --fingerprint "$(echo "$st" | jget fingerprint)" >/dev/null
+  "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$st" | jget enrollment_id)" --fingerprint "$(echo "$st" | jget fingerprint)" "${APPROVE_ARGS[@]}" >/dev/null
   [ "$(rc "${inst[@]}")" = 0 ] || { bad "$n 领取身份"; cat "$W/last.out"; }
   st="$(ctl "$n" status --json)"
   DEV[$n]="$(echo "$st" | jget device_id)"; VIP[$n]="$(echo "$st" | jget virtual_ip)"

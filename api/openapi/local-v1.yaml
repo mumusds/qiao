@@ -117,7 +117,7 @@ components:
         port: {type: integer, minimum: 0, maximum: 65535, description: "tcp、udp 时为 1～65535"}
         seconds: {type: integer, minimum: 0, description: "时长：3600、28800、86400；0 = 永久（直到撤回）"}
         expect_revision: {type: integer}
-        expect_digest: {type: string, description: 申请原文的 SHA-256，十六进制}
+        expect_digest: {type: string, description: "Row.digest：卡片摘要（申请原文摘要与对端此刻显示名一起的 SHA-256，十六进制；ADR 0019）"}
     Service:
       type: object
       required: [state, at]
@@ -132,6 +132,8 @@ components:
         ip: {type: string}
         fingerprint: {type: string, description: 身份（授权公钥）指纹，不随续证变化}
         cert_fingerprint: {type: string, description: 当前隧道证书指纹，随续证变化}
+        cert_not_after: {type: integer, description: 当前隧道证书的截止时间（Unix 秒）}
+        cert_warn: {type: boolean, description: "剩余有效期已不足 qiaod --cert-warn-before：界面提示联系管理员续证（T19）"}
     Peer:
       type: object
       properties:
@@ -151,7 +153,7 @@ components:
       properties:
         request_id: {type: string}
         revision: {type: integer}
-        digest: {type: string}
+        digest: {type: string, description: "卡片摘要：SHA-256(\"qiao-card-v1\" 0 申请原文摘要 0 对端此刻显示名)，十六进制。对端改名后随之变化，旧的 expect 不再匹配（UX-01、ADR 0019）"}
         direction: {type: string, enum: [in, out]}
         peer: {type: string, description: 对端设备编号}
         peer_name: {type: string}

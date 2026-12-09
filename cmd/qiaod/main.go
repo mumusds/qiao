@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -51,6 +52,7 @@ type options struct {
 	linksMax                     int
 	staleAfter                   time.Duration
 	drillFailFile                string
+	certOverlap, certWarn        time.Duration
 }
 
 func main() {
@@ -78,10 +80,15 @@ func main() {
 	fs.Int64Var(&o.auditMax, "audit-max-bytes", grants.DefaultAuditMaxBytes, "本机审计队列的字节上限；满了以后在日志传到网关之前拒绝新建申请与批准，已生效的授权、拒绝与撤回不受影响（AUD-04）。0 = 不限")
 	fs.DurationVar(&o.auditKeep, "audit-keep", grants.DefaultAuditKeep, "网关已确认的审计批次在本机再保留多久（AUD-04）")
 	fs.IntVar(&o.linksMax, "connections-max", grants.DefaultLinksMax, "本机连接日志保留的条数；写满后覆盖最旧的，不影响业务（勘误 D2）")
+	fs.DurationVar(&o.certOverlap, "cert-overlap", 10*time.Minute, "对端续证换了隧道证书后，旧证书再接受多久（T19；规格 L339 的有限重叠窗口）")
+	fs.DurationVar(&o.certWarn, "cert-warn-before", 240*time.Hour, "本机隧道证书剩余有效期不足这么久时，状态里提示续证（T19）")
 	fs.Parse(os.Args[1:])
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if o.staleAfter <= 0 {
 		o.staleAfter = 3 * o.syncEvery
+	}
+	if o.certOverlap <= 0 || o.certWarn <= 0 {
+		cli.Die(program, cli.ExitUsage, errors.New("--cert-overlap 与 --cert-warn-before 须大于 0"))
 	}
 	if err := run(o); err != nil {
 		cli.Die(program, cli.ExitFailed, err)
@@ -190,6 +197,7 @@ func run(o options) error {
 	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
 		since: map[string]ipc.Peer{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
+		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{},
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
 	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。
 	os.Remove(filepath.Join(o.dir, "status.json")) // M1-C 及更早版本留下的全员可读状态文件

@@ -362,7 +362,7 @@ func recoveryCredential(dir string, args []string) error {
 }
 
 // startWeb 起邮件队列与网站。网站未启用时返回 nil。
-func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db *store.DB, control tls.Certificate, syn *gwsync.Service, enr *enroll.Service, log *slog.Logger) (*http.Server, error) {
+func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db *store.DB, control tls.Certificate, syn *gwsync.Service, enr *enroll.Service, log *slog.Logger, gwCertNotAfter int64) (*http.Server, error) {
 	if cfg.Web == nil || !cfg.Web.Enabled {
 		log.Info("后台网站未启用（配置 SMTP 并用 qiao-gateway smtp-test 确认收件后启用）")
 		return nil, nil
@@ -391,12 +391,16 @@ func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db 
 		return nil, err
 	}
 	// 管理接口上的策略发布、草稿签署与拒绝也进网站的操作记录。
-	syn.SetEventLog(func(ctx context.Context, action, object, result, detail, source string) {
+	// 续证、改名同样进操作记录：旧名、旧证书在这里查得到（T19）。
+	opLog := func(ctx context.Context, action, object, result, detail, source string) {
 		if err := svc.Log(ctx, auth.Op{Actor: "qiao-admin", Action: action, Object: object, Result: result, Detail: detail, Source: source}); err != nil {
 			log.Warn("写操作记录失败", "error", err)
 		}
-	})
-	site, err := web.New(web.Config{Auth: svc, Mail: queue, Net: syn, Enroll: enr, StaleAfter: cfg.StaleAfter(gwsync.DefaultStaleAfter), DirectoryVisible: cfg.DirectoryVisible(), Origin: origin, Site: svc.Options().SiteName, Log: log, MinResponse: conf.Dur(cfg.Web.MinResponse, 400*time.Millisecond)})
+	}
+	syn.SetEventLog(opLog)
+	enr.SetEventLog(opLog)
+	site, err := web.New(web.Config{Auth: svc, Mail: queue, Net: syn, Enroll: enr, StaleAfter: cfg.StaleAfter(gwsync.DefaultStaleAfter), DirectoryVisible: cfg.DirectoryVisible(), Origin: origin, Site: svc.Options().SiteName, Log: log, MinResponse: conf.Dur(cfg.Web.MinResponse, 400*time.Millisecond),
+		CertWarnBefore: cfg.CertWarnBefore(conf.DefaultCertWarnBefore), GatewayCertNotAfter: gwCertNotAfter})
 	if err != nil {
 		return nil, err
 	}

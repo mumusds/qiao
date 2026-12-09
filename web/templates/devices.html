@@ -15,7 +15,7 @@
 <td class="mono">{{.IP}}</td>
 <td class="mono fp">{{.Fingerprint}}</td>
 <td class="mono fp">{{.CertFingerprint}}</td>
-<td class="when">{{ts .CertNotAfter}}</td>
+<td class="when">{{ts .CertNotAfter}}{{if .CertSoon}}<br><span class="chip warn">即将到期</span>{{end}}</td>
 <td class="state"><span class="chip {{.PresenceClass}}">{{.PresenceText}}</span><br><span class="mute">{{.Ago}}</span></td>
 </tr>{{else}}<tr><td colspan="6" class="mute">{{if .Q}}没有符合“{{.Q}}”的设备（共 {{.Total}} 台）。{{else}}还没有设备入网。{{end}}</td></tr>{{end}}
 </tbody>

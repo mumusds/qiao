@@ -31,6 +31,7 @@ import (
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel"
+	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 	"github.com/mumusds/qiao/internal/version"
 )
 
@@ -53,6 +54,9 @@ func open(ctx context.Context, dir string) (*conf.Config, *core.TrustBundle, *st
 	cfg, err := conf.Load(dir)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("网关尚未安装（先运行 qiao-install gateway）：%w", err)
+	}
+	if err := cfg.Validate(); err != nil { // 手改配置越界时拒绝启动并指出参数（dev/10）
+		return nil, nil, nil, err
 	}
 	data, err := os.ReadFile(filepath.Join(dir, conf.FileTrust))
 	if err != nil {
@@ -219,7 +223,7 @@ func serve(dir, unlockFile string) error {
 		}
 	}()
 
-	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log)
+	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log, gatewayCertNotAfter(dir, trust))
 	if err != nil {
 		return err
 	}
@@ -253,6 +257,19 @@ func serve(dir, unlockFile string) error {
 		return err
 	}
 	return nil
+}
+
+// gatewayCertNotAfter 给出网关隧道证书的截止时间，供网站提醒换发：0 表示还没有证书，-1 表示证书验不过。
+func gatewayCertNotAfter(dir string, trust *core.TrustBundle) int64 {
+	crt, err := os.ReadFile(filepath.Join(dir, conf.FileTunnelCrt))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	info, err := nebcert.VerifyDevice([]byte(trust.CACertPEM), crt, time.Now())
+	if err != nil {
+		return -1
+	}
+	return info.NotAfter.Unix()
 }
 
 // startTunnel 起网关的隧道节点：发现（按许可关系应答）与密文中继。
