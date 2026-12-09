@@ -491,22 +491,22 @@ class CardWindow(Gtk.Window):
             who.append(label(side["name"], "title"))
             who.append(label(side["ip"], "mono", "dim"))
             blk.append(who)
-            blk.append(label(side["fingerprint"], "fp", wrap=True, selectable=True))
+            blk.append(label(model.fp_wrap(side["fingerprint"]), "fp", selectable=True))
             root.append(blk)
         hint = box(False, 8, 0)
         hint.append(label(c["hint"], "small", "dim", wrap=True))
         hint.append(label("对端签名", "src"))
         root.append(hint)
-        root.append(label("%s · %s · %s" % (c["direction"], c["stage"], c["effective"]), "small", "dim", wrap=True))
+        state = "%s · %s" % (c["stage"], c["effective"])
         if c["path"]:
-            root.append(label("数据路径：" + c["path"], "small", "dim"))
+            state += " · 数据路径：" + c["path"]
+        root.append(label(state, "small", "dim", wrap=True))
 
         self._key = c["default"]
         self._until = label("", "small", "dim")
         self._allow = None
         if c["can_decide"]:
             root.append(label("允许多久", "title"))
-            root.append(label("%s；%s" % (c["asked"], c["cap"]), "small", "dim"))
             opts = box(False, 6, 0)
             group = None
             for key, _sec, text in model.DURATIONS:
@@ -523,8 +523,7 @@ class CardWindow(Gtk.Window):
                 b.connect("toggled", self._picked, key)
                 opts.append(b)
             root.append(opts)
-            if c["duration_note"]:
-                root.append(label(c["duration_note"], "small", "dim"))
+            root.append(label(c["duration_note"] or "%s；%s" % (c["asked"], c["cap"]), "small", "dim"))
             root.append(self._until)
         else:
             root.append(label("%s；%s" % (c["asked"], c["cap"]), "small", "dim"))
@@ -586,7 +585,7 @@ class RequestWindow(Gtk.Window):
         root.append(label("设备", "small", "dim"))
         self._peer = Gtk.DropDown.new_from_strings(["%s · %s" % (model.name_of(p.get("name"), "", p.get("device_id")), p.get("ip", "")) for p in self._peers] or ["没有可申请的设备"])
         root.append(self._peer)
-        self._fp = label("", "fp", "dim", wrap=True, selectable=True)
+        self._fp = label("", "fp", "dim", selectable=True)
         root.append(self._fp)
         root.append(label("按指纹确认这是你要访问的那台设备；名称可以改。", "small", "dim", wrap=True))
         self._peer.connect("notify::selected", lambda *_: self._show_fp())
@@ -629,7 +628,7 @@ class RequestWindow(Gtk.Window):
 
     def _show_fp(self):
         i = self._peer.get_selected()
-        self._fp.set_label(self._peers[i].get("fingerprint", "") if i < len(self._peers) else "")
+        self._fp.set_label(model.fp_wrap(self._peers[i].get("fingerprint", "")) if i < len(self._peers) else "")
 
     def _submit(self, draft):
         i = self._peer.get_selected()

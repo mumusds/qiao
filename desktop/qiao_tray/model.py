@@ -57,6 +57,15 @@ def target(proto, port):
     return s
 
 
+def fp_wrap(fp):
+    """把完整指纹排成整齐的两行（在第 8 组之后换行），不截断、不改内容。只用于显示。"""
+    head, sep, body = (fp or "").partition(":")
+    groups = body.split("-")
+    if not sep or len(groups) != 16:
+        return fp or ""
+    return "%s:%s-\n%s" % (head, "-".join(groups[:8]), "-".join(groups[8:]))
+
+
 def name_of(name, ip, device_id=""):
     """显示名优先；名称不是身份，身份看指纹。"""
     return name or ip or device_id

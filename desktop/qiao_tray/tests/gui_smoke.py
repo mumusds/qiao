@@ -180,7 +180,7 @@ def body(app):
     decided = []
     card = window.CardWindow(win, st, st["inbound"][0], lambda *a: decided.append(a))
     shot(card, "tray-card")
-    t = " ".join(texts(card))
+    t = " ".join(texts(card)).replace("\n", "")
     check("卡片显示双方完整指纹、范围与时长说明", fixture.FP_A in t and fixture.FP_B in t and "udp/5353" in t and "对方申请 8 小时" in t)
     check("卡片默认按对方申请的时长", any(b.get_label() == "允许 8 小时" for b in buttons(card)))
     for b in buttons(card):

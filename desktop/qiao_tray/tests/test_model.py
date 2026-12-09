@@ -204,6 +204,14 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(len(merged), 5)
         self.assertEqual(model.inbox(merged, self.st, NOW)[0]["state"], "已恢复")
 
+    def test_fp_wrap_keeps_every_character(self):
+        w = model.fp_wrap(fixture.FP_A)
+        self.assertEqual(w.count("\n"), 1)
+        self.assertEqual(w.replace("\n", ""), fixture.FP_A)
+        self.assertEqual(len(w.split("\n")[1].split("-")), 8)
+        self.assertEqual(model.fp_wrap("SHA256:dddd"), "SHA256:dddd")   # 不是标准长度的原样显示
+        self.assertEqual(model.fp_wrap(""), "")
+
     def test_menu_has_events(self):
         self.assertEqual([k for k, _t, _e in model.menu(self.st)][:4], ["pending", "open", "events", "request"])
         self.assertFalse(dict((k, e) for k, _t, e in model.menu(None))["events"])

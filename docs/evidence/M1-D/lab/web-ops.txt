@@ -1,25 +1,25 @@
-05:11:58  console            -         account.add      ok      admin@corp.test（管理员） 安装器
-05:12:02  console            -         account.add      ok      audit@corp.test（只读审计员） 网关主机控制台
-05:12:02  console            -         account.add      ok      off@corp.test（受限操作者） 网关主机控制台
-05:12:02  console            -         account.disable  ok      off@corp.test 网关主机控制台
-05:12:03  admin@corp.test    -         login            ok       邮件验证码
-05:12:05  -                  -         login.email      failed   验证码不正确或已失效
-05:12:05  -                  -         login.email      failed   验证码不正确或已失效
-05:12:06  admin@corp.test    -         login            ok       邮件验证码
-05:12:07  -                  -         login.email      failed   验证码不正确或已失效
-05:12:08  -                  -         login.email      failed   验证码不正确或已失效
-05:12:08  -                  -         login.email      failed   验证码不正确或已失效
-05:12:09  -                  -         login.email      failed   验证码不正确或已失效
-05:12:12  admin@corp.test    -         request.forged   denied  /v1/auth/logout origin
-05:12:12  admin@corp.test    -         request.forged   denied  /v1/auth/logout csrf
-05:12:12  admin@corp.test    admin     totp.begin       ok       已生成种子，待确认
-05:12:12  admin@corp.test    admin     totp.confirm     failed   动态码不正确
-05:12:12  admin@corp.test    admin     totp.enable      ok       已开启动态码，其他会话已退出
-05:12:44  admin@corp.test    -         login.email      ok       邮件验证通过，待动态码
-05:12:45  admin@corp.test    -         login.totp       failed   动态码不正确
-05:12:45  admin@corp.test    admin     login            ok       邮件验证码 + 动态码
-05:13:47  admin@corp.test    -         login.email      ok       邮件验证通过，待动态码
-05:13:47  admin@corp.test    -         login.totp       failed   动态码不正确
-05:13:48  audit@corp.test    -         login            ok       邮件验证码
-05:13:49  console            -         account.role     ok      audit@corp.test（受限操作者） 网关主机控制台
-05:13:50  admin@corp.test    admin     logout           ok       
+05:24:36  console            -         account.add      ok      admin@corp.test（管理员） 安装器
+05:24:39  console            -         account.add      ok      audit@corp.test（只读审计员） 网关主机控制台
+05:24:39  console            -         account.add      ok      off@corp.test（受限操作者） 网关主机控制台
+05:24:40  console            -         account.disable  ok      off@corp.test 网关主机控制台
+05:24:41  admin@corp.test    -         login            ok       邮件验证码
+05:24:42  -                  -         login.email      failed   验证码不正确或已失效
+05:24:43  -                  -         login.email      failed   验证码不正确或已失效
+05:24:43  admin@corp.test    -         login            ok       邮件验证码
+05:24:44  -                  -         login.email      failed   验证码不正确或已失效
+05:24:45  -                  -         login.email      failed   验证码不正确或已失效
+05:24:46  -                  -         login.email      failed   验证码不正确或已失效
+05:24:46  -                  -         login.email      failed   验证码不正确或已失效
+05:24:49  admin@corp.test    -         request.forged   denied  /v1/auth/logout origin
+05:24:49  admin@corp.test    -         request.forged   denied  /v1/auth/logout csrf
+05:24:50  admin@corp.test    admin     totp.begin       ok       已生成种子，待确认
+05:24:50  admin@corp.test    admin     totp.confirm     failed   动态码不正确
+05:24:50  admin@corp.test    admin     totp.enable      ok       已开启动态码，其他会话已退出
+05:25:21  admin@corp.test    -         login.email      ok       邮件验证通过，待动态码
+05:25:22  admin@corp.test    -         login.totp       failed   动态码不正确
+05:25:22  admin@corp.test    admin     login            ok       邮件验证码 + 动态码
+05:26:24  admin@corp.test    -         login.email      ok       邮件验证通过，待动态码
+05:26:25  admin@corp.test    -         login.totp       failed   动态码不正确
+05:26:26  audit@corp.test    -         login            ok       邮件验证码
+05:26:26  console            -         account.role     ok      audit@corp.test（受限操作者） 网关主机控制台
+05:26:27  admin@corp.test    admin     logout           ok       

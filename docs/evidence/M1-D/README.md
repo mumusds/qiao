@@ -45,7 +45,7 @@
 
 ### 2.2 单元测试与静态检查
 
-`make all`（gofmt、`go vet`、全部 Go 单元测试、托盘单元测试、构建）、`make race`、`make docs-check`、`make upstream-check` 通过。本卡新增或扩充的测试：`internal/ipc`、`internal/gateway/auth`、`internal/gateway/mail`、`internal/gateway/web`、`internal/ratelimit`、`internal/doctor`、`internal/desktopui`、`cmd/qiaoctl`（终端排版）、`desktop/qiao_tray/tests`（23 项：托盘状态、筛选与查找、卡片、时长上限、批准带修订与摘要、收紧类操作不带、行上没有直达的批准、锁屏脱敏、接口错误码、事件收件箱、设备页的来源标注、确认只用于放弃类操作、空状态文字）。
+`make all`（gofmt、`go vet`、全部 Go 单元测试、托盘单元测试、构建）、`make race`、`make docs-check`、`make upstream-check` 通过。本卡新增或扩充的测试：`internal/ipc`、`internal/gateway/auth`、`internal/gateway/mail`、`internal/gateway/web`、`internal/ratelimit`、`internal/doctor`、`internal/desktopui`、`cmd/qiaoctl`（终端排版）、`desktop/qiao_tray/tests`（24 项：托盘状态、筛选与查找、卡片、时长上限、批准带修订与摘要、收紧类操作不带、行上没有直达的批准、锁屏脱敏、接口错误码、事件收件箱、设备页的来源标注、确认只用于放弃类操作、空状态文字）。
 
 ### 2.4 界面审查与体验优化（完成后的一轮）
 
@@ -54,6 +54,8 @@
 - **网站**：时长写成“8 小时”（原来显示 `8h0m0s`；签署端 `qiao-admin` 的差异行同步变化）；审计与总览里的角色、动作、操作者写成中文，草稿冲突的记录改成一句话；导航加待办角标，总览加“最近的操作”；设备页查找框收成一行、设备编号不再截断、指纹在分组处折行；草稿编辑器默认折叠、出错时展开；账号页去掉与下拉重复的状态列、添加表单收成一行并标出“你”。
 - **托盘**：新增“设备”“事件”两个页签（此前本机指纹、各设备路径与事件只能用命令行看）；每行可开只读详情；操作成功有反馈；放弃类操作先确认；空状态有引导；快捷键。
 - **命令行**：`peers`、`events` 的终端排版与成功后的下一步提示；管道与 `--json` 输出不变（`local_lab.sh` 60 项照旧通过即为证）。
+
+第二轮（统一与克制）：实心强调色只留给主按钮，角标与筛选改为柔和样式，导航去掉非当前项的圆点；数字卡字号收一档；审计页“对象”“说明”并为一列、账号与操作不折行，“草稿被拒绝 / 成功”这种读着矛盾的动作名改为“退回草稿”“签署并发布草稿”；总览图例里不是来源的条目不再借用来源标签。托盘与网站的状态标签、来源标签、边线取同一组值；卡片指纹固定排成整齐的两行，说明行合并；不可选的时长一眼可辨。
 
 复测：`site_lab.sh` 56、`web_lab.sh` 62、`tray_lab.sh` 34、`local_lab.sh` 60 项通过；`make all`、`make race`、`make docs-check` 通过。截图已更新。仍未做、留给后续的：策略的表单式编辑（仍是 JSON 文本框）、管理窗里改已批准的时长（本机接口没有这个操作）。
 

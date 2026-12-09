@@ -152,7 +152,7 @@ wait_state b "已生效" 40 && ok "B 的故障排除后自行重试并签名确�
 start_qiaod c
 wait_state c "已生效" 40 && ok "C 回来后取得版本 $V2 并确认生效：$(state c)" || bad "C 未恢复：$(state c)"
 page adm /audit >"$W/audit.html"
-grep -q "策略版本 $V2" "$W/audit.html" && grep -q "草稿已签署发布" "$W/audit.html" && grep -q "草稿被拒绝" "$W/audit.html" && grep -q "越权访问" "$W/audit.html" && grep -q "暂无资料" "$W/audit.html" \
+grep -q "策略版本 $V2" "$W/audit.html" && grep -q "签署并发布草稿" "$W/audit.html" && grep -q "退回草稿" "$W/audit.html" && grep -q "越权访问" "$W/audit.html" && grep -q "暂无资料" "$W/audit.html" \
   && ok "审计页：操作记录含草稿提交、越权、签署发布与拒绝；连接审计写明“暂无资料，不等于没有连接”" || bad "审计页内容不全"
 [ "$(where ro /audit | cut -d' ' -f1)" = 200 ] && ok "只读审计员可以查看审计页" || bad "只读审计员看不了审计页"
 
