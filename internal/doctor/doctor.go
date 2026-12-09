@@ -371,7 +371,13 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 	}
 	var parts, down []string
 	direct, relay := 0, 0
+	related := 0
 	for _, p := range st.Peers {
+		// 成员目录里的条目（与本机没有规则）本来就不建立数据路径，不计入。
+		if !p.Related {
+			continue
+		}
+		related++
 		switch p.Path {
 		case "direct":
 			direct++
@@ -381,7 +387,7 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 			down = append(down, p.IP)
 		}
 	}
-	parts = append(parts, fmt.Sprintf("对端 %d 个：直连 %d，经自有网关中继 %d，无可用路径 %d", len(st.Peers), direct, relay, len(down)))
+	parts = append(parts, fmt.Sprintf("有规则的对端 %d 个：直连 %d，经自有网关中继 %d，无可用路径 %d", related, direct, relay, len(down)))
 	if st.LastSyncError != "" {
 		parts = append(parts, "最近一次策略同步失败（沿用本机已验证的规则）")
 	}

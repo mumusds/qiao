@@ -180,7 +180,12 @@ ctl b events >"$OUT/events-b.txt"; grep -q "新的访问申请" "$OUT/events-b.t
 
 say "== 8 看不到无关设备的关系（X05、T23）"
 ctl c peers --json >"$OUT/c-status.json"
-grep -q "${DEV[a]}\|${VIP[a]}\"" "$OUT/c-status.json" && bad "C 的状态里出现了与它无关的 A" || ok "C 与 A 之间没有中央规则：C 的状态里没有 A 的任何资料"
+# 成员目录默认开启（ADR 0008）：C 能看到 A 的名称、组网地址与指纹，但只是“仅目录”条目——
+# 没有规则、没有数据路径、没有真实地址。关闭目录后连这些也看不到，见 site_lab.sh。
+python3 -c 'import json,sys
+ps=[p for p in json.load(open(sys.argv[1]))["peers"] if p["device_id"]==sys.argv[2]]
+sys.exit(0 if all((not p["related"]) and p.get("path","none") in ("","none") for p in ps) else 1)' "$OUT/c-status.json" "${DEV[a]}" \
+  && ! grep -q "$AIP" "$OUT/c-status.json" && ok "C 与 A 之间没有中央规则：A 在 C 上至多是目录条目，没有规则、数据路径或真实地址" || bad "C 的状态里 A 带有规则、数据路径或真实地址"
 grep -q "$ID0\|$IDP\|$IDQ" "$OUT/c-status.json" && bad "C 看到了 A–B 之间的申请" || ok "C 看不到 A–B 之间的任何申请与授权"
 [ "$(xc ctl c request --to "${VIP[a]}" --port 22)" != 0 ] && ok "C 不能向与它没有中央规则的 A 发起申请" || bad "C 向 A 的申请被接受"
 

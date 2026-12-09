@@ -276,7 +276,13 @@ in_ns "$A" nft delete table inet m1b_block
 grep -q "vpnAddrs=\[\(10.77.0.200\|${VIP[c]}\)\]" "$W/a.qiaod.log" && bad "qiaod 对未获准地址发起过握手" || ok "qiaod 日志里没有对这些地址的握手记录"
 
 say "== 8 网关不向无规则的成员透露候选地址（G2、GW-02）"
-[ "$(path "$C" c "${VIP[b]}")" = absent ] && ok "C 与谁都没有规则：C 的对端表为空，同步接口没有给它任何对端绑定" || bad "C 的对端表不为空"
+# 自 M1-D 起成员目录默认开启：C 能看到其他成员的名称、组网地址与指纹（ADR 0008），
+# 但它们不是“有规则的对端”：没有数据路径，也拿不到任何真实地址。
+in_ns "$C" "$BIN/qiaoctl" peers --dir "$W/c" --json >"$W/c-peers.json"
+python3 -c 'import json,sys
+ps=json.load(open(sys.argv[1]))["peers"]
+sys.exit(0 if all((not p["related"]) and p.get("path","none") in ("","none") for p in ps) else 1)' "$W/c-peers.json" \
+  && ! grep -q "$AIP\|$BIP" "$W/c-peers.json" && ok "C 与谁都没有规则：没有任何有规则的对端与数据路径，目录条目里也没有别人的真实地址" || bad "C 得到了有规则的对端、数据路径或真实地址"
 [ ! -s "$W/c/peers.cbor" ] || [ "$(stat -c %s "$W/c/peers.cbor")" -le 1 ] && ok "C 落盘的对端表为空" || bad "C 落盘了对端绑定"
 note "灯塔查询过滤本身由上游侧测试 TestQiaoLighthouseQueryFilter 与进程内测试 TestEndpointsThroughGateway 覆盖"
 
