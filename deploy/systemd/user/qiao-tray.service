@@ -1,0 +1,19 @@
+# 托盘（用户会话服务）。由 qiao-install 装到 /etc/systemd/user，并对所有用户的图形会话启用。
+# 它不持有密钥、不以 root 运行；退出或崩溃不影响隧道（ADR 0006）。
+# 尚待内网真机验证：在 Ubuntu 24.04 桌面上随图形会话启动、注销后停止、崩溃后重启。
+[Unit]
+Description=qiao tray
+Documentation=https://github.com/mumusds/qiao
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/qiao-tray
+Restart=on-failure
+RestartSec=5
+# 托盘只需要连本机套接字与会话总线，不需要任何额外权限。
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

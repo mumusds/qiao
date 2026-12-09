@@ -1,0 +1,179 @@
+"""界面冒烟：在虚拟显示里真的建出管理窗、卡片、申请窗口，渲染成 PNG；经会话总线读回托盘图标与菜单。
+
+需要 GTK 4 与一个显示（xvfb 即可）。不代替真实桌面上的验证：托盘宿主、气泡、锁屏行为待内网真机验证。
+用法：dbus-run-session -- xvfb-run -a python3 -m qiao_tray.tests.gui_smoke 输出目录
+"""
+
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+from qiao_tray import model, notify, session, tray, window  # noqa: E402
+from qiao_tray.tests import fixture  # noqa: E402
+
+out = sys.argv[1]
+os.makedirs(out, exist_ok=True)
+failed = []
+
+
+def check(name, cond):
+    print(("  通过  " if cond else "  未通过  ") + name)
+    if not cond:
+        failed.append(name)
+
+
+def pump(ms=400):
+    loop = GLib.MainLoop()
+    GLib.timeout_add(ms, loop.quit)
+    loop.run()
+
+
+def shot(win, name):
+    win.present()
+    pump()
+    w, h = win.get_width(), win.get_height()
+    snap = Gtk.Snapshot()
+    Gtk.WidgetPaintable.new(win).snapshot(snap, w, h)
+    node = snap.to_node()
+    ok = node is not None and win.get_renderer().render_texture(node, None).save_to_png(os.path.join(out, name + ".png"))
+    check("渲染 %s（%dx%d）" % (name, w, h), bool(ok) and w > 100 and h > 100)
+
+
+def texts(widget, acc=None):
+    acc = [] if acc is None else acc
+    if isinstance(widget, Gtk.Label):
+        acc.append(widget.get_label())
+    if isinstance(widget, Gtk.Button) and widget.get_label():
+        acc.append(widget.get_label())
+    child = widget.get_first_child()
+    while child is not None:
+        texts(child, acc)
+        child = child.get_next_sibling()
+    return acc
+
+
+def buttons(widget, acc=None):
+    acc = [] if acc is None else acc
+    if isinstance(widget, Gtk.Button) and not isinstance(widget, Gtk.ToggleButton) and widget.get_label():
+        acc.append(widget)
+    child = widget.get_first_child()
+    while child is not None:
+        buttons(child, acc)
+        child = child.get_next_sibling()
+    return acc
+
+
+def call(bus, path, iface, method, args):
+    """向本进程登记的对象发一次总线调用。对象由主循环应答，所以不能用同步调用。"""
+    res, loop = [], GLib.MainLoop()
+
+    def done(b, r):
+        try:
+            res.append(b.call_finish(r).unpack())
+        except GLib.Error as e:
+            res.append(e)
+        loop.quit()
+    bus.call(bus.get_unique_name(), path, iface, method, args, None, Gio.DBusCallFlags.NONE, 2000, None, done)
+    loop.run()
+    if isinstance(res[0], GLib.Error):
+        raise res[0]
+    return res[0]
+
+
+def run(app):
+    try:
+        body(app)
+    except Exception as e:  # 出错也要退出主循环，别把测试挂住
+        import traceback
+        traceback.print_exc()
+        failed.append("异常：%r" % e)
+    app.quit()
+
+
+def body(app):
+    window.load_css()
+    st = fixture.status()
+    actions = []
+    win = window.MainWindow(app, lambda k, r: actions.append((k, r["request_id"])), lambda: actions.append(("request", "")))
+    win.update(st)
+    shot(win, "tray-window")
+    t = " ".join(texts(win))
+    check("管理窗两栏、筛选计数与来源标签都在", all(s in t for s in ("我访问别人", "别人访问我", "待处理 2", "已允许 1", "对端签名", "本机观察", "本机已生效", "签名器签署")))
+    check("管理窗不出现“离线”，也没有直接批准的按钮", "离线" not in t and not any(b.get_label().startswith("允许") or b.get_label() == "批准" for b in buttons(win)))
+    for b in buttons(win):
+        if b.get_label() == "查看并处理":
+            b.emit("clicked")
+    check("点“查看并处理”只是打开卡片", actions == [("review", "req-5a1f")])
+
+    decided = []
+    card = window.CardWindow(win, st, st["inbound"][0], lambda *a: decided.append(a))
+    shot(card, "tray-card")
+    t = " ".join(texts(card))
+    check("卡片显示双方完整指纹、范围与时长说明", fixture.FP_A in t and fixture.FP_B in t and "udp/5353" in t and "对方申请 8 小时" in t)
+    check("卡片默认按对方申请的时长", any(b.get_label() == "允许 8 小时" for b in buttons(card)))
+    for b in buttons(card):
+        if b.get_label() == "允许 8 小时":
+            b.emit("clicked")
+    pump(100)
+    check("批准带出卡片上那一份申请", len(decided) == 1 and decided[0][0] == "approve" and decided[0][2] == "8h"
+          and model.approve_op(decided[0][1], decided[0][2])["expect_digest"] == fixture.DIGEST)
+
+    ro = fixture.status(caller="read")
+    win.update(ro)
+    card = window.CardWindow(win, ro, ro["inbound"][0], lambda *a: decided.append(a))
+    shot(card, "tray-card-readonly")
+    check("只读账户：卡片可看，允许与拒绝不可点", all(not b.get_sensitive() for b in buttons(card) if b.get_label() in ("允许 8 小时", "拒绝")))
+    check("只读账户：管理窗的操作按钮不可点", all(not b.get_sensitive() for b in buttons(win) if b.get_label() in ("立即阻断", "撤回申请", "申请访问…")))
+    card.close()
+
+    win.update(st)
+    sent = []
+    req = window.RequestWindow(win, st, sent.append)
+    shot(req, "tray-request")
+    check("申请窗口只列与本机有规则的设备", len(req._peers) == 2 and all(p["related"] for p in req._peers))
+    req._port.set_text("99999")
+    req._submit(False)
+    check("端口不合法：不发出，窗口内提示", sent == [] and "端口" in req._err.get_label())
+    req._port.set_text("22")
+    req._submit(False)
+    check("合法申请交给本机接口", sent == [{"kind": "request", "peer": "dev-a", "proto": "tcp", "port": 22, "seconds": 28800}])
+
+    win.update(None, "连不上本机服务 qiaod：服务没有运行时，本机不放行任何访问")
+    shot(win, "tray-window-down")
+    check("服务未运行：明确提示，不显示旧数据", "不放行" in " ".join(texts(win)) and "req-5a1f" not in " ".join(texts(win)))
+
+    # 托盘：没有宿主时 available 为假；图标与菜单经总线可读。
+    clicked = []
+    tr = tray.Tray(clicked.append)
+    pump(300)
+    state, tip = model.tray_state(st)
+    tr.update(state, tip, model.menu(st))
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    props = "org.freedesktop.DBus.Properties"
+    icon = call(bus, "/StatusNotifierItem", props, "Get", GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "IconName")))[0]
+    stat = call(bus, "/StatusNotifierItem", props, "Get", GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Status")))[0]
+    check("有待处理时图标与状态切到提醒", icon == "qiao-tray-attention" and stat == "NeedsAttention"
+          and os.path.exists(os.path.join(tray.ICON_DIR, icon + ".svg")))
+    _rev, layout = call(bus, "/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
+    labels = [c[1]["label"] for c in layout[2]]
+    check("托盘菜单：%s" % " / ".join(labels), labels[:4] == ["待我处理　1", "打开管理窗", "申请访问…", "勿扰　关"])
+    for i in (2, 5):
+        call(bus, "/MenuBar", "com.canonical.dbusmenu", "Event", GLib.Variant("(isvu)", (i, "clicked", GLib.Variant("s", ""), 0)))
+    pump(100)
+    check("点菜单项回到应用；说明行不可点", clicked == ["open"])
+    check("这个环境没有托盘宿主：如实报告不可用", tr.available is False)
+    check("问不到锁屏状态时按已锁定处理", session.is_locked() is True)
+    n = notify.Notifier(lambda *a: None)
+    check("没有通知服务时发送失败但不抛错", n.show(model.notification({"kind": "request_new", "subject": "req-5a1f"}, st, True)) is False)
+    win.close()
+
+
+app = Gtk.Application(application_id="io.qiao.TraySmoke", flags=Gio.ApplicationFlags.NON_UNIQUE)
+app.connect("activate", run)
+app.run([])
+print("未通过 %d 项" % len(failed) if failed else "全部通过")
+sys.exit(1 if failed else 0)

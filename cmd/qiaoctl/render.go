@@ -1,0 +1,191 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/doctor"
+	"github.com/mumusds/qiao/internal/ipc"
+)
+
+// 终端上的排版（设计画布“命令行”）。只在标准输出是终端时使用；管道与 --json 走原来的输出，
+// 字段与文字都不变。这里不做任何判定：显示的阶段、理由、上限全部来自 qiaod。
+
+func stageStyle(s cli.Style, stage, text string) string {
+	switch stage {
+	case ipc.StageAllowed, ipc.StageWaitNotify:
+		return s.OK(text)
+	case ipc.StageApplyFailed:
+		return s.Bad(text)
+	case ipc.StageEnded, ipc.StageDraft:
+		return s.Dim(text)
+	}
+	return s.Warn(text)
+}
+
+func scope(proto string, port uint16) string { return fmt.Sprintf("%s/%d", proto, port) }
+
+// rowsTTY 打印两栏中的一栏。
+func rowsTTY(w io.Writer, s cli.Style, title, peerHead string, rows []ipc.Row, now time.Time) {
+	var pending, allowed, ended int
+	for i := range rows {
+		switch {
+		case match("pending", &rows[i]):
+			pending++
+		case match("allowed", &rows[i]):
+			allowed++
+		case match("ended", &rows[i]):
+			ended++
+		}
+	}
+	fmt.Fprintf(w, "%s %s\n", s.Bold(title), s.Dim(fmt.Sprintf("· 待处理 %d · 已允许 %d · 已结束 %d", pending, allowed, ended)))
+	if len(rows) == 0 {
+		fmt.Fprintln(w, s.Dim("  （无）"))
+		return
+	}
+	type line struct{ id, peer, ip, scope, stage, span, note string }
+	lines := make([]line, len(rows))
+	width := [4]int{cli.Width("编号"), cli.Width(peerHead), cli.Width("地址"), cli.Width("范围")}
+	stageW := cli.Width("状态")
+	for i := range rows {
+		r := &rows[i]
+		l := line{id: r.RequestID, peer: dash(r.PeerName), ip: dash(r.PeerIP), scope: scope(r.Proto, r.Port), stage: r.StageText}
+		switch {
+		case r.Stage == ipc.StageEnded:
+			l.span = "—"
+		case r.NotBefore != 0:
+			l.span = span(r, now)
+		default:
+			l.span = "申请 " + forText(r.Seconds)
+		}
+		if !r.Effective && r.Reason != "" && r.Stage != ipc.StageEnded {
+			l.note = r.Reason
+		}
+		if r.Service != nil {
+			if l.note != "" {
+				l.note += "；"
+			}
+			l.note += "服务：" + serviceText[r.Service.State]
+		}
+		lines[i] = l
+		for j, v := range []string{l.id, l.peer, l.ip, l.scope} {
+			if n := cli.Width(v); n > width[j] {
+				width[j] = n
+			}
+		}
+		if n := cli.Width(l.stage); n > stageW {
+			stageW = n
+		}
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, s.Dim(strings.TrimRight(fmt.Sprintf("  %s  %s  %s  %s  %s  %s", cli.Pad("编号", width[0]), cli.Pad(peerHead, width[1]), cli.Pad("地址", width[2]),
+		cli.Pad("范围", width[3]), cli.Pad("状态", stageW), "期限"), " ")))
+	for i, l := range lines {
+		fmt.Fprintf(w, "  %s  %s  %s  %s  %s  %s\n", cli.Pad(l.id, width[0]), cli.Pad(l.peer, width[1]), s.Dim(cli.Pad(l.ip, width[2])),
+			s.Accent(cli.Pad(l.scope, width[3])), stageStyle(s, rows[i].Stage, cli.Pad(l.stage, stageW)), l.span)
+		if l.note != "" {
+			fmt.Fprintf(w, "  %s  %s\n", cli.Pad("", width[0]), s.Dim("└ "+l.note))
+		}
+	}
+}
+
+const cardWidth = 64
+
+func rule(s cli.Style, title string) string {
+	head := "── " + title + " "
+	if n := cardWidth - cli.Width(head); n > 0 {
+		head += strings.Repeat("─", n)
+	}
+	return s.Dim(head)
+}
+
+// cardTTY 打印批准卡片（UX-02）。指纹整行显示，不截断：名称可以改，身份看指纹。
+func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time) {
+	inbound := r.Direction == "in"
+	me, peer := dash(st.Self.Name), dash(r.PeerName)
+	type side struct{ label, name, ip, fp string }
+	src := side{"来源", peer, r.PeerIP, dash(r.PeerFingerprint)}
+	dst := side{"目的", me + "（本机）", st.Self.IP, st.Self.Fingerprint}
+	dir := "入站（对方访问本机）"
+	if !inbound {
+		src, dst = side{"来源", me + "（本机）", st.Self.IP, st.Self.Fingerprint}, side{"目的", peer, r.PeerIP, dash(r.PeerFingerprint)}
+		dir = "出站（本机访问对方）"
+	}
+	field := func(label, value string) { fmt.Fprintf(w, "  %s  %s\n", s.Dim(label), value) }
+	fmt.Fprintln(w, rule(s, fmt.Sprintf("访问申请 %s · 修订 %d", r.RequestID, r.Revision)))
+	for _, x := range []side{src, dst} {
+		field(x.label, s.Bold(x.name)+"  "+s.Dim(dash(x.ip)))
+		field("    ", x.fp)
+	}
+	field("编号", s.Dim("对方设备 "+r.Peer))
+	field("范围", s.Accent(scope(r.Proto, r.Port))+"  "+dir)
+	limit := "中央策略没有覆盖这次访问的规则（不会放行）"
+	switch {
+	case r.HasRule && r.CapSeconds == 0:
+		limit = fmt.Sprintf("上限 不限（规则 %s）", dash(r.RuleID))
+	case r.HasRule:
+		limit = fmt.Sprintf("上限 %s（规则 %s）", forText(r.CapSeconds), dash(r.RuleID))
+	}
+	if !r.HasRule {
+		limit = s.Bad(limit)
+	}
+	field("时长", "申请 "+forText(r.Seconds)+" · "+limit)
+	if r.NotBefore != 0 {
+		field("期限", span(r, now))
+	}
+	state := stageStyle(s, r.Stage, r.StageText)
+	if r.Effective {
+		state += " · " + s.OK("本机此刻放行")
+	} else {
+		state += " · 本机此刻不放行：" + dash(r.Reason)
+	}
+	field("状态", state)
+	if r.Stage == ipc.StageWaitMe && r.Expires != 0 {
+		field("截止", "待处理至 "+time.Unix(r.Expires, 0).Local().Format("2006-01-02 15:04:05 MST"))
+	}
+	if r.Digest != "" {
+		field("摘要", s.Dim(r.Digest))
+	}
+	for _, p := range st.Peers {
+		if p.DeviceID == r.Peer {
+			field("路径", fmt.Sprintf("%s %s", pathText[p.Path], s.Dim("本机观察，自 "+time.Unix(p.Since, 0).Local().Format("15:04:05"))))
+		}
+	}
+	if r.Service != nil {
+		field("服务", fmt.Sprintf("%s %s", serviceText[r.Service.State], s.Dim("本机检查于 "+time.Unix(r.Service.At, 0).Local().Format("15:04:05")+"；授权有效不代表服务在运行")))
+	}
+	field("更新", s.Dim(time.Unix(r.Updated, 0).Local().Format("2006-01-02 15:04:05 MST")))
+	fmt.Fprintln(w, s.Dim(strings.Repeat("─", cardWidth)))
+}
+
+// doctorTTY 打印自检结果：符号加文字，未通过的带处理办法。
+func doctorTTY(w io.Writer, s cli.Style, r *doctor.Report) {
+	idW := 0
+	for _, c := range r.Checks {
+		if n := cli.Width(c.ID); n > idW {
+			idW = n
+		}
+	}
+	failed := 0
+	for _, c := range r.Checks {
+		mark := s.OK("✓")
+		switch c.Status {
+		case doctor.Fail:
+			mark, failed = s.Bad("✗"), failed+1
+		case doctor.Skip:
+			mark = s.Dim("–")
+		}
+		fmt.Fprintf(w, "%s %s  %s\n", mark, s.Bold(cli.Pad(c.ID, idW)), c.Detail)
+		if c.Fix != "" && c.Status != doctor.Pass {
+			fmt.Fprintf(w, "  %s  %s\n", cli.Pad("", idW), s.Dim("→ "+c.Fix))
+		}
+	}
+	if failed > 0 {
+		fmt.Fprintln(w, s.Bad(fmt.Sprintf("%d 项未通过", failed))+s.Dim(" · 退出码 1"))
+	} else {
+		fmt.Fprintln(w, s.OK("全部通过"))
+	}
+}

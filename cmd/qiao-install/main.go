@@ -21,8 +21,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mumusds/qiao/deploy"
+	"github.com/mumusds/qiao/desktop"
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/desktopui"
 	"github.com/mumusds/qiao/internal/endpoint"
 	"github.com/mumusds/qiao/internal/gateway/conf"
 	"github.com/mumusds/qiao/internal/gateway/mail"
@@ -36,12 +39,14 @@ import (
 
 const program = "qiao-install"
 
-const usage = `用法：qiao-install <gateway|client> [选项]
+const usage = `用法：qiao-install <gateway|client|ui> [选项]
 
   gateway  在网关主机上安装：登记信任根、生成控制通路 TLS 密钥、建库、输出引导文件
   client   在端点上安装并入网：核对信任根指纹、生成本机密钥、提交入网申请、领取身份
+             --ui auto|cli|tray 选择操作界面：auto（默认）在有 GTK 4 的桌面上装托盘，否则只用命令行
+  ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
 
-两者都可重复执行。加 -h 查看各自选项。
+都可重复执行。加 -h 查看各自选项。
 `
 
 func main() {
@@ -58,6 +63,8 @@ func main() {
 		code, err = installGateway(os.Args[2:])
 	case "client":
 		code, err = installClient(os.Args[2:])
+	case "ui":
+		code, err = installUI(os.Args[2:])
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
@@ -330,8 +337,14 @@ func installClient(args []string) (int, error) {
 	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
 	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
 	abandon := fs.Bool("abandon", false, "放弃尚未完成的入网申请（保留本机密钥）")
+	ui := fs.String("ui", desktopui.ModeAuto, "操作界面：auto（有 GTK 4 就装托盘）、cli（只用命令行）、tray（必须装托盘）")
 	fs.Parse(args)
 	ctx := context.Background()
+	switch *ui {
+	case desktopui.ModeAuto, desktopui.ModeCLI, desktopui.ModeTray:
+	default:
+		return cli.ExitUsage, fmt.Errorf("--ui 须为 auto、cli 或 tray：%q", *ui)
+	}
 
 	if *abandon {
 		return cli.ExitOK, endpoint.Abandon(*dir)
@@ -384,11 +397,44 @@ func installClient(args []string) (int, error) {
 	case endpoint.PhaseEnrolled:
 		fmt.Printf("本机已入网（已注册待激活）。\n  名称：%s\n  组网地址：%s\n  设备编号：%s\n", st.Name, st.VirtualIP, st.DeviceID)
 		fmt.Printf("对本机的影响：qiaod 运行时新增隧道接口 %s 与一条 %s 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变。\n", *tun, boot.Trust.Overlay)
-		return cli.ExitOK, nil
+		// 界面只在默认安装位置处理：给了别的状态目录的是测试或同机多实例，不动系统目录。
+		if *dir != cli.DefaultClientDir {
+			return cli.ExitOK, nil
+		}
+		return applyUI(*ui, "/", desktopui.DefaultPython)
 	case endpoint.PhasePending:
 		fmt.Printf("入网申请已提交，等待签发端批准。\n  名称：%s\n  申请编号：%s\n  本机指纹：%s\n", st.Name, st.EnrollmentID, st.Fingerprint)
 		fmt.Println("请把上面的指纹经另一条途径（当面、电话）告诉管理员核对；批准后再次运行本命令即可完成。")
 		return cli.ExitPending, nil
 	}
 	return cli.ExitFailed, fmt.Errorf("入网未完成：%s %s", st.Phase, st.Reason)
+}
+
+// installUI 单独安装或移除桌面托盘（OPS-03）。与入网无关，可在任何时候重复执行。
+func installUI(args []string) (int, error) {
+	fs := flag.NewFlagSet(program+" ui", flag.ExitOnError)
+	mode := fs.String("mode", desktopui.ModeAuto, "auto（有 GTK 4 就装托盘）、cli（移除托盘，只用命令行）、tray（必须装托盘）")
+	root := fs.String("root", "/", "安装根；打包时指向暂存目录")
+	python := fs.String("python", desktopui.DefaultPython, "运行托盘的 Python 解释器（须带 GTK 4 绑定）")
+	fs.Parse(args)
+	return applyUI(*mode, *root, *python)
+}
+
+func applyUI(mode, root, python string) (int, error) {
+	r, err := desktopui.Apply(desktop.Files, desktopui.Options{Mode: mode, Root: root, Unit: deploy.TrayUnit, Python: python})
+	if err != nil {
+		return cli.ExitFailed, fmt.Errorf("安装操作界面：%w", err)
+	}
+	switch {
+	case r.Installed:
+		fmt.Println("操作界面：已安装桌面托盘 qiao-tray，下次登录图形会话时自动启动；也可以从应用菜单打开 qiao。")
+		fmt.Println("  托盘与 qiaoctl 用同一个本机接口：查看需属于 qiao 组，批准、拒绝、撤回需属于 qiao-operator 组。本命令不改动任何账户的组。")
+	case r.Removed:
+		fmt.Println("操作界面：已移除桌面托盘，使用 qiaoctl。")
+	case mode == desktopui.ModeCLI:
+		fmt.Println("操作界面：使用 qiaoctl。")
+	default:
+		fmt.Printf("操作界面：使用 qiaoctl（没有安装托盘：%s）。以后装了桌面，运行 qiao-install ui --mode tray。\n", r.Reason)
+	}
+	return cli.ExitOK, nil
 }

@@ -101,6 +101,8 @@ func main() {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			enc.Encode(r)
+		} else if sty := cli.StyleFor(os.Stdout); sty.On {
+			doctorTTY(os.Stdout, sty, r)
 		} else {
 			mark := map[doctor.Status]string{doctor.Pass: "通过", doctor.Fail: "未通过", doctor.Skip: "未检查"}
 			for _, c := range r.Checks {

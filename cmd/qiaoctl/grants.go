@@ -116,6 +116,10 @@ var pathText = map[string]string{"direct": "直连", "relay": "经自有网关�
 // card 打印授权卡片（UX-02）：批准前核对用，CLI 与托盘显示同一组字段。
 func card(st *ipc.Status, r *ipc.Row) {
 	now := time.Now()
+	if sty := cli.StyleFor(os.Stdout); sty.On {
+		cardTTY(os.Stdout, sty, st, r, now)
+		return
+	}
 	me := nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID)
 	peer := nameOf(r.PeerName, r.PeerIP, r.Peer)
 	if r.Direction == "in" {
@@ -190,6 +194,11 @@ func filterRows(rows []ipc.Row, filter string) ([]ipc.Row, error) {
 }
 
 func printRows(title string, rows []ipc.Row, arrow string, pending int) {
+	if sty := cli.StyleFor(os.Stdout); sty.On {
+		head := map[string]string{"→": "目的", "←": "来源"}[arrow]
+		rowsTTY(os.Stdout, sty, title, head, rows, time.Now())
+		return
+	}
 	fmt.Printf("%s（待处理 %d）\n", title, pending)
 	if len(rows) == 0 {
 		fmt.Println("  （无）")

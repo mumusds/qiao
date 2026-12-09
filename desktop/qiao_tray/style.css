@@ -1,0 +1,35 @@
+/* 与网站同一套设计变量（web/static/app.css）：深色、单一强调色、状态同时用文字表达。 */
+window.qiao { background: #0a0e14; color: #e7edf5; }
+.qiao headerbar { background: #0a0e14; border-bottom: 1px solid #1e2835; box-shadow: none; min-height: 44px; }
+.qiao .panel { background: #111822; border: 1px solid #1e2835; border-radius: 14px; }
+.qiao label { color: #e7edf5; }
+.qiao .title { font-size: 15px; font-weight: 700; }
+.qiao .dim { color: #93a1b5; }
+.qiao .small { font-size: 12px; }
+.qiao .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace; font-size: 12px; }
+.qiao .fp { font-family: "JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace; font-size: 13px; color: #e7edf5; }
+.qiao .big { font-size: 20px; font-weight: 700; }
+.qiao .accent { color: #5cc8ff; }
+.qiao .ok { color: #5be3a4; }
+.qiao .warn { color: #f5be6b; }
+.qiao .bad { color: #ff9282; }
+.qiao .off { color: #93a1b5; }
+.qiao .chip { border: 1px solid #1e2835; border-radius: 999px; padding: 1px 9px; font-size: 12px; }
+.qiao .src { border: 1px solid #2a3647; border-radius: 6px; padding: 0 6px; font-size: 11px; color: #93a1b5; }
+.qiao list, .qiao listview { background: transparent; }
+.qiao row { padding: 10px 14px; border-bottom: 1px solid #1e2835; background: transparent; }
+.qiao row:last-child { border-bottom: none; }
+.qiao row:hover { background: #151d29; }
+.qiao button { background: #151d29; color: #e7edf5; border: 1px solid #2a3647; border-radius: 9px; padding: 4px 12px; box-shadow: none; text-shadow: none; }
+.qiao button:hover { border-color: #5cc8ff; }
+.qiao button:disabled { color: #5d6b80; border-color: #1e2835; }
+.qiao button.primary { background: #5cc8ff; color: #06202e; border-color: #5cc8ff; font-weight: 700; }
+.qiao button.primary:disabled { background: #1e2835; color: #5d6b80; border-color: #1e2835; }
+.qiao button.danger { color: #ff9282; }
+.qiao button.flat { border-color: transparent; background: transparent; color: #93a1b5; padding: 2px 9px; }
+.qiao button.flat:checked { background: #16283a; color: #5cc8ff; border-color: #24435c; }
+.qiao entry { background: #0a0e14; color: #e7edf5; border: 1px solid #2a3647; border-radius: 9px; min-height: 32px; }
+.qiao entry:focus-within { border-color: #5cc8ff; }
+.qiao .banner { background: #2a1a17; border: 1px solid #5a2c25; border-radius: 10px; padding: 8px 12px; color: #ff9282; }
+.qiao .foot { border-top: 1px solid #1e2835; padding: 8px 16px; }
+.qiao .block { background: #0a0e14; border: 1px solid #1e2835; border-radius: 10px; padding: 10px 12px; }
