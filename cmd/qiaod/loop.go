@@ -153,6 +153,13 @@ func conv(es []grants.Effective) []tunnel.Rule {
 func (d *daemon) recompute(ctx context.Context) {
 	now := time.Now()
 	w := d.world()
+	// 尚未批准的申请所依据的中央规则换了：按当前规则重新签发，否则目的端会一直拒收旧修订。
+	if n, rerr := d.book.Rebind(ctx, w); rerr != nil {
+		d.log.Warn("按当前规则重新签发申请失败", "error", rerr)
+	} else if n > 0 {
+		d.log.Info("中央规则已变，尚未批准的申请已按当前规则重新签发", "count", n)
+		defer d.kickSend(ctx)
+	}
 	in, out, err := d.book.Evaluate(ctx, w, now)
 	if err != nil {
 		in, out = nil, nil // 读不了授权库：全部阻断
@@ -421,10 +428,33 @@ func (d *daemon) probe(ctx context.Context) {
 	}
 	d.st.Peers = d.st.Peers[:0]
 	resynced := false
+	// 只靠通配规则联系起来的对端（ADR 0016）：与它有申请或授权往来时才主动探测；
+	// 否则不探测、不保活，隧道在发出第一份申请时按需建立。
+	busy := map[string]bool{}
+	if outs, err := d.book.Outbound(ctx); err == nil {
+		for i := range outs {
+			busy[outs[i].Peer] = true
+		}
+	}
+	if ins, err := d.book.Inbound(ctx); err == nil {
+		for i := range ins {
+			busy[ins[i].Peer] = true
+		}
+	}
 	for _, p := range d.loaded.Peers {
-		d.tn.Probe(p.IP)
+		path := d.tn.Path(p.IP).State
+		if !p.Wide || busy[p.DeviceID] {
+			d.tn.Probe(p.IP)
+		} else if path == tunnel.PathNone {
+			ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint, Related: true,
+				Path: ipc.PathIdle}
+			ps.Online, ps.OnlineAt = d.online(p.DeviceID, now)
+			delete(d.since, p.DeviceID)
+			d.st.Peers = append(d.st.Peers, ps)
+			continue
+		}
 		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint, Related: true,
-			Path: string(d.tn.Path(p.IP).State), Since: now}
+			Path: string(path), Since: now}
 		ps.Online, ps.OnlineAt = d.online(p.DeviceID, now)
 		old, ok := d.since[p.DeviceID]
 		if ok && old.Path == ps.Path {

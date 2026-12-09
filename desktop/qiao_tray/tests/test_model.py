@@ -128,6 +128,26 @@ class ModelTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 model.request_op(*bad)
 
+    def test_all_ports(self):
+        # 全部端口（ADR 0016）：不带端口号；显示成文字，不出现 any/0。
+        self.assertEqual(model.request_op("dev-a", "tcp", "", "permanent", all_ports=True),
+                         {"kind": "request", "peer": "dev-a", "proto": "any", "port": 0, "seconds": 0})
+        self.assertEqual(model.scope_text("any", 0), "全部端口")
+        self.assertEqual(model.scope_text("tcp", 22), "tcp/22")
+        self.assertIn("TCP 与 UDP", model.target("any", 0))
+        row = dict(self.st["inbound"][0], proto="any", port=0, stage="wait_me")
+        c = model.card(self.st, row, NOW)
+        self.assertEqual(c["scope"], "全部端口")
+        self.assertIn("全部 TCP 与 UDP 端口", c["warning"])
+        self.assertEqual(model.card(self.st, self.st["inbound"][0], NOW)["warning"], "")
+        self.assertEqual(model.card(self.st, dict(row, direction="out"), NOW)["warning"], "")
+
+    def test_idle_path(self):
+        st = dict(self.st, peers=[dict(self.st["peers"][0], path="idle", since=0)])
+        d = model.devices(st, NOW)["peers"][0]
+        self.assertIn("尚未连接", d["path"])
+        self.assertEqual(d["path_tone"], "off")
+
     def test_footer_sources(self):
         f = model.footer(self.st, NOW)
         self.assertEqual([x[3] for x in f], ["本机观察", "签名器签署", "签名器签署"])

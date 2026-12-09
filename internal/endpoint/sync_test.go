@@ -101,6 +101,39 @@ func (f *syncFixture) peer(id, ip string) *peerDev {
 	return &peerDev{id: id, ip: netip.MustParseAddr(ip), auth: auth, raw: f.signBinding(f.issuer, f.binding(id, ip, auth))}
 }
 
+// 通配规则（ADR 0016）：写了 "*" 的规则同样让设备成为对端，并标为 Wide；有写明两端的规则时不算 Wide。
+func TestLoadWorldWildcardRules(t *testing.T) {
+	f := newSyncFixture(t)
+	self := f.self.id
+	b, c, d := f.peer("dev-b", "10.77.0.20"), f.peer("dev-c", "10.77.0.3"), f.peer("dev-d", "10.77.0.100")
+	wide := func(l *Loaded) map[string]bool {
+		m := map[string]bool{}
+		for _, p := range l.Peers {
+			m[p.DeviceID] = p.Wide
+		}
+		return m
+	}
+	f.mustAccept(f.policyRaw(3, r(core.AnyDevice, core.AnyDevice, core.ProtoAny, 0), r(self, b.id, "tcp", 22)), b, c, d)
+	if got := wide(f.world()); !reflect.DeepEqual(got, map[string]bool{b.id: false, c.id: true, d.id: true}) {
+		t.Errorf("默认规则下的对端: %v", got)
+	}
+	// 只有“任意设备 → 丙”：丙是对端，丁不是。
+	f.mustAccept(f.policyRaw(4, r(core.AnyDevice, c.id, "tcp", 0)), b, c, d)
+	if got := wide(f.world()); !reflect.DeepEqual(got, map[string]bool{c.id: true}) {
+		t.Errorf("* → 丙 下的对端: %v", got)
+	}
+	// 本机 → 任意设备：全部是对端。
+	f.mustAccept(f.policyRaw(5, r(self, core.AnyDevice, "udp", 53)), b, c, d)
+	if got := wide(f.world()); len(got) != 3 {
+		t.Errorf("本机 → * 下的对端: %v", got)
+	}
+	// any 配了具体端口不合规：谁也不是对端。
+	f.mustAccept(f.policyRaw(6, r(core.AnyDevice, core.AnyDevice, core.ProtoAny, 22)), b, c, d)
+	if got := wide(f.world()); len(got) != 0 {
+		t.Errorf("不合规的通配规则带来了对端: %v", got)
+	}
+}
+
 func r(src, dst, proto string, port uint16) core.Rule {
 	return core.Rule{RuleID: "r-" + src + "-" + dst + "-" + proto, GrantGeneration: 1, SrcDeviceID: src, DstDeviceID: dst, Proto: proto, DstPort: port}
 }
@@ -496,7 +529,7 @@ func TestLoadWorldPeersFollowRules(t *testing.T) {
 		r(self, "dev-ghost", "tcp", 22), // 对端没有绑定
 		r("dev-ghost", self, "tcp", 22),
 		r(bogus.id, self, "icmp", 1), // 协议不认识
-		r(bogus.id, self, "tcp", 0),  // 端口 0
+		r(bogus.id, self, "any", 22), // any 只能配端口 0
 		r(self, bogus.id, "TCP", 22), // 协议大小写不符
 		r(self, self, "tcp", 22),     // 自己到自己
 	}

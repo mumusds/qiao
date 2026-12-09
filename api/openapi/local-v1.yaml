@@ -82,8 +82,8 @@ components:
         id: {type: string, description: 申请编号（request / draft 之外都需要）}
         direction: {type: string, enum: [in, out], description: delete 用}
         peer: {type: string, description: 对端的设备编号、组网地址或名称（request / draft）}
-        proto: {type: string, enum: [tcp, udp]}
-        port: {type: integer, minimum: 1, maximum: 65535}
+        proto: {type: string, enum: [tcp, udp, any], description: "any：目的设备的全部 TCP 与 UDP 端口（ADR 0016），此时 port 须为 0 或省略"}
+        port: {type: integer, minimum: 0, maximum: 65535, description: "tcp、udp 时为 1～65535"}
         seconds: {type: integer, minimum: 0, description: "时长：3600、28800、86400；0 = 永久（直到撤回）"}
         expect_revision: {type: integer}
         expect_digest: {type: string, description: 申请原文的 SHA-256，十六进制}
@@ -110,7 +110,7 @@ components:
         fingerprint: {type: string}
         cert_fingerprint: {type: string}
         related: {type: boolean, description: 与本机之间有中央规则；为假的只是成员目录条目}
-        path: {type: string, enum: [direct, relay, none], description: 来源：本机观察}
+        path: {type: string, enum: [direct, relay, none, idle], description: "来源：本机观察。idle：尚未连接——与它还没有申请或授权往来，本机不主动探测（ADR 0016）"}
         since: {type: integer}
         online: {type: string, enum: [online, stale, unknown], description: 来源：网关上报，仅提示，不参与授权}
         online_at: {type: integer}

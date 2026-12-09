@@ -58,7 +58,7 @@ func currentLines(ctx context.Context, a *admin.Admin) (version uint64, lines []
 		return id
 	}
 	for _, r := range p.Rules {
-		lines = append(lines, control.RuleLine(of(r.SrcDeviceID), of(r.DstDeviceID), r.Proto, int(r.DstPort), r.MaxSeconds))
+		lines = append(lines, control.RuleLine(of(r.SrcDeviceID), of(r.DstDeviceID), r.Proto, r.DstPort, r.MaxSeconds))
 	}
 	sort.Strings(lines)
 	return p.Version, lines, nil

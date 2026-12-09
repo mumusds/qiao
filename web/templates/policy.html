@@ -9,13 +9,13 @@
 <div class="tablewrap"><table>
 <thead><tr><th>来源</th><th>目的</th><th>协议 / 端口</th><th>单次授权上限</th></tr></thead>
 <tbody>{{range .Policy.Rules}}<tr>
-<td>{{if .SrcName}}{{.SrcName}}{{else}}<span class="mono">{{.SrcID}}</span>{{end}}</td>
-<td>{{if .DstName}}{{.DstName}}{{else}}<span class="mono">{{.DstID}}</span>{{end}}</td>
-<td class="mono">{{.Proto}}/{{.Port}}</td>
+<td>{{if .AnySrc}}任意设备{{else if .SrcName}}{{.SrcName}}{{else}}<span class="mono">{{.SrcID}}</span>{{end}}</td>
+<td>{{if .AnyDst}}任意设备{{else if .DstName}}{{.DstName}}{{else}}<span class="mono">{{.DstID}}</span>{{end}}</td>
+<td>{{.Scope}}{{if .Default}} <span class="src">默认规则</span>{{end}}</td>
 <td>{{if .MaxSeconds}}{{dur .MaxSeconds}}{{else}}不限时长（可永久）{{end}}</td>
 </tr>{{else}}<tr><td colspan="4" class="mute">这一版没有任何规则：任何设备之间都不允许建立访问。</td></tr>{{end}}</tbody>
 </table></div>
-<p class="mute">这些是<b>上限</b>：规则之外的访问一律不允许；规则之内的访问还要目的设备的所有者在自己的设备上同意，网站不能代为同意。</p>
+<p class="mute">这些是<b>可以申请的范围</b>：范围之外的访问一律不允许；范围之内的访问还要目的设备的所有者在自己的设备上同意，网站与网关都不能代为同意。</p>
 {{else}}<p class="mute">还没有发布过策略。在此之前任何设备之间都不允许建立访问。</p>{{end}}
 </div>
 
@@ -52,8 +52,9 @@
 <label for="body">完整的规则列表（JSON，与 <code>qiao-admin policy</code> 的文件格式相同）</label>
 <textarea id="body" name="body" rows="14" class="mono" spellcheck="false" required>{{.Body}}</textarea>
 <dl class="legend hint">
-<dt><code>src</code> <code>dst</code></dt><dd>来源与目的设备，写设备名称或设备编号。</dd>
-<dt><code>proto</code> <code>port</code></dt><dd>协议（tcp 或 udp）与端口。</dd>
+<dt><code>src</code> <code>dst</code></dt><dd>来源与目的设备，写设备名称或设备编号；<code>"*"</code> 表示任意已入网设备。</dd>
+<dt><code>proto</code> <code>port</code></dt><dd>协议（tcp 或 udp）与端口；端口写 <code>"*"</code> 表示该协议的任意单个端口。协议写 <code>any</code>（端口须为 <code>"*"</code>）表示什么都可以申请，包括“全部端口”。</dd>
+<dt>默认规则</dt><dd><code>* → * any</code>：设备之间都可以申请，是否放行由目的设备的所有者决定。不想允许“全部端口”的申请，把它换成 <code>tcp</code>、<code>udp</code> 各一条端口为 <code>"*"</code> 的规则；想只开放个别访问，就只写具体规则。</dd>
 <dt><code>max</code></dt><dd>单次授权最长多久，如 <code>1h</code>、<code>8h</code>；省略或写 <code>permanent</code> 表示可永久。</dd>
 </dl>
 <p class="mute">提交的是<b>整份</b>规则：没写进来的规则等于删除。提交后可在下面的列表里查看与当前策略的差异，也可以撤回。</p>

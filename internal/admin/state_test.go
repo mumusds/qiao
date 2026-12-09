@@ -136,8 +136,11 @@ func TestStateResignedOnApproveAndRevoke(t *testing.T) {
 	if s1.rev.Version != 1 || len(s1.rev.RevokedDeviceIDs) != 0 || len(s1.rev.RevokedCertFingerprints) != 0 {
 		t.Errorf("首份撤销状态不对: 版本 %d %v", s1.rev.Version, s1.rev.RevokedDeviceIDs)
 	}
-	if s1.pol.Version != 1 || s1.pol.MembershipVersion != 1 || len(s1.pol.Rules) != 0 {
-		t.Errorf("首份策略不对: 版本 %d 成员版本 %d 规则 %d 条", s1.pol.Version, s1.pol.MembershipVersion, len(s1.pol.Rules))
+	// 从未签过策略的网络：首份策略只有默认规则“任意设备之间都可以申请”（ADR 0016）。
+	def := admin.DefaultRule()
+	def.GrantGeneration = 1
+	if s1.pol.Version != 1 || s1.pol.MembershipVersion != 1 || !reflect.DeepEqual(s1.pol.Rules, []core.Rule{def}) {
+		t.Errorf("首份策略不对: 版本 %d 成员版本 %d 规则 %+v", s1.pol.Version, s1.pol.MembershipVersion, s1.pol.Rules)
 	}
 	for name, h := range map[string]core.StateHeader{"策略": s1.pol.StateHeader, "成员": s1.mem.StateHeader, "撤销": s1.rev.StateHeader} {
 		if h.NetworkID != f.adm.Trust.NetworkID || h.Generation != f.adm.Trust.Generation || h.IssuedAt != f.now.Unix() {
@@ -681,5 +684,44 @@ func TestSignerLifetimeCapped(t *testing.T) {
 	f.now = f.now.Add(freshness.DefaultMaxProofLifetime)
 	if _, err := f.verifier(freshness.HighWater{}, 0).Accept(*b); !errors.Is(err, freshness.ErrExpired) {
 		t.Errorf("到期的证明: 得到 %v，预期 ErrExpired", err)
+	}
+}
+
+// 默认规则只在从未签过策略时签入：closed 的网络没有它；管理员清空规则后不会自己回来（ADR 0016）。
+func TestDefaultPolicyOnlyOnFirstSign(t *testing.T) {
+	closed := newFixture(t)
+	closed.adm.DefaultOpen = false
+	closed.approve("甲", "10.77.0.2")
+	if n := len(closed.state().pol.Rules); n != 0 {
+		t.Errorf("closed 的网络首份策略有 %d 条规则", n)
+	}
+	// 之后即使打开开关也不补签：这个网络已经签过策略。
+	closed.adm.DefaultOpen = true
+	closed.approve("乙", "10.77.0.3")
+	if n := len(closed.state().pol.Rules); n != 0 {
+		t.Errorf("已签过策略的网络被补上了默认规则（%d 条）", n)
+	}
+
+	open := newFixture(t)
+	open.approve("甲", "10.77.0.2")
+	open.approve("乙", "10.77.0.3")
+	if n := len(open.state().pol.Rules); n != 1 {
+		t.Fatalf("默认规则应当保留: %d 条", n)
+	}
+	if _, _, err := open.adm.SignPolicy(ctx, &admin.PolicyFile{}); err != nil {
+		t.Fatal(err)
+	}
+	open.approve("丙", "10.77.0.4")
+	if n := len(open.state().pol.Rules); n != 0 {
+		t.Errorf("管理员清空规则后默认规则又回来了（%d 条）", n)
+	}
+	// 禁止“全部端口”的写法：两条协议通配。
+	if _, _, err := open.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{
+		{Src: "*", Dst: "*", Proto: "tcp", Port: core.RulePortAny}, {Src: "*", Dst: "*", Proto: "udp", Port: core.RulePortAny}}}); err != nil {
+		t.Fatal(err)
+	}
+	rules := open.state().pol.Rules
+	if len(rules) != 2 || core.MatchRule(rules, "x", "y", core.ProtoAny, 0) != nil || core.MatchRule(rules, "x", "y", "tcp", 22) == nil {
+		t.Errorf("协议通配规则不对: %+v", rules)
 	}
 }

@@ -50,6 +50,8 @@ type Peer struct {
 	Fingerprint string     `json:"fingerprint"` // 对端授权公钥指纹
 	// CertFingerprint 是对端当前隧道证书的指纹，用来核对隧道会话出示的证书（差距 G3）。
 	CertFingerprint string `json:"-"`
+	// Wide：与本机的联系只来自写了 "*" 的规则（ADR 0016）。这样的对端可以申请，但没有授权往来时不主动探测。
+	Wide bool `json:"-"`
 }
 
 // Syncer 是同步需要的网关接口。

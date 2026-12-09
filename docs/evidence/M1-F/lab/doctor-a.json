@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "phase": "enrolled",
+  "network_id": "net-c725b2ecb326da98",
+  "name": "node-a",
+  "virtual_ip": "10.77.0.2",
+  "overlay": "10.77.0.0/24",
+  "default_route_v4": "无",
+  "default_route_v6": "无",
+  "checks": [
+    {
+      "id": "enrollment",
+      "status": "pass",
+      "detail": "已注册为 node-a（10.77.0.2），设备绑定与证书验证通过"
+    },
+    {
+      "id": "key-permissions",
+      "status": "pass",
+      "detail": "状态目录与 3 个秘密文件仅属主可访问"
+    },
+    {
+      "id": "overlay-conflict",
+      "status": "pass",
+      "detail": "组网网段 10.77.0.0/24 与本机已有网络没有重叠"
+    },
+    {
+      "id": "gateway",
+      "status": "pass",
+      "detail": "网关控制通路可达，TLS 公钥与登记值一致"
+    },
+    {
+      "id": "tun",
+      "status": "pass",
+      "detail": "隧道接口 qiao0 已启用，地址 10.77.0.2/24，MTU 1300"
+    },
+    {
+      "id": "guard",
+      "status": "pass",
+      "detail": "出站保护已装入内核：组网地址的流量不走隧道就丢弃"
+    },
+    {
+      "id": "routes",
+      "status": "pass",
+      "detail": "只有 10.77.0.0/24 经隧道；默认路由 IPv4 走 无、IPv6 走 无，未被改动"
+    },
+    {
+      "id": "data-path",
+      "status": "pass",
+      "detail": "到网关隧道的会话正常。有规则的对端 0 个：直连 0，经自有网关中继 0，无可用路径 0；另有 2 台设备尚未连接（还没有申请或授权往来，发出申请时建立）"
+    },
+    {
+      "id": "state-proof",
+      "status": "pass",
+      "detail": "中央状态证明有效，还剩 14m53s（提交序号 1）；到期前由同步自动续取"
+    },
+    {
+      "id": "exposure",
+      "status": "pass",
+      "detail": "没有监听在所有接口上的服务"
+    }
+  ]
+}

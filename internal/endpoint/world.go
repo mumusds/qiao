@@ -145,23 +145,25 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 		w.Peers[pb.DeviceID] = *pb
 	}
 	self := en.Binding.DeviceID
-	used := map[string]bool{}
-	for _, r := range pol.Rules {
-		if (r.Proto != "tcp" && r.Proto != "udp") || r.DstPort == 0 {
-			continue
-		}
-		if r.SrcDeviceID == self {
-			used[r.DstDeviceID] = true
-		} else if r.DstDeviceID == self {
-			used[r.SrcDeviceID] = true
-		}
-	}
 	for id := range w.Peers {
-		if !used[id] {
+		// named：有一条两端都写明设备的规则把它与本机联系起来；wide：只靠写了 "*" 的规则（ADR 0016）。
+		named, wide := false, false
+		for i := range pol.Rules {
+			if r := &pol.Rules[i]; r.Relates(self, id) {
+				if r.Wide() {
+					wide = true
+				} else {
+					named = true
+				}
+			}
+		}
+		if !named && !wide {
 			delete(w.Peers, id) // 与本机没有规则的设备不当作对端
 			continue
 		}
-		out.Peers = append(out.Peers, byID[id])
+		p := byID[id]
+		p.Wide = !named
+		out.Peers = append(out.Peers, p)
 	}
 	sort.Slice(out.Peers, func(i, j int) bool { return out.Peers[i].IP.Less(out.Peers[j].IP) })
 	w.Policy = &pol

@@ -2293,3 +2293,144 @@ func TestConcurrentSmoke(t *testing.T) {
 		t.Fatalf("A 的出站规则 %d 条，预期 %d", len(a.evalOut()), n/2)
 	}
 }
+
+// 通配规则与“全部端口”的授权（ADR 0016）。
+func TestWildcardRulesAndAllPortsGrant(t *testing.T) {
+	setRules := func(l *lab, rules ...core.Rule) {
+		for _, d := range []*dev{l.a, l.b, l.c} {
+			d.w.Policy.Rules = append([]core.Rule(nil), rules...)
+		}
+	}
+	def := core.Rule{RuleID: "r-default", GrantGeneration: 1, SrcDeviceID: core.AnyDevice, DstDeviceID: core.AnyDevice, Proto: core.ProtoAny}
+	tcpAny := core.Rule{RuleID: "r-tcp-any", GrantGeneration: 1, SrcDeviceID: core.AnyDevice, DstDeviceID: core.AnyDevice, Proto: "tcp", MaxSeconds: h8}
+
+	t.Run("默认规则下申请任意端口与全部端口", func(t *testing.T) {
+		l := newLab(t)
+		setRules(l, def)
+		one, _ := l.establish(l.a, l.b, "udp", 5353, h1, h1)
+		if r := l.a.out(one); r.RuleID != "r-default" {
+			t.Errorf("具体端口的申请依据的规则是 %q", r.RuleID)
+		}
+		all, _ := l.establish(l.c, l.b, core.ProtoAny, 0, 0, 0)
+		in := l.b.evalIn()
+		var got *Effective
+		for i := range in {
+			if in[i].RequestID == all {
+				got = &in[i]
+			}
+		}
+		if got == nil || got.Proto != core.ProtoAny || got.Port != 0 || got.Until != 0 {
+			t.Fatalf("全部端口的授权没有按 any/0 永久放行: %+v", got)
+		}
+		// 撤回全部端口不影响同一目的端上别人的具体端口。
+		noErr(t, l.b.book.Refuse(bg, l.b.w, all))
+		if has(l.b.evalIn(), all) || !has(l.b.evalIn(), one) {
+			t.Error("撤回全部端口后的放行集合不对")
+		}
+	})
+
+	t.Run("协议通配不覆盖全部端口的申请", func(t *testing.T) {
+		l := newLab(t)
+		setRules(l, tcpAny)
+		id, err := l.a.book.Draft(bg, l.b.id, core.ProtoAny, 0, 0)
+		noErr(t, err)
+		wantErr(t, l.a.book.Submit(bg, l.a.w, id), ErrNoRule, "tcp/0 的规则下提交全部端口")
+		id, err = l.a.book.Draft(bg, l.b.id, "udp", 53, h1)
+		noErr(t, err)
+		wantErr(t, l.a.book.Submit(bg, l.a.w, id), ErrNoRule, "tcp/0 的规则下提交 udp")
+		if sec, ok := l.a.w.Cap(l.a.id, l.b.id, "tcp", 8080); !ok || sec != h8 {
+			t.Errorf("tcp/0 的上限: %d %v", sec, ok)
+		}
+		// 目的端也按自己的规则核：来源端自称有 any/0 的规则没有用。
+		setRules(l, def)
+		id, err = l.a.book.Draft(bg, l.b.id, core.ProtoAny, 0, 0)
+		noErr(t, err)
+		noErr(t, l.a.book.Submit(bg, l.a.w, id))
+		l.b.w.Policy.Rules = []core.Rule{tcpAny}
+		if _, _, errs := l.deliverErrs(l.a, l.b); len(errs) != 1 || !errors.Is(errs[0], ErrNoRule) {
+			t.Fatalf("目的端没有 any/0 的规则却收下了全部端口的申请: %v", errs)
+		}
+	})
+
+	t.Run("更具体的规则优先并带来自己的上限", func(t *testing.T) {
+		l := newLab(t)
+		named := core.Rule{RuleID: "r-ab-22", GrantGeneration: 1, SrcDeviceID: "dev-a", DstDeviceID: "dev-b", Proto: "tcp", DstPort: 22, MaxSeconds: h1}
+		setRules(l, def, tcpAny, named)
+		for port, want := range map[uint16]uint64{22: h1, 23: h8} {
+			if sec, ok := l.a.w.Cap("dev-a", "dev-b", "tcp", port); !ok || sec != want {
+				t.Errorf("tcp/%d 的上限 %d %v，预期 %d", port, sec, ok, want)
+			}
+		}
+		if sec, ok := l.a.w.Cap("dev-a", "dev-b", "udp", 53); !ok || sec != 0 {
+			t.Errorf("udp/53 应落到默认规则: %d %v", sec, ok)
+		}
+		// 管理员后来加了更具体的规则：旧授权依据的规则变了，须重新申请（只紧不松）。
+		setRules(l, def)
+		id, _ := l.establish(l.a, l.b, "tcp", 22, h8, h8)
+		setRules(l, def, named)
+		if has(l.a.evalOut(), id) || has(l.b.evalIn(), id) {
+			t.Error("命中的规则换了之后旧授权仍在放行")
+		}
+	})
+
+	t.Run("授权对象不接受 tcp/0", func(t *testing.T) {
+		l := newLab(t)
+		setRules(l, def)
+		for _, c := range []struct {
+			proto string
+			port  uint16
+		}{{"tcp", 0}, {"udp", 0}, {core.ProtoAny, 22}, {"*", 0}} {
+			if _, err := l.a.book.Draft(bg, l.b.id, c.proto, c.port, h1); !errors.Is(err, ErrBadRequest) {
+				t.Errorf("Draft(%s/%d) = %v", c.proto, c.port, err)
+			}
+		}
+	})
+}
+
+// 申请发出后、批准前，覆盖它的规则换了：Rebind 按当前规则签成新修订，目的端才收得下。
+// 已批准过的不自动重签；当前没有规则覆盖的原样留着。
+func TestRebindPendingRequestWhenRuleChanges(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	def := core.Rule{RuleID: "r-default", GrantGeneration: 1, SrcDeviceID: core.AnyDevice, DstDeviceID: core.AnyDevice, Proto: core.ProtoAny}
+	named := l.a.w.Policy.Rules
+	a.w.Policy.Rules = []core.Rule{def} // A 还在默认规则上；B 已经换成具体规则
+	id, err := a.book.Draft(bg, b.id, "tcp", 22, h8)
+	noErr(t, err)
+	noErr(t, a.book.Submit(bg, a.w, id))
+	if _, _, errs := l.deliverErrs(a, b); len(errs) != 1 || !errors.Is(errs[0], ErrNoRule) {
+		t.Fatalf("B 应当拒收依据旧规则的申请: %v", errs)
+	}
+	if n, err := a.book.Rebind(bg, a.w); err != nil || n != 0 {
+		t.Fatalf("规则没变时不应重签: %d %v", n, err)
+	}
+	a.w.Policy.Rules = named
+	n, err := a.book.Rebind(bg, a.w)
+	noErr(t, err)
+	if r := a.out(id); n != 1 || r.Revision != 2 || r.RuleID != "r-ab-22" || r.State != StRequested {
+		t.Fatalf("重签后: n=%d 行=%+v", n, r)
+	}
+	l.deliver(a, b)
+	if r := b.in(id); r.State != StPending || r.Revision != 2 {
+		t.Fatalf("B 没有收下新修订: %+v", r)
+	}
+	// 已批准并生效的：规则再变也不自动重签。
+	rc := l.grant(b, id, h1)
+	_ = rc
+	l.deliver(b, a)
+	a.w.Policy.Rules, b.w.Policy.Rules = []core.Rule{def}, []core.Rule{def}
+	if n, err := a.book.Rebind(bg, a.w); err != nil || n != 0 || a.out(id).Revision != 2 {
+		t.Fatalf("已批准的申请被自动重签: %d %v", n, err)
+	}
+	if has(a.evalOut(), id) {
+		t.Error("依据的规则换了，旧授权仍在放行")
+	}
+	// 没有规则覆盖：留着不动。
+	id2, err := a.book.Draft(bg, b.id, "tcp", 8080, h1)
+	noErr(t, err)
+	noErr(t, a.book.Submit(bg, a.w, id2))
+	a.w.Policy.Rules = named
+	if n, err := a.book.Rebind(bg, a.w); err != nil || n != 0 || a.out(id2).Revision != 1 {
+		t.Fatalf("没有规则覆盖的申请被重签: %d %v", n, err)
+	}
+}

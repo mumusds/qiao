@@ -371,10 +371,15 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 	}
 	var parts, down []string
 	direct, relay := 0, 0
-	related := 0
+	related, idle := 0, 0
 	for _, p := range st.Peers {
 		// 成员目录里的条目（与本机没有规则）本来就不建立数据路径，不计入。
 		if !p.Related {
+			continue
+		}
+		// 尚未连接：与它还没有申请或授权往来，本机不主动探测（ADR 0016）。这不是故障，不计入。
+		if p.Path == ipc.PathIdle {
+			idle++
 			continue
 		}
 		related++
@@ -388,6 +393,9 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 		}
 	}
 	parts = append(parts, fmt.Sprintf("有规则的对端 %d 个：直连 %d，经自有网关中继 %d，无可用路径 %d", related, direct, relay, len(down)))
+	if idle > 0 {
+		parts = append(parts, fmt.Sprintf("另有 %d 台设备尚未连接（还没有申请或授权往来，发出申请时建立）", idle))
+	}
 	if st.LastSyncError != "" {
 		parts = append(parts, "最近一次策略同步失败（沿用本机已验证的规则）")
 	}

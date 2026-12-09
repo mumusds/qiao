@@ -170,13 +170,8 @@ func (w *World) rule(src, dst, proto string, port uint16) *core.Rule {
 	if w.Policy == nil {
 		return nil
 	}
-	for i := range w.Policy.Rules {
-		r := &w.Policy.Rules[i]
-		if r.SrcDeviceID == src && r.DstDeviceID == dst && r.Proto == proto && r.DstPort == port {
-			return r
-		}
-	}
-	return nil
+	// 取最具体的一条：具体端口先于协议通配，再先于 any/0；“全部端口”的申请只有 any/0 能覆盖（ADR 0016）。
+	return core.MatchRule(w.Policy.Rules, src, dst, proto, port)
 }
 
 func (w *World) policyVersion() uint64 {
@@ -399,7 +394,7 @@ func enqueue(tx *sql.Tx, peer, id string, kind int, raw []byte, now int64) error
 
 // Draft 新建一条草稿。草稿只在本机，不发给任何人（T27）。
 func (b *Book) Draft(ctx context.Context, peer, proto string, port uint16, seconds uint64) (string, error) {
-	if peer == "" || (proto != "tcp" && proto != "udp") || port == 0 || !validSeconds(seconds) {
+	if peer == "" || !core.ValidGrantScope(proto, port) || !validSeconds(seconds) {
 		return "", ErrBadRequest
 	}
 	id, now := newID(), b.now().Unix()
@@ -414,7 +409,7 @@ func (b *Book) Draft(ctx context.Context, peer, proto string, port uint16, secon
 // Edit 修改一条出口记录的端口或时长。已发出的记录被改回草稿：原来的许可立即不再使用，
 // 需要重新 Submit 并由目的端重新批准（扩权须重审，T28）。
 func (b *Book) Edit(ctx context.Context, id, proto string, port uint16, seconds uint64) error {
-	if (proto != "tcp" && proto != "udp") || port == 0 || !validSeconds(seconds) {
+	if !core.ValidGrantScope(proto, port) || !validSeconds(seconds) {
 		return ErrBadRequest
 	}
 	b.mu.Lock()
@@ -432,6 +427,39 @@ func (b *Book) Edit(ctx context.Context, id, proto string, port uint16, seconds 
 			WHERE request_id=?`, proto, port, seconds, StDraft, b.now().Unix(), id)
 		return err
 	})
+}
+
+// Rebind 处理“申请发出之后、对方批准之前，覆盖它的中央规则换了”的情况：按当前规则把申请重新签成新修订。
+//
+// 一份申请写明它依据的规则与授权世代，目的端只收与自己所见规则一致的申请。规则换了（管理员加了更具体的规则，
+// 或把默认规则换成具体规则，ADR 0016）之后，旧修订会被一直拒收。申请还没有人批准过，重新签发不改变任何人的决定；
+// 已经批准过的不在此列——依据的规则变了，须由人重新申请、重新批准（只紧不松）。
+// 当前没有规则覆盖的申请原样留着，界面会说明原因。返回重新签发的条数。
+func (b *Book) Rebind(ctx context.Context, w *World) (int, error) {
+	if b.signer == nil {
+		return 0, nil
+	}
+	var rows []Row
+	err := b.db.View(ctx, func(tx *sql.Tx) (err error) { rows, err = listRows(tx, "outbound"); return })
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := range rows {
+		r := &rows[i]
+		if r.State != StRequested {
+			continue
+		}
+		rule := w.rule(w.Self.DeviceID, r.Peer, r.Proto, r.Port)
+		if rule == nil || (rule.RuleID == r.RuleID && rule.GrantGeneration == r.GrantGen) {
+			continue
+		}
+		if err := b.Submit(ctx, w, r.RequestID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // Submit 把草稿（或被拒、过期、撤回后的记录）签成新的修订并放进待发队列。

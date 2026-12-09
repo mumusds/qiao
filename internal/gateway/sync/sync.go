@@ -105,6 +105,10 @@ type view struct {
 	byID    map[string]*member
 	byKeyID map[string]*member // 授权公钥的密钥 ID → 成员
 	pairs   map[[2]netip.Addr]struct{}
+	// 通配规则（ADR 0016）不展开成 N×N：all 是存在 * → * 的规则；wide 是与任意设备都有规则的成员；ips 是全部成员地址。
+	all     bool
+	wide    map[netip.Addr]struct{}
+	ips     map[netip.Addr]struct{}
 	policy  []byte
 	version uint64
 }
@@ -165,7 +169,8 @@ func NewService(ctx context.Context, db *store.DB, trust *core.TrustBundle, now 
 
 // Refresh 重新从库里算出视图。发布策略后、以及定期（新设备签发后）调用。
 func (s *Service) Refresh(ctx context.Context) error {
-	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{}}
+	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{},
+		wide: map[netip.Addr]struct{}{}, ips: map[netip.Addr]struct{}{}}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `select binding, name, name_obj, updated_at from enrollments where state = 'issued'`)
 		if err != nil {
@@ -218,8 +223,25 @@ func (s *Service) Refresh(ctx context.Context) error {
 			// 库里的策略验不过：当作没有策略，谁也发现不了谁。
 			v.policy, v.version = nil, 0
 		} else {
+			for _, m := range v.byID {
+				v.ips[m.ip] = struct{}{}
+			}
 			for _, r := range p.Rules {
+				if !core.ValidRuleScope(r.Proto, r.DstPort) {
+					continue
+				}
 				a, b := v.byID[r.SrcDeviceID], v.byID[r.DstDeviceID]
+				switch {
+				case r.SrcDeviceID == core.AnyDevice && r.DstDeviceID == core.AnyDevice:
+					v.all = true
+					continue
+				case r.SrcDeviceID == core.AnyDevice && b != nil:
+					v.wide[b.ip] = struct{}{}
+					continue
+				case r.DstDeviceID == core.AnyDevice && a != nil:
+					v.wide[a.ip] = struct{}{}
+					continue
+				}
 				if a == nil || b == nil {
 					continue
 				}
@@ -235,8 +257,27 @@ func (s *Service) Refresh(ctx context.Context) error {
 // Allowed 判定 querier 能否得知 target 的候选地址：两者之间存在策略规则才行。
 // 它在数据面收包路径上被调用，只读一个原子指针。
 func (s *Service) Allowed(querier, target netip.Addr) bool {
-	_, ok := s.cur.Load().pairs[[2]netip.Addr{querier, target}]
-	return ok
+	return s.cur.Load().related(querier, target)
+}
+
+// related 判定两个地址之间是否存在策略规则。通配规则只对在册成员成立。
+func (v *view) related(a, b netip.Addr) bool {
+	if _, ok := v.pairs[[2]netip.Addr{a, b}]; ok {
+		return true
+	}
+	if a == b {
+		return false
+	}
+	if !v.all {
+		_, wa := v.wide[a]
+		_, wb := v.wide[b]
+		if !wa && !wb {
+			return false
+		}
+	}
+	_, ia := v.ips[a]
+	_, ib := v.ips[b]
+	return ia && ib
 }
 
 // Publish 保存一份新的策略快照。必须是策略密钥签署、属于本网络与当前信任世代、版本高于已有版本。
@@ -322,7 +363,7 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		if m == who {
 			continue
 		}
-		if _, ok := v.pairs[[2]netip.Addr{who.ip, m.ip}]; ok {
+		if v.related(who.ip, m.ip) {
 			resp.Peers = append(resp.Peers, m.binding)
 		} else if dir {
 			// 成员目录：只有签名的绑定与名称，不含真实地址、策略或授权关系；候选地址仍只按规则给（Allowed）。

@@ -1,5 +1,10 @@
 package core
 
+import (
+	"errors"
+	"strconv"
+)
+
 // 本文件定义 M0-B 涉及的签名对象。字段以整数键编码，模式见 api/schema/objects.cddl。
 // 时间一律为 UTC 的 Unix 秒。所有对象都带 NetworkID，Verify 会核对它。
 
@@ -64,10 +69,10 @@ type StateHeader struct {
 type Rule struct {
 	RuleID          string `cbor:"1,keyasint"`
 	GrantGeneration uint64 `cbor:"2,keyasint"` // 授权世代；删除后重建必须递增
-	SrcDeviceID     string `cbor:"3,keyasint"`
+	SrcDeviceID     string `cbor:"3,keyasint"` // 设备编号，或 "*"
 	DstDeviceID     string `cbor:"4,keyasint"`
-	Proto           string `cbor:"5,keyasint"` // "tcp" 或 "udp"
-	DstPort         uint16 `cbor:"6,keyasint"`
+	Proto           string `cbor:"5,keyasint"` // "tcp"、"udp"，或 "any"（端口须为 0）
+	DstPort         uint16 `cbor:"6,keyasint"` // 0 表示任意端口
 	MaxSeconds      uint64 `cbor:"7,keyasint"` // 0 表示允许永久
 }
 
@@ -124,3 +129,128 @@ type FreshnessProof struct {
 
 func (FreshnessProof) MsgType() MsgType  { return MsgFreshnessProof }
 func (p FreshnessProof) Network() string { return p.NetworkID }
+
+// 通配写法（ADR 0016）。不增加字段，旧版本遇到它们只会更严：跳过这条规则，或拒收这份申请。
+const (
+	// AnyDevice 用在规则的来源或目的：任意已入网设备。
+	AnyDevice = "*"
+	// ProtoAny 与端口 0 一起出现：全部 TCP 与 UDP 端口。
+	ProtoAny = "any"
+)
+
+// ValidRuleScope 判定规则的协议端口写法：tcp/udp 加具体端口；tcp/udp 加 0（该协议任意单个端口）；any 加 0（全部）。
+func ValidRuleScope(proto string, port uint16) bool {
+	switch proto {
+	case "tcp", "udp":
+		return true
+	case ProtoAny:
+		return port == 0
+	}
+	return false
+}
+
+// ValidGrantScope 判定申请、决定、回执的协议端口写法：tcp/udp 加具体端口，或 any 加 0（这台设备的全部 TCP+UDP 端口）。
+func ValidGrantScope(proto string, port uint16) bool {
+	return ((proto == "tcp" || proto == "udp") && port != 0) || (proto == ProtoAny && port == 0)
+}
+
+// Wide 报告规则的来源或目的是否写成了任意设备。
+func (r *Rule) Wide() bool { return r.SrcDeviceID == AnyDevice || r.DstDeviceID == AnyDevice }
+
+// rank 给出这条规则对一次访问的贴合程度；-1 表示不覆盖。端口越具体越优先，其次是设备写得具体。
+func (r *Rule) rank(src, dst, proto string, port uint16) int {
+	if src == dst || !ValidRuleScope(r.Proto, r.DstPort) || !ValidGrantScope(proto, port) {
+		return -1
+	}
+	if (r.SrcDeviceID != src && r.SrcDeviceID != AnyDevice) || (r.DstDeviceID != dst && r.DstDeviceID != AnyDevice) {
+		return -1
+	}
+	n := 0
+	switch {
+	case r.Proto == ProtoAny: // 覆盖一切，含“全部端口”的申请
+	case proto == ProtoAny:
+		return -1 // “全部端口”的申请只有 any/0 的规则能覆盖
+	case r.Proto != proto:
+		return -1
+	case r.DstPort == 0:
+		n = 4
+	case r.DstPort == port:
+		n = 8
+	default:
+		return -1
+	}
+	if r.SrcDeviceID == src {
+		n += 2
+	}
+	if r.DstDeviceID == dst {
+		n++
+	}
+	return n
+}
+
+// MatchRule 找出覆盖这次访问的规则里最具体的一条；没有则为 nil（默认拒绝）。
+func MatchRule(rules []Rule, src, dst, proto string, port uint16) *Rule {
+	var best *Rule
+	bestRank := -1
+	for i := range rules {
+		if n := rules[i].rank(src, dst, proto, port); n > bestRank {
+			best, bestRank = &rules[i], n
+		}
+	}
+	return best
+}
+
+// Relates 报告这条规则是否把 a、b 两台设备联系在一起（任一方向）。
+func (r *Rule) Relates(a, b string) bool {
+	if a == b || !ValidRuleScope(r.Proto, r.DstPort) {
+		return false
+	}
+	m := func(pat, id string) bool { return pat == id || pat == AnyDevice }
+	return (m(r.SrcDeviceID, a) && m(r.DstDeviceID, b)) || (m(r.SrcDeviceID, b) && m(r.DstDeviceID, a))
+}
+
+// RulePort 是策略文件与草稿里的端口：1～65535，或写成 "*" 表示任意端口。
+// 缺省不写得到 0，是不合法的——漏写端口不会被当成任意端口。
+type RulePort int
+
+// RulePortAny 是 "*" 在内存里的值。
+const RulePortAny RulePort = -1
+
+func (p RulePort) MarshalJSON() ([]byte, error) {
+	if p == RulePortAny {
+		return []byte(`"*"`), nil
+	}
+	return []byte(strconv.Itoa(int(p))), nil
+}
+
+func (p *RulePort) UnmarshalJSON(b []byte) error {
+	if string(b) == `"*"` {
+		*p = RulePortAny
+		return nil
+	}
+	n, err := strconv.Atoi(string(b))
+	if err != nil || n < 1 || n > 65535 {
+		return errors.New(`端口须为 1～65535 的数字或 "*"`)
+	}
+	*p = RulePort(n)
+	return nil
+}
+
+// Wire 换成规则对象里的端口值。ok 为假：没写端口。
+func (p RulePort) Wire() (port uint16, ok bool) {
+	switch {
+	case p == RulePortAny:
+		return 0, true
+	case p >= 1 && p <= 65535:
+		return uint16(p), true
+	}
+	return 0, false
+}
+
+// RulePortOf 是 Wire 的反向。
+func RulePortOf(port uint16) RulePort {
+	if port == 0 {
+		return RulePortAny
+	}
+	return RulePort(port)
+}

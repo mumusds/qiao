@@ -128,6 +128,16 @@ type RuleView struct {
 	MaxSeconds       uint64 // 0：不设上限
 }
 
+// AnySrc、AnyDst：这一端写的是“任意设备”（ADR 0016）。
+func (r RuleView) AnySrc() bool { return r.SrcID == core.AnyDevice }
+func (r RuleView) AnyDst() bool { return r.DstID == core.AnyDevice }
+
+// Scope 是协议端口的文字。
+func (r RuleView) Scope() string { return control.ScopeText(r.Proto, r.Port, true) }
+
+// Default：这是默认规则“任意设备之间都可以申请任意端口”。
+func (r RuleView) Default() bool { return r.AnySrc() && r.AnyDst() && r.Proto == core.ProtoAny }
+
 // Line 给出规则的一行文字，用于比较差异。写法与草稿的一致（名称优先，不在册的写编号）。
 func (r RuleView) Line() string {
 	name := func(n, id string) string {
@@ -136,7 +146,7 @@ func (r RuleView) Line() string {
 		}
 		return n
 	}
-	return control.RuleLine(name(r.SrcName, r.SrcID), name(r.DstName, r.DstID), r.Proto, int(r.Port), r.MaxSeconds)
+	return control.RuleLine(name(r.SrcName, r.SrcID), name(r.DstName, r.DstID), r.Proto, r.Port, r.MaxSeconds)
 }
 
 // PolicyView 是当前发布的策略。

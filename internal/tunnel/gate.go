@@ -33,6 +33,27 @@ type flowKey struct {
 	port  uint16 // 服务端口
 }
 
+// allKey 是“该对端的全部 TCP 与 UDP 端口”（ADR 0016）在表里的键：协议与端口都为 0。
+// 它与具体端口的键并存、各自增删；判定时先查具体键，再查它。
+func allKey(peer netip.Addr) flowKey { return flowKey{peer: peer} }
+
+// keyOf 把一条规则换成表键。ok 为假：规则不合规，不进表（等于拒绝）。
+func keyOf(r Rule) (flowKey, bool) {
+	if r.Proto == protoAnyName {
+		return allKey(r.Peer), r.Port == 0
+	}
+	pn := protoNum(r.Proto)
+	return flowKey{r.Peer, pn, r.Port}, pn != 0 && r.Port != 0
+}
+
+func hit(m map[flowKey]struct{}, peer netip.Addr, proto uint8, port uint16) bool {
+	if _, ok := m[flowKey{peer, proto, port}]; ok {
+		return true
+	}
+	_, ok := m[allKey(peer)]
+	return ok
+}
+
 type gateState struct {
 	self  netip.Addr
 	peers map[netip.Addr]struct{} // 与本机有中央规则的对端：可以探测与建连
@@ -43,6 +64,8 @@ type gateState struct {
 const (
 	protoTCP = 6
 	protoUDP = 17
+
+	protoAnyName = "any" // 与 core.ProtoAny 同值；本包不导入 core
 )
 
 func protoNum(s string) uint8 {
@@ -64,8 +87,8 @@ func newGate(self netip.Addr) *gate {
 func ruleKeys(self netip.Addr, rules []Rule) map[flowKey]struct{} {
 	m := make(map[flowKey]struct{}, len(rules))
 	for _, r := range rules {
-		if pn := protoNum(r.Proto); pn != 0 && r.Port != 0 && r.Peer.Is4() && r.Peer != self {
-			m[flowKey{r.Peer, pn, r.Port}] = struct{}{}
+		if k, ok := keyOf(r); ok && r.Peer.Is4() && r.Peer != self {
+			m[k] = struct{}{}
 		}
 	}
 	return m
@@ -135,10 +158,10 @@ func (g *gate) allowOut(p []byte) bool {
 	}
 	_, _, proto, sport, dport, syn, ok := packetInfo(p)
 	if ok {
-		if _, hit := st.out[flowKey{dst, proto, dport}]; hit { // 本机发起，去对端的服务端口
+		if hit(st.out, dst, proto, dport) { // 本机发起，去对端的服务端口
 			return true
 		}
-		if _, hit := st.in[flowKey{dst, proto, sport}]; hit && !syn { // 本机服务的回程
+		if !syn && hit(st.in, dst, proto, sport) { // 本机服务的回程
 			return true
 		}
 	}
@@ -160,10 +183,10 @@ func (g *gate) allowIn(p []byte) bool {
 	}
 	_, _, proto, sport, dport, syn, ok := packetInfo(p)
 	if ok {
-		if _, hit := st.in[flowKey{src, proto, dport}]; hit { // 对端发起，到本机的服务端口
+		if hit(st.in, src, proto, dport) { // 对端发起，到本机的服务端口
 			return true
 		}
-		if _, hit := st.out[flowKey{src, proto, sport}]; hit && !syn { // 本机发起的连接的回程
+		if !syn && hit(st.out, src, proto, sport) { // 本机发起的连接的回程
 			return true
 		}
 	}

@@ -77,6 +77,25 @@ type Admin struct {
 	now    func() time.Time
 	// CertLifetime 是签发的设备证书有效期；只能短于 nebcert.MaxDeviceCertLifetime。
 	CertLifetime time.Duration
+	// DefaultOpen：这个网络从未签过策略时，首次签状态签入默认规则“任意设备之间都可以申请”（ADR 0016）。
+	// 放不放行仍由目的设备的所有者决定。取自状态目录里的 default-policy 文件；没有该文件时为真。
+	DefaultOpen bool
+}
+
+const fileDefaultPolicy = "default-policy"
+
+// SetDefaultPolicy 记下这个网络的默认策略：open 或 closed。它只在从未签过策略时起作用。
+func SetDefaultPolicy(dir, v string) error {
+	if v != "open" && v != "closed" {
+		return fmt.Errorf("admin: default-policy 须为 open 或 closed")
+	}
+	return writeFileAtomic(filepath.Join(dir, fileDefaultPolicy), []byte(v+"\n"), 0o644)
+}
+
+// HasDefaultPolicy 报告是否已经记过默认策略。
+func HasDefaultPolicy(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, fileDefaultPolicy))
+	return err == nil
 }
 
 // Init 创建一个新网络：生成三把角色密钥与根证书，写出信任根。
@@ -209,7 +228,11 @@ func Open(ctx context.Context, dir string, secret []byte, now func() time.Time) 
 		db.Close()
 		return nil, fmt.Errorf("admin: 策略密钥文件与信任根不符")
 	}
-	return &Admin{Trust: t, issuer: issuer, policy: policy, db: db, now: now, CertLifetime: DefaultCertLifetime}, nil
+	open := true
+	if v, err := os.ReadFile(filepath.Join(dir, fileDefaultPolicy)); err == nil && strings.TrimSpace(string(v)) != "open" {
+		open = false // 写了别的值一律按 closed：默认拒绝
+	}
+	return &Admin{Trust: t, issuer: issuer, policy: policy, db: db, now: now, CertLifetime: DefaultCertLifetime, DefaultOpen: open}, nil
 }
 
 func (a *Admin) Close() error { return a.db.Close() }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
 )
 
 // 策略草稿的状态。
@@ -85,7 +86,15 @@ func (s *Service) ParseDraft(body []byte) ([]control.DraftRule, error) {
 	seen := map[string]bool{}
 	out := make([]control.DraftRule, 0, len(f.Rules))
 	for i, r := range f.Rules {
+		// "*" 是任意已入网设备（ADR 0016）；两端各用一个占位，所以 * → * 不算“同一台设备”。
 		src, dst := find(r.Src), find(r.Dst)
+		if strings.TrimSpace(r.Src) == core.AnyDevice {
+			src = &member{deviceID: core.AnyDevice, name: core.AnyDevice}
+		}
+		if strings.TrimSpace(r.Dst) == core.AnyDevice {
+			dst = &member{deviceID: core.AnyDevice, name: core.AnyDevice}
+		}
+		port, portOK := r.Port.Wire()
 		switch {
 		case src == nil:
 			return nil, fmt.Errorf("%w: 第 %d 条的来源 %q 不是在册设备", ErrDraftInvalid, i+1, r.Src)
@@ -93,10 +102,12 @@ func (s *Service) ParseDraft(body []byte) ([]control.DraftRule, error) {
 			return nil, fmt.Errorf("%w: 第 %d 条的目的 %q 不是在册设备", ErrDraftInvalid, i+1, r.Dst)
 		case src == dst:
 			return nil, fmt.Errorf("%w: 第 %d 条的来源与目的是同一台设备", ErrDraftInvalid, i+1)
-		case r.Proto != "tcp" && r.Proto != "udp":
-			return nil, fmt.Errorf("%w: 第 %d 条的协议须为 tcp 或 udp", ErrDraftInvalid, i+1)
-		case r.Port < 1 || r.Port > 65535:
-			return nil, fmt.Errorf("%w: 第 %d 条的端口须在 1～65535", ErrDraftInvalid, i+1)
+		case r.Proto != "tcp" && r.Proto != "udp" && r.Proto != core.ProtoAny:
+			return nil, fmt.Errorf("%w: 第 %d 条的协议须为 tcp、udp 或 any", ErrDraftInvalid, i+1)
+		case !portOK:
+			return nil, fmt.Errorf("%w: 第 %d 条的端口须在 1～65535，或写 \"*\"", ErrDraftInvalid, i+1)
+		case !core.ValidRuleScope(r.Proto, port):
+			return nil, fmt.Errorf("%w: 第 %d 条的协议为 any 时端口须写 \"*\"", ErrDraftInvalid, i+1)
 		}
 		if r.Max != "" && r.Max != "permanent" {
 			if d, err := time.ParseDuration(r.Max); err != nil || d < time.Minute {
@@ -106,7 +117,7 @@ func (s *Service) ParseDraft(body []byte) ([]control.DraftRule, error) {
 			r.Max = ""
 		}
 		r.Src, r.Dst = src.name, dst.name
-		key := fmt.Sprintf("%s|%s|%s|%d", src.deviceID, dst.deviceID, r.Proto, r.Port)
+		key := fmt.Sprintf("%s|%s|%s|%d", src.deviceID, dst.deviceID, r.Proto, port)
 		if seen[key] {
 			return nil, fmt.Errorf("%w: 第 %d 条与前面的规则重复", ErrDraftInvalid, i+1)
 		}

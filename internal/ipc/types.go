@@ -47,13 +47,17 @@ type Peer struct {
 	CertFingerprint string `json:"cert_fingerprint,omitempty"`
 	// Related：与本机之间有中央规则（可以申请访问）。为假的只是成员目录里的条目。
 	Related bool `json:"related"`
-	// Path：direct 直连；relay 经自有网关中继；none 没有可用数据路径。来源是本机观察。
+	// Path：direct 直连；relay 经自有网关中继；none 没有可用数据路径；
+	// idle 尚未连接——与它还没有申请或授权往来，本机不主动探测（ADR 0016）。来源是本机观察。
 	Path  string `json:"path,omitempty"`
 	Since int64  `json:"since,omitempty"`
 	// Online：网关上报的在线状态（online / stale / unknown）及其时间；没有资料时为 unknown。
 	Online   string `json:"online,omitempty"`
 	OnlineAt int64  `json:"online_at,omitempty"`
 }
+
+// PathIdle 见 Peer.Path。
+const PathIdle = "idle"
 
 // 一行所处的阶段（UX-03）。许可、等待谁、执行失败分别表达，不合并成一个“状态”。
 const (

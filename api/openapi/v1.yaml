@@ -198,7 +198,7 @@ paths:
         required: true
         content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, head, body], properties: {csrf: {type: string}, head: {type: string}, body: {type: string, description: "JSON：{\"rules\":[DraftRule…]}，至多 64 KiB、500 条"}, note: {type: string, maxLength: 500}}}}}
       responses:
-        "303": {description: 已保存，跳回 /policy?submitted=编号}
+        "303": {description: "已保存，跳回 /policy?submitted=编号"}
         "400": {description: 内容不合法（原文留在表单里）}
         "403": {description: 角色无权，或请求未通过防伪校验}
         "409": {description: 状态已变化；页面含差异}
@@ -292,8 +292,12 @@ components:
       properties:
         src: {type: string, description: 来源设备的名称或编号}
         dst: {type: string}
-        proto: {type: string, enum: [tcp, udp]}
-        port: {type: integer, minimum: 1, maximum: 65535}
+        proto: {type: string, enum: [tcp, udp, any], description: "any：什么都可以申请，含全部端口；此时 port 须为 \"*\"（ADR 0016）"}
+        port:
+          description: "1～65535，或 \"*\"：该协议的任意单个端口。不可省略"
+          oneOf:
+            - {type: integer, minimum: 1, maximum: 65535}
+            - {type: string, enum: ["*"]}
         max: {type: string, description: "单次授权的最长时间（如 1h）；省略或 permanent 表示可永久"}
     Draft:
       type: object

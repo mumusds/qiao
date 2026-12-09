@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/hostnet"
@@ -197,6 +198,12 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		return tunnel.Rule{Peer: ip, Proto: r.Proto, Port: r.Port}, err == nil
 	}
 	portOK := func() error {
+		if op.Proto == core.ProtoAny {
+			if op.Port != 0 {
+				return grants.ErrBadRequest // 全部端口（ADR 0016）不带端口号
+			}
+			return nil
+		}
 		if op.Port == d.o.controlPort && op.Proto == "tcp" {
 			return ipc.Errf(ipc.CodeBadRequest, "这个端口保留给对端控制消息，不能申请")
 		}
@@ -389,7 +396,7 @@ func (d *daemon) noteRequests(ctx context.Context) {
 		}
 		key := fmt.Sprintf("request/%s/%d", r.RequestID, r.Revision)
 		_, ip, _ := d.peerInfo(r.Peer)
-		detail := fmt.Sprintf("%s 申请访问本机 %s/%d", ip, r.Proto, r.Port)
+		detail := fmt.Sprintf("%s 申请访问本机 %s", ip, control.ScopeText(r.Proto, r.Port, false))
 		if _, err := d.book.AddEvent(ctx, grants.EvRequestNew, key, r.RequestID, detail, true); err != nil {
 			d.log.Warn("记录事件失败", "error", err)
 		}

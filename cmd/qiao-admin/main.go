@@ -80,8 +80,9 @@ func main() {
 		fmt.Println(version.String(program))
 	case "init":
 		overlay := fs.String("overlay", preflight.DefaultOverlay, "组网 IPv4 网段")
+		defPol := fs.String("default-policy", "open", "从未签过策略时的默认规则：open（设备之间都可以申请，由目的设备所有者决定）或 closed（没有规则，全部拒绝）")
 		fs.Parse(args)
-		err = cmdInit(ctx, c, *overlay)
+		err = cmdInit(ctx, c, *overlay, *defPol)
 	case "pending":
 		fs.Parse(args)
 		err = cmdPending(ctx, c)
@@ -182,7 +183,7 @@ func main() {
 	}
 }
 
-func cmdInit(ctx context.Context, c common, overlayIn string) error {
+func cmdInit(ctx context.Context, c common, overlayIn, defPol string) error {
 	overlay, err := preflight.ParseOverlay(overlayIn)
 	if err != nil {
 		return err
@@ -194,6 +195,12 @@ func cmdInit(ctx context.Context, c common, overlayIn string) error {
 	trust, err := admin.Init(ctx, *c.dir, overlay, secret, keystore.DefaultKDF, time.Now)
 	if err != nil {
 		return err
+	}
+	// 默认策略只在首次初始化时记下；重复执行 init 不改它。
+	if !admin.HasDefaultPolicy(*c.dir) {
+		if err := admin.SetDefaultPolicy(*c.dir, defPol); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("网络标识：%s\n组网网段：%s（网关 %s，可容纳 %d 台设备）\n", trust.NetworkID, trust.Overlay, preflight.GatewayAddr(overlay), preflight.UsableDevices(overlay))
 	fmt.Printf("信任根文件：%s\n信任根指纹：%s\n", filepath.Join(*c.dir, "trust.json"), trust.Fingerprint())
@@ -316,7 +323,7 @@ func showPolicy(ctx context.Context, a *admin.Admin) error {
 	}
 	fmt.Printf("策略第 %d 版，%d 条规则：\n", p.Version, len(p.Rules))
 	for _, r := range p.Rules {
-		fmt.Printf("  %s  %s → %s  %s/%d  上限 %s  授权世代 %d\n", r.RuleID, r.SrcDeviceID, r.DstDeviceID, r.Proto, r.DstPort, maxText(r.MaxSeconds), r.GrantGeneration)
+		fmt.Printf("  %s  %s → %s  %s  上限 %s  授权世代 %d\n", r.RuleID, control.DeviceText(r.SrcDeviceID), control.DeviceText(r.DstDeviceID), control.ScopeText(r.Proto, r.DstPort, true), maxText(r.MaxSeconds), r.GrantGeneration)
 	}
 	return nil
 }

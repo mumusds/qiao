@@ -74,6 +74,9 @@ func allowedDurations(r *ipc.Row) (ok []string, note string) {
 var services = map[uint16]string{22: "SSH", 80: "HTTP", 443: "HTTPS", 3389: "远程桌面", 5432: "PostgreSQL", 3306: "MySQL", 6379: "Redis", 8080: "HTTP", 11434: "模型服务"}
 
 func target(proto string, port uint16) string {
+	if proto == core.ProtoAny {
+		return "全部端口（TCP 与 UDP）"
+	}
 	s := fmt.Sprintf("%s %d", strings.ToUpper(proto), port)
 	if n, ok := services[port]; ok && proto == "tcp" {
 		return n + " · " + s
@@ -111,7 +114,33 @@ func span(r *ipc.Row, now time.Time) string {
 var serviceText = map[string]string{"open": "有服务应答", "refused": "对端主机拒绝连接（该端口没有服务在监听）", "timeout": "无响应（对端未放行、服务挂起或被对端防火墙丢弃）",
 	"no_path": "没有可用数据路径", "not_allowed": "本机此刻不放行，未检查", "unsupported": "这种协议不支持连接检查", "checking": "检查中"}
 
-var pathText = map[string]string{"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径"}
+var pathText = map[string]string{"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径", ipc.PathIdle: "尚未连接"}
+
+// pathSince 给出路径后面的说明：尚未连接的对端没有“自何时”，写明什么时候会连。
+func pathSince(p ipc.Peer) string {
+	if p.Path == ipc.PathIdle {
+		return "发出申请时建立"
+	}
+	return "本机观察，自 " + time.Unix(p.Since, 0).Local().Format("15:04:05")
+}
+
+// allPortsWarning 是“全部端口”申请在批准前必须看到的一行（ADR 0016）。
+const allPortsWarning = "注意：这是“全部端口”的申请。批准后对方能访问这台电脑的全部 TCP 与 UDP 端口。"
+
+// parsePort 解析 --port：数字，或 * / all 表示全部端口（协议随之为 any）。
+func parsePort(proto, port string) (string, int, error) {
+	switch port {
+	case "*", "all":
+		return core.ProtoAny, 0, nil
+	case "":
+		return proto, 0, nil
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", 0, usageErr("--port 须为 1～65535 的端口，或 \"*\" 表示全部端口（须加引号）")
+	}
+	return proto, n, nil
+}
 
 // card 打印授权卡片（UX-02）：批准前核对用，CLI 与托盘显示同一组字段。
 func card(st *ipc.Status, r *ipc.Row) {
@@ -128,6 +157,9 @@ func card(st *ipc.Status, r *ipc.Row) {
 	} else {
 		fmt.Printf("本机 %s 申请访问 %s 的 %s，申请 %s\n", me, peer, target(r.Proto, r.Port), forText(r.Seconds))
 		fmt.Printf("  方向　　　　出口（本机访问对方）\n  目的设备　　%s　编号 %s\n  目的身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
+	}
+	if r.Proto == core.ProtoAny && r.Direction == "in" {
+		fmt.Println("  " + allPortsWarning)
 	}
 	fmt.Printf("  申请编号　　%s　修订 %d\n", r.RequestID, r.Revision)
 	if r.Digest != "" {
@@ -155,7 +187,7 @@ func card(st *ipc.Status, r *ipc.Row) {
 	}
 	for _, p := range st.Peers {
 		if p.DeviceID == r.Peer {
-			fmt.Printf("  数据路径　　%s（本机观察，自 %s）\n", pathText[p.Path], time.Unix(p.Since, 0).Local().Format("15:04:05"))
+			fmt.Printf("  数据路径　　%s（%s）\n", pathText[p.Path], pathSince(p))
 		}
 	}
 	if r.Service != nil {
@@ -335,7 +367,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 	id := fs.String("id", "", "申请编号")
 	dur := fs.String("for", "", "时长：1h、8h、24h 或 permanent")
 	proto := fs.String("proto", "tcp", "tcp 或 udp")
-	port := fs.Int("port", 0, "端口")
+	portArg := fs.String("port", "", "端口；\"*\" 表示全部端口")
 	nonInteractive := fs.Bool("non-interactive", false, "不提问；批准须同时给 --expect")
 	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile *string
 	var draft, yes, del, follow *bool
@@ -397,6 +429,17 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		return nil
 	}
+	wantProto, wantPort := *proto, 0
+	parsed := false
+	scopeArgs := func() error {
+		if parsed {
+			return nil
+		}
+		parsed = true
+		var err error
+		wantProto, wantPort, err = parsePort(*proto, *portArg)
+		return err
+	}
 	need := func() error {
 		if *id == "" {
 			return usageErr("需要 --id")
@@ -411,13 +454,19 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		case *cancel != "":
 			return do(ipc.Op{Kind: ipc.OpCancel, ID: *cancel})
 		case *edit != "":
-			return do(ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: *proto, Port: *port, Seconds: seconds})
+			if err := scopeArgs(); err != nil {
+				return err
+			}
+			return do(ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: wantProto, Port: wantPort, Seconds: seconds})
 		case *to != "":
+			if err := scopeArgs(); err != nil {
+				return err
+			}
 			kind := ipc.OpRequest
 			if *draft {
 				kind = ipc.OpDraft
 			}
-			return do(ipc.Op{Kind: kind, Peer: *to, Proto: *proto, Port: *port, Seconds: seconds})
+			return do(ipc.Op{Kind: kind, Peer: *to, Proto: wantProto, Port: wantPort, Seconds: seconds})
 		}
 		st, err := c.Status(ctx)
 		if err != nil {
@@ -645,6 +694,9 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err != nil {
 			return err
 		}
+		if err := scopeArgs(); err != nil {
+			return err
+		}
 		rows := st.Outbound
 		if *direction == "in" {
 			rows = st.Inbound
@@ -653,7 +705,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		res := map[string]any{"allowed": false, "reason": "没有对应的申请记录（先由来源端 qiaoctl request）"}
 		for _, r := range rows {
-			if (r.Peer == *peer || r.PeerIP == *peer || (r.PeerName != "" && r.PeerName == *peer)) && r.Proto == *proto && int(r.Port) == *port {
+			if (r.Peer == *peer || r.PeerIP == *peer || (r.PeerName != "" && r.PeerName == *peer)) && r.Proto == wantProto && int(r.Port) == wantPort {
 				res = map[string]any{"allowed": r.Effective, "reason": r.Reason, "request_id": r.RequestID, "state": r.State, "stage": r.Stage}
 				if r.Effective {
 					break

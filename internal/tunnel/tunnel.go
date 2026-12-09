@@ -190,7 +190,7 @@ func (t *Tunnel) Block(inbound bool, r Rule) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	old := t.gate.state.Load()
-	k := flowKey{r.Peer, protoNum(r.Proto), r.Port}
+	k, _ := keyOf(r)
 	nw := &gateState{self: old.self, peers: old.peers, in: old.in, out: old.out}
 	src := old.out
 	if inbound {
@@ -211,9 +211,13 @@ func (t *Tunnel) Block(inbound bool, r Rule) {
 }
 
 // IsOpen 读回闸门的实际状态：某个范围此刻是否放行。签发生效回执之前用它核实。
+// 它按这条规则自己的键查：具体端口的规则被撤回后，即使同一对端另有“全部端口”的授权仍在放行，这里也回答“已关”。
 func (t *Tunnel) IsOpen(inbound bool, r Rule) bool {
 	st := t.gate.state.Load()
-	k := flowKey{r.Peer, protoNum(r.Proto), r.Port}
+	k, valid := keyOf(r)
+	if !valid {
+		return false
+	}
 	m := st.out
 	if inbound {
 		m = st.in

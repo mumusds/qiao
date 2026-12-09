@@ -34,7 +34,15 @@ state-header = (
   6: unix-seconds,            ; expires_at，0 表示不设
 )
 
-rule = { 1: tstr, 2: uint, 3: tstr, 4: tstr, 5: "tcp" / "udp", 6: uint .le 65535, 7: uint }
+; 通配写法（ADR 0016）。不增加字段：不认识它们的旧版本跳过这条规则或拒收这份申请，只会更严。
+;   规则的 3、4（来源、目的）可写 "*"：任意已入网设备。
+;   规则 5/6 为 "tcp"/"udp" 加 0：可申请该协议的任意单个端口；为 "any" 加 0：什么都可以申请，含“全部端口”。
+;   申请、决定、回执里 "any" 加 0：目的设备的全部 TCP 与 UDP 端口。"tcp"/"udp" 加 0 在这三种对象里不合法。
+;   匹配取最具体的一条：具体端口先于协议通配，再先于 any；写明的设备先于 "*"。
+rule-proto  = "tcp" / "udp" / "any"
+grant-proto = "tcp" / "udp" / "any"
+
+rule = { 1: tstr, 2: uint, 3: tstr, 4: tstr, 5: rule-proto, 6: uint .le 65535, 7: uint }
 
 policy-snapshot     = { state-header, 7: uint, 8: [* rule] / null }                 ; 用途 policy
 membership-snapshot = { state-header, 7: [* { 1: tstr, 2: digest }] / null }        ; 用途 policy
@@ -78,7 +86,7 @@ access-request = {            ; qiao.access-request.v1：来源设备签
   3: tstr,                    ; request_id，来源端生成的随机编号
   4: uint,                    ; revision，从 1 起；修改与取消都是新修订，旧修订上的批准随之作废
   5: tstr, 6: tstr,           ; 来源、目的 device_id
-  7: "tcp" / "udp", 8: uint .le 65535,
+  7: grant-proto, 8: uint .le 65535,
   9: duration-seconds,        ; 申请的时长
   10: tstr, 11: uint,         ; 所依据的中央规则 rule_id 与授权世代
   12: unix-seconds,           ; issued_at
@@ -88,7 +96,7 @@ access-request = {            ; qiao.access-request.v1：来源设备签
 
 decision = {                  ; qiao.decision.v1：目的设备签
   1: tstr, 2: uint, 3: tstr, 4: uint, 5: tstr, 6: tstr,
-  7: "tcp" / "udp", 8: uint .le 65535,
+  7: grant-proto, 8: uint .le 65535,
   9: "approve" / "deny" / "withdraw",
   10: uint,                   ; seq：目的设备的决定序号，单调递增；即“拒绝水位”
   11: unix-seconds,           ; 批准起点；首次有效批准时确定，之后不重置。拒绝与撤回时为 0
@@ -102,7 +110,7 @@ decision = {                  ; qiao.decision.v1：目的设备签
 receipt = {                   ; qiao.receipt.v1：目的设备在规则确已写入数据面并读回之后签
   1: tstr, 2: uint, 3: tstr, 4: uint, 5: tstr, 6: tstr,
   7: tstr, 8: tstr,           ; 来源、目的组网地址
-  9: "tcp" / "udp", 10: uint .le 65535,
+  9: grant-proto, 10: uint .le 65535,
   11: uint,                   ; seq，与所依据的批准决定相同
   12: unix-seconds, 13: unix-seconds,
   14: tstr, 15: uint, 16: uint,

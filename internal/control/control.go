@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
 )
 
@@ -142,11 +143,11 @@ type SyncResponse struct {
 
 // DraftRule 是策略草稿里的一条规则，与 qiao-admin policy 读取的策略文件同一格式。
 type DraftRule struct {
-	Src   string `json:"src"`
-	Dst   string `json:"dst"`
-	Proto string `json:"proto"`
-	Port  int    `json:"port"`
-	Max   string `json:"max,omitempty"`
+	Src   string        `json:"src"`
+	Dst   string        `json:"dst"`
+	Proto string        `json:"proto"`
+	Port  core.RulePort `json:"port"`
+	Max   string        `json:"max,omitempty"`
 }
 
 // DraftFile 是草稿正文。
@@ -175,12 +176,34 @@ func DurationText(d time.Duration) string {
 }
 
 // RuleLine 把一条规则写成一行文字。网站、管理端比较差异时都用这同一种写法。
-func RuleLine(src, dst, proto string, port int, maxSeconds uint64) string {
+func RuleLine(src, dst, proto string, port uint16, maxSeconds uint64) string {
 	max := "不限时长"
 	if maxSeconds > 0 {
 		max = "单次最长 " + DurationText(time.Duration(maxSeconds)*time.Second)
 	}
-	return fmt.Sprintf("%s → %s  %s/%d  %s", src, dst, proto, port, max)
+	return fmt.Sprintf("%s → %s  %s  %s", DeviceText(src), DeviceText(dst), ScopeText(proto, port, true), max)
+}
+
+// DeviceText 把规则里的 "*" 写成人话；其余原样。
+func DeviceText(s string) string {
+	if s == core.AnyDevice {
+		return "任意设备"
+	}
+	return s
+}
+
+// ScopeText 把协议端口写成一段文字。rule 为真是中央规则的口径（tcp/0 表示该协议任意单个端口）。
+func ScopeText(proto string, port uint16, rule bool) string {
+	switch {
+	case proto == core.ProtoAny:
+		if rule {
+			return "任意端口（可申请全部端口）"
+		}
+		return "全部端口"
+	case port == 0 && rule:
+		return proto + " 任意单个端口"
+	}
+	return fmt.Sprintf("%s/%d", proto, port)
 }
 
 // Line 给出草稿规则的一行文字。
@@ -189,7 +212,8 @@ func (r DraftRule) Line() string {
 	if d, err := time.ParseDuration(r.Max); err == nil && d > 0 {
 		sec = uint64(d / time.Second)
 	}
-	return RuleLine(r.Src, r.Dst, r.Proto, r.Port, sec)
+	port, _ := r.Port.Wire()
+	return RuleLine(r.Src, r.Dst, r.Proto, port, sec)
 }
 
 // Draft 是一份策略草稿：网站上提交的意图。它本身不是策略，签署与发布在可信管理端。

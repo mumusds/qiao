@@ -16,7 +16,12 @@ DEFAULT_REQUEST = "permanent"
 
 SERVICES = {22: "SSH", 80: "HTTP", 443: "HTTPS", 3389: "远程桌面", 5432: "PostgreSQL", 3306: "MySQL", 6379: "Redis", 8080: "HTTP", 11434: "模型服务"}
 
-PATH_TEXT = {"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径"}
+PATH_TEXT = {"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径", "idle": "尚未连接 · 发出申请时建立"}
+
+# 全部端口（ADR 0016）：协议写 any、端口为 0。
+PROTO_ANY = "any"
+ALL_PORTS_TEXT = "全部端口"
+ALL_PORTS_WARNING = "这是“全部端口”的申请：允许后，对方能访问这台电脑的全部 TCP 与 UDP 端口。"
 ONLINE_TEXT = {"online": "近期在线", "stale": "状态陈旧", "unknown": "状态未知"}
 SERVICE_TEXT = {
     "open": "有服务应答",
@@ -52,7 +57,16 @@ def for_text(seconds):
     return ("%d 小时" % h if h else "") + ("%d 分钟" % (rem // 60) if rem // 60 or not h else "")
 
 
+def scope_text(proto, port):
+    """协议端口的短写法：tcp/22；全部端口写成文字。"""
+    if proto == PROTO_ANY:
+        return ALL_PORTS_TEXT
+    return "%s/%s" % (proto, port)
+
+
 def target(proto, port):
+    if proto == PROTO_ANY:
+        return ALL_PORTS_TEXT + "（TCP 与 UDP）"
     s = "%s/%d" % (proto, port)
     if proto == "tcp" and port in SERVICES:
         return "%s · %s" % (SERVICES[port], s)
@@ -98,7 +112,7 @@ def search(rows, text):
     out = []
     for r in rows:
         hay = " ".join([r.get("peer_name", ""), r.get("peer_ip", ""), r.get("peer", ""), r.get("peer_fingerprint", ""),
-                        "%s/%s" % (r.get("proto", ""), r.get("port", "")), str(r.get("port", ""))]).lower()
+                        scope_text(r.get("proto", ""), r.get("port", "")), str(r.get("port", ""))]).lower()
         if q in hay:
             out.append(r)
     return out
@@ -186,7 +200,7 @@ def row_view(row, now=None):
     return {
         "id": row.get("request_id", ""),
         "peer": name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")),
-        "scope": "%s · %s" % (row.get("peer_ip") or row.get("peer", ""), "%s/%s" % (row.get("proto"), row.get("port"))),
+        "scope": "%s · %s" % (row.get("peer_ip") or row.get("peer", ""), scope_text(row.get("proto"), row.get("port"))),
         "stage": row.get("stage_text") or row.get("stage", ""),
         "tone": tone,
         "detail": detail,
@@ -232,7 +246,7 @@ def confirm_text(key, row):
     立即阻断是收紧操作，要快，不加确认；撤回尚未批准的申请也不问。
     """
     who = name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer"))
-    scope = "%s/%s" % (row.get("proto"), row.get("port"))
+    scope = scope_text(row.get("proto"), row.get("port"))
     if key == "cancel" and row.get("stage") in ("allowed", "suspended"):
         return ("不再需要这条访问？", "本机到 %s 的 %s 会立即停止放行。以后再要访问，需要重新申请并等对方同意。" % (who, scope), "不再需要")
     if key == "delete":
@@ -300,7 +314,7 @@ def devices(status, now=None):
         if related:
             path = PATH_TEXT.get(p.get("path"), "路径未知")
             tone = {"direct": "ok", "relay": "ok", "none": "bad"}.get(p.get("path"), "off")
-            if p.get("since"):
+            if p.get("since") and p.get("path") != "idle":
                 path += " · 自 " + clock(p["since"], now)
         else:
             path, tone = "仅在成员目录里：没有规则，不能申请，也没有数据路径", "off"
@@ -316,7 +330,7 @@ def devices(status, now=None):
                 text = v["stage"]
                 if r.get("stage") in ALLOWED and r.get("not_before"):
                     text = span(r, now)
-                grants[key].append({"scope": "%s/%s" % (r.get("proto"), r.get("port")), "text": text, "tone": v["tone"],
+                grants[key].append({"scope": scope_text(r.get("proto"), r.get("port")), "text": text, "tone": v["tone"],
                                     "allowed": r.get("stage") == "allowed", "id": r.get("request_id", "")})
         peers.append({"out": grants["out"], "in": grants["in"],
                       "name": name_of(p.get("name"), p.get("ip"), p.get("device_id")), "ip": p.get("ip", ""), "device_id": p.get("device_id", ""),
@@ -365,7 +379,7 @@ def inbox(events, status=None, now=None):
         if kind == "request_new":
             r = rows.get(subject)
             if r is not None:
-                detail = "%s 申请访问本机的 %s/%s" % (name_of(r.get("peer_name"), r.get("peer_ip"), r.get("peer")), r.get("proto"), r.get("port"))
+                detail = "%s 申请访问本机的 %s" % (name_of(r.get("peer_name"), r.get("peer_ip"), r.get("peer")), scope_text(r.get("proto"), r.get("port")))
                 if r.get("stage") == "wait_me":
                     open_id = subject
                 else:
@@ -410,11 +424,12 @@ def card(status, row, now=None):
         "revision": row.get("revision", 0),
         "digest": row.get("digest", ""),
         "headline": ("%s 想访问本机的" if inbound else "本机想访问 %s 的") % peer["name"],
-        "scope": "%s/%s" % (row.get("proto"), row.get("port")),
+        "scope": scope_text(row.get("proto"), row.get("port")),
         "direction": "入站（对方访问本机）" if inbound else "出站（本机访问对方）",
         "source": peer if inbound else mine,
         "destination": mine if inbound else peer,
         "hint": "名称可以改。请按指纹确认对方是你认识的那台设备。",
+        "warning": ALL_PORTS_WARNING if inbound and row.get("proto") == PROTO_ANY and row.get("stage") == "wait_me" else "",
         "asked": "对方申请 " + for_text(row.get("seconds", 0)) if inbound else "申请 " + for_text(row.get("seconds", 0)),
         "cap": cap,
         "durations": keys,
@@ -457,15 +472,18 @@ def simple_op(kind, row):
     return op
 
 
-def request_op(peer, proto, port, key, draft=False):
-    if proto not in ("tcp", "udp"):
-        raise ValueError("协议须为 tcp 或 udp")
-    try:
-        port = int(port)
-    except (TypeError, ValueError):
-        raise ValueError("端口须为 1～65535 的数字") from None
-    if not 1 <= port <= 65535:
-        raise ValueError("端口须为 1～65535 的数字")
+def request_op(peer, proto, port, key, draft=False, all_ports=False):
+    if all_ports:
+        proto, port = PROTO_ANY, 0
+    else:
+        if proto not in ("tcp", "udp"):
+            raise ValueError("协议须为 tcp 或 udp")
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            raise ValueError("端口须为 1～65535 的数字") from None
+        if not 1 <= port <= 65535:
+            raise ValueError("端口须为 1～65535 的数字")
     if not str(peer).strip():
         raise ValueError("请选择要访问的设备")
     seconds = dict((k, s) for k, s, _ in DURATIONS).get(key)
@@ -543,7 +561,7 @@ def notification(event, status, locked):
                 row = r
         if row is None or row.get("stage") != "wait_me":
             return None
-        return {"title": "%s 申请访问 %s/%s" % (name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")), row.get("proto"), row.get("port")),
+        return {"title": "%s 申请访问 %s" % (name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")), scope_text(row.get("proto"), row.get("port"))),
                 "body": "申请 %s。点击查看完整指纹后再决定。" % for_text(row.get("seconds", 0)),
                 "action": ("review", event.get("subject")), "urgent": False}
     return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof")}

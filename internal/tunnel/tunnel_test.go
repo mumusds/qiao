@@ -295,6 +295,65 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 	}
 }
 
+// 全部端口（ADR 0016）：闸门按对端放行全部 TCP 与 UDP，仍不放 ICMP、分片与别的对端；
+// 它与具体端口的键各自增删，读回按规则自己的键。
+func TestGateAllPorts(t *testing.T) {
+	self, peer, other := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3"), netip.MustParseAddr("10.77.0.9")
+	all := Rule{Peer: peer, Proto: "any"}
+	const syn, ack = 0x02, 0x10
+	udpFrom := func(src, dst netip.Addr, sport, dport uint16) []byte {
+		p := udpPacket(src, dst, dport, "")
+		binary.BigEndian.PutUint16(p[20:], sport)
+		return p
+	}
+	icmp := udpPacket(peer, self, 1, "")
+	icmp[9] = 1
+	frag := tcpPacket(peer, self, 40000, 22, ack)
+	frag[6] = 0x20
+
+	// 入站全部端口：对端可以连本机任意端口；本机不能借此向对端新建连接。
+	g := newGate(self)
+	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}}, in: ruleKeys(self, []Rule{all}), out: map[flowKey]struct{}{}})
+	for _, c := range []struct {
+		name string
+		out  bool
+		pkt  []byte
+		want bool
+	}{
+		{"入站 tcp 任意端口", false, tcpPacket(peer, self, 40000, 8443, syn), true},
+		{"入站 udp 任意端口", false, udpFrom(peer, self, 40000, 5353), true},
+		{"入站 ICMP", false, icmp, false},
+		{"入站分片", false, frag, false},
+		{"入站：别的对端", false, tcpPacket(other, self, 40000, 22, syn), false},
+		{"出站：回程", true, tcpPacket(self, peer, 8443, 40000, ack), true},
+		{"出站：本机向对端新建连接", true, tcpPacket(self, peer, 40000, 22, syn), false},
+		{"出站：到别的对端", true, tcpPacket(self, other, 8443, 40000, ack), false},
+	} {
+		got := g.allowIn(c.pkt)
+		if c.out {
+			got = g.allowOut(c.pkt)
+		}
+		if got != c.want {
+			t.Errorf("%s: 得到 %v", c.name, got)
+		}
+	}
+
+	// 不合规的写法不进表。
+	if m := ruleKeys(self, []Rule{{Peer: peer, Proto: "any", Port: 22}, {Peer: peer, Proto: "tcp", Port: 0}, {Peer: peer, Proto: "icmp"}}); len(m) != 0 {
+		t.Errorf("不合规的规则进了闸门: %v", m)
+	}
+	// 生成给上游的规则：拆成 tcp、udp 两条任意端口，不出现 proto any。
+	raw, err := render(renderInput{ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"),
+		gwVIP: netip.MustParseAddr("10.77.0.1"), gwUnderlay: "192.0.2.1:4242", mtu: 1300, in: []Rule{all, all, {Peer: peer, Proto: "any", Port: 22}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, `"any"`) || strings.Contains(raw, "icmp") ||
+		!strings.Contains(raw, `"inbound":[{"cidr":"10.77.0.3/32","port":0,"proto":"tcp"},{"cidr":"10.77.0.3/32","port":0,"proto":"udp"}]`) {
+		t.Errorf("全部端口生成的上游规则不对: %s", raw)
+	}
+}
+
 func tcpPacket(src, dst netip.Addr, sport, dport uint16, flags byte) []byte {
 	b := make([]byte, 40)
 	b[0], b[8], b[9] = 0x45, 64, 6
@@ -398,6 +457,22 @@ func TestSetRulesOrderAndBlock(t *testing.T) {
 	}
 	if a.tun.IsOpen(false, r80) || a.tun.IsOpen(true, r22) || !a.tun.IsOpen(false, r22) {
 		t.Fatal("收紧后的闸门状态不对")
+	}
+	// 全部端口与具体端口并存：各自读回、各自封。封掉具体端口后它读回“已关”（流量仍由全部端口放行）。
+	all := Rule{Peer: b, Proto: "any"}
+	if err := a.tun.SetRules([]netip.Addr{b}, []Rule{all, r22}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !a.tun.IsOpen(true, all) || !a.tun.IsOpen(true, r22) || a.tun.IsOpen(false, all) || a.tun.IsOpen(true, Rule{Peer: b, Proto: "any", Port: 22}) {
+		t.Fatal("全部端口的读回不对")
+	}
+	a.tun.Block(true, r22)
+	if a.tun.IsOpen(true, r22) || !a.tun.IsOpen(true, all) {
+		t.Fatal("封具体端口不应动全部端口的键，且具体端口应读回已关")
+	}
+	a.tun.Block(true, all)
+	if a.tun.IsOpen(true, all) {
+		t.Fatal("全部端口封不住")
 	}
 	// 对端从许可集里移除：一切关闭。
 	if err := a.tun.SetRules(nil, nil, nil); err != nil {

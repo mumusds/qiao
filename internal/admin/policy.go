@@ -99,13 +99,14 @@ func (a *Admin) GatewayCert(ctx context.Context, tunnelPub []byte, replace bool)
 	return out, err
 }
 
-// PolicyRule 是策略文件里的一条规则：src 可以访问 dst 的某协议端口。
-// src、dst 写设备编号或登记的设备名称。
+// PolicyRule 是策略文件里的一条规则：src 可以申请访问 dst 的某协议端口。
+// src、dst 写设备编号或登记的设备名称，或 "*"（任意已入网设备）。
+// port 写 "*" 表示该协议的任意单个端口；proto 写 "any"（port 须为 "*"）表示什么都可以申请，含“全部端口”（ADR 0016）。
 type PolicyRule struct {
-	Src   string `json:"src"`
-	Dst   string `json:"dst"`
-	Proto string `json:"proto"`
-	Port  int    `json:"port"`
+	Src   string        `json:"src"`
+	Dst   string        `json:"dst"`
+	Proto string        `json:"proto"`
+	Port  core.RulePort `json:"port"`
 	// Max 是这条规则下单次批准的最长时长（如 1h、8h、24h、30m）；空或 permanent 表示不设上限（UX-06）。
 	Max string `json:"max,omitempty"`
 }
@@ -128,7 +129,7 @@ func ParsePolicyFile(data []byte) (*PolicyFile, error) {
 
 // SignPolicy 把规则解析为设备编号、签成新版本的策略快照并存入本地。返回快照原文与版本号。
 //
-// 规则只能指向登记簿里活跃的设备；同一设备不能访问自己；协议只有 tcp、udp。
+// 规则只能指向登记簿里活跃的设备或写 "*"；同一设备不能访问自己；协议为 tcp、udp 或 any。
 // 规则集与当前版本相同时不产生新版本，返回当前版本。
 func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, version uint64, err error) {
 	if a.policy == nil {
@@ -139,6 +140,9 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 		return nil, 0, err
 	}
 	resolve := func(s string) (string, error) {
+		if s == core.AnyDevice {
+			return s, nil
+		}
 		var hit []string
 		for _, d := range devs {
 			if d.State == "active" && (d.DeviceID == s || d.Name == s) {
@@ -164,11 +168,11 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 		if err != nil {
 			return nil, 0, fmt.Errorf("第 %d 条: %w", i+1, err)
 		}
-		if src == dst || (r.Proto != "tcp" && r.Proto != "udp") || r.Port < 1 || r.Port > 65535 {
-			return nil, 0, fmt.Errorf("%w: 第 %d 条的设备、协议或端口不合规", ErrPolicy, i+1)
+		port, ok := r.Port.Wire()
+		if (src == dst && src != core.AnyDevice) || !ok || !core.ValidRuleScope(r.Proto, port) {
+			return nil, 0, fmt.Errorf("%w: 第 %d 条的设备、协议或端口不合规（proto 为 any 时 port 须写 \"*\"）", ErrPolicy, i+1)
 		}
-		h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", src, dst, r.Proto, r.Port)))
-		id := "r-" + hex.EncodeToString(h[:8])
+		id := ruleID(src, dst, r.Proto, port)
 		if seen[id] {
 			continue
 		}
@@ -182,7 +186,7 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 			}
 			maxSec = uint64(d / time.Second)
 		}
-		rules = append(rules, core.Rule{RuleID: id, SrcDeviceID: src, DstDeviceID: dst, Proto: r.Proto, DstPort: uint16(r.Port), MaxSeconds: maxSec})
+		rules = append(rules, core.Rule{RuleID: id, SrcDeviceID: src, DstDeviceID: dst, Proto: r.Proto, DstPort: port, MaxSeconds: maxSec})
 	}
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -190,6 +194,17 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 		return err
 	})
 	return raw, version, err
+}
+
+func ruleID(src, dst, proto string, port uint16) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", src, dst, proto, port)))
+	return "r-" + hex.EncodeToString(h[:8])
+}
+
+// DefaultRule 是默认规则：任意已入网设备之间都可以申请任意端口（含全部端口），不限时长（ADR 0016）。
+func DefaultRule() core.Rule {
+	return core.Rule{RuleID: ruleID(core.AnyDevice, core.AnyDevice, core.ProtoAny, 0),
+		SrcDeviceID: core.AnyDevice, DstDeviceID: core.AnyDevice, Proto: core.ProtoAny}
 }
 
 func rulesEqual(a, b []core.Rule) bool {

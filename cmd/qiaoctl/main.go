@@ -33,6 +33,7 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
   show     显示一条申请的卡片（双方名称、地址、完整指纹、方向、端口、时长、修订与摘要）：--id 编号
   request  申请访问另一台设备的端口
              --to 设备编号、组网地址或名称 --port 端口 [--proto tcp|udp] [--for 1h|8h|24h|permanent] [--draft]
+             --port "*" 申请对方的全部 TCP 与 UDP 端口（须加引号；中央规则可以不允许）
              --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消
   approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]
              交互时先显示卡片并要求输入 yes；非交互须给 --expect 修订号:摘要
@@ -43,7 +44,7 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
   check    对一条已允许的出口做连接检查（区分服务未监听、无响应、路径不通）：--id 编号
   events   本机事件（新申请、异常、越权尝试）：[--follow]
   rules    显示与本机有关的规则、此刻是否放行及理由
-  simulate 判定一次访问此刻能否通过：--direction out|in --peer 对端 --port 端口 [--proto tcp|udp]
+  simulate 判定一次访问此刻能否通过：--direction out|in --peer 对端 --port 端口|"*" [--proto tcp|udp]
   doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达、对外暴露
 
 授权相关命令经本机服务 qiaod 的受限接口执行：查看需属于 qiao 组，操作需属于 qiao-operator 组或为 root。
@@ -134,7 +135,7 @@ func main() {
 		for _, p := range st.Peers {
 			line := fmt.Sprintf("%s\t%s\t指纹 %s", nameOf(p.Name, p.IP, p.DeviceID), p.DeviceID, core.ShortFingerprint(p.Fingerprint))
 			if p.Related {
-				line += fmt.Sprintf("\t%s（本机观察，自 %s）", pathText[p.Path], time.Unix(p.Since, 0).Local().Format("15:04:05"))
+				line += fmt.Sprintf("\t%s（%s）", pathText[p.Path], pathSince(p))
 			} else {
 				line += "\t（成员目录；与本机之间没有中央规则）"
 			}

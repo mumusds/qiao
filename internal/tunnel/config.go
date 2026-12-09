@@ -123,15 +123,23 @@ func renderRules(rs []Rule) []any {
 	}
 	seen := map[key]bool{}
 	var ks []key
-	for _, r := range rs {
-		if !r.Peer.Is4() || r.Port == 0 || (r.Proto != "tcp" && r.Proto != "udp") {
-			continue // 不合规的规则不生成，等于拒绝
-		}
-		k := key{r.Peer, r.Proto, r.Port}
+	add := func(k key) {
 		if !seen[k] {
 			seen[k] = true
 			ks = append(ks, k)
 		}
+	}
+	for _, r := range rs {
+		switch {
+		case !r.Peer.Is4():
+		case r.Proto == protoAnyName && r.Port == 0:
+			// 全部端口（ADR 0016）：拆成 tcp、udp 两条任意端口。不用上游的 proto any，那会连 ICMP 一起放行。
+			add(key{r.Peer, "tcp", 0})
+			add(key{r.Peer, "udp", 0})
+		case r.Port != 0 && (r.Proto == "tcp" || r.Proto == "udp"):
+			add(key{r.Peer, r.Proto, r.Port})
+		}
+		// 其余不合规的规则不生成，等于拒绝
 	}
 	sort.Slice(ks, func(i, j int) bool {
 		if c := ks[i].peer.Compare(ks[j].peer); c != 0 {
@@ -144,6 +152,7 @@ func renderRules(rs []Rule) []any {
 	})
 	out := make([]any, 0, len(ks))
 	for _, k := range ks {
+		// 端口 0 在上游就是任意端口（firewall.PortAny）。
 		out = append(out, map[string]any{"cidr": netip.PrefixFrom(k.peer, 32).String(), "proto": k.proto, "port": int(k.port)})
 	}
 	return out

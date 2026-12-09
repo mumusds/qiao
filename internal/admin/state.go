@@ -90,6 +90,22 @@ func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule)
 			if err := cbor.Unmarshal(enc, &want); err != nil {
 				return nil, 0, fmt.Errorf("admin: 保存的规则损坏: %w", err)
 			}
+		} else if a.DefaultOpen {
+			// 从未签过策略的新网络：签入默认规则（ADR 0016）。已经签过任何一版策略的网络不动。
+			var signedBefore int
+			if err := tx.QueryRowContext(ctx, `select count(*) from policies`).Scan(&signedBefore); err != nil {
+				return nil, 0, err
+			}
+			if signedBefore == 0 {
+				want = []core.Rule{DefaultRule()}
+				enc, err := cbor.Marshal(want)
+				if err != nil {
+					return nil, 0, err
+				}
+				if _, err := tx.ExecContext(ctx, `insert into policy_rules(id, rules) values(1, ?)`, enc); err != nil {
+					return nil, 0, err
+				}
+			}
 		}
 	}
 
@@ -186,7 +202,7 @@ func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule)
 		return nil, 0, err
 	}
 	for _, r := range want {
-		if !active[r.SrcDeviceID] || !active[r.DstDeviceID] {
+		if (r.SrcDeviceID != core.AnyDevice && !active[r.SrcDeviceID]) || (r.DstDeviceID != core.AnyDevice && !active[r.DstDeviceID]) {
 			continue
 		}
 		var gen uint64

@@ -524,6 +524,8 @@ class CardWindow(Gtk.Window):
         hint.append(label(c["hint"], "small", "dim", wrap=True))
         hint.append(label("对端签名", "src"))
         root.append(hint)
+        if c.get("warning"):
+            root.append(label(c["warning"], "small", "warn", wrap=True))
         state = "%s · %s" % (c["stage"], c["effective"])
         if c["path"]:
             state += " · 数据路径：" + c["path"]
@@ -609,7 +611,7 @@ class RequestWindow(Gtk.Window):
         root.append(label("申请访问另一台设备的端口", "big"))
         root.append(label("对方的所有者在自己的设备上同意后才会放行。", "small", "dim", wrap=True))
         if not self._peers:
-            root.append(label("中央策略里还没有与本机相关的规则，所以没有可申请的设备。规则由管理员在后台网站提出、签署后生效。", "small", "warn", wrap=True))
+            root.append(label("还没有可申请的设备：组网里没有别的设备，或中央策略没有允许本机申请。规则由管理员在后台网站提出、签署后生效。", "small", "warn", wrap=True))
         root.append(label("设备", "small", "dim"))
         self._peer = Gtk.DropDown.new_from_strings(["%s · %s" % (model.name_of(p.get("name"), "", p.get("device_id")), p.get("ip", "")) for p in self._peers] or ["没有可申请的设备"])
         root.append(self._peer)
@@ -633,6 +635,12 @@ class RequestWindow(Gtk.Window):
         line.append(self._port)
         root.append(label("协议与端口", "small", "dim"))
         root.append(line)
+        # 全部端口（ADR 0016）：默认不勾。勾上后端口框停用，并用警示色写明后果。
+        self._all = Gtk.CheckButton(label="全部端口（TCP 与 UDP）")
+        self._all.connect("toggled", lambda *_: self._toggle_all())
+        root.append(self._all)
+        self._all_note = label("", "small", "warn", wrap=True)
+        root.append(self._all_note)
         root.append(label("时长", "small", "dim"))
         self._dur = Gtk.DropDown.new_from_strings([t for _k, _s, t in model.DURATIONS])
         self._dur.set_selected([k for k, _s, _t in model.DURATIONS].index(model.DEFAULT_REQUEST))
@@ -662,11 +670,19 @@ class RequestWindow(Gtk.Window):
         i = self._peer.get_selected()
         self._fp.set_label(model.fp_wrap(self._peers[i].get("fingerprint", "")) if i < len(self._peers) else "")
 
+    def _toggle_all(self):
+        on = self._all.get_active()
+        self._proto.set_sensitive(not on)
+        self._port.set_sensitive(not on)
+        self._all_note.set_label("对方同意后，本机能访问它的全部 TCP 与 UDP 端口。只需要个别服务时，请填具体端口。" if on else "")
+        self._err.set_label("")
+
     def _submit(self, draft):
         i = self._peer.get_selected()
         try:
             op = model.request_op(self._peers[i]["device_id"] if i < len(self._peers) else "", ["tcp", "udp"][self._proto.get_selected()],
-                                  self._port.get_text().strip(), model.DURATIONS[self._dur.get_selected()][0], draft)
+                                  self._port.get_text().strip(), model.DURATIONS[self._dur.get_selected()][0], draft,
+                                  all_ports=self._all.get_active())
         except ValueError as e:
             self._err.set_label(str(e))
             return

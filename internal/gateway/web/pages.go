@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/gateway/auth"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/gateway/mail"
@@ -272,7 +273,7 @@ func ruleBody(pv *gwsync.PolicyView) string {
 			}
 			return n
 		}
-		dr := control.DraftRule{Src: name(r.SrcName, r.SrcID), Dst: name(r.DstName, r.DstID), Proto: r.Proto, Port: int(r.Port)}
+		dr := control.DraftRule{Src: name(r.SrcName, r.SrcID), Dst: name(r.DstName, r.DstID), Proto: r.Proto, Port: core.RulePortOf(r.Port)}
 		if r.MaxSeconds > 0 {
 			dr.Max = (time.Duration(r.MaxSeconds) * time.Second).String()
 		}

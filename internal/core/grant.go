@@ -115,9 +115,7 @@ func TruncateReason(s string, max int) string {
 
 var ErrBadGrantObject = errors.New("core: 授权对象字段不合法")
 
-func validProtoPort(proto string, port uint16) bool {
-	return (proto == "tcp" || proto == "udp") && port != 0
-}
+func validProtoPort(proto string, port uint16) bool { return ValidGrantScope(proto, port) }
 
 // Validate 检查申请的自洽性。签名、身份、过期由调用方结合上下文判断。
 func (r *AccessRequest) Validate() error {

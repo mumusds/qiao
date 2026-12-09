@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -484,7 +485,7 @@ func TestStatusTriState(t *testing.T) {
 	// 管理端自己的版本号从登记簿算起；让它高过上面手签的版本 4，证明带来的策略才会成为网关的当前策略。
 	var ver uint64
 	for port := 53; ver <= 4; port++ {
-		ver = w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "udp", Port: port})
+		ver = w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "udp", Port: core.RulePort(port)})
 	}
 	if err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
 		t.Fatal(err)
@@ -587,5 +588,40 @@ func TestHTTPStateAndSyncAck(t *testing.T) {
 	}
 	if s := w.statusOf(a); s.AckVersion != ver2 {
 		t.Errorf("凭据无效的请求里的确认被记下了: %+v", s)
+	}
+}
+
+// 通配规则（ADR 0016）不展开成 N×N，但发现过滤与同步的对端表按它判断；只对在册成员成立。
+func TestWildcardRulesDiscovery(t *testing.T) {
+	w := newWorld(t)
+	a, b, c := w.enrollDevice("甲"), w.enrollDevice("乙"), w.enrollDevice("丙")
+	outsider := netip.MustParseAddr("10.77.0.200")
+	push := func(rules ...admin.PolicyRule) {
+		t.Helper()
+		w.adminPolicy(rules...)
+		if err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// * → 乙：乙与每个成员互相可见，甲与丙之间没有规则。
+	push(admin.PolicyRule{Src: "*", Dst: b.id, Proto: "tcp", Port: core.RulePortAny})
+	if !w.syn.Allowed(a.ip, b.ip) || !w.syn.Allowed(b.ip, c.ip) || w.syn.Allowed(a.ip, c.ip) || w.syn.Allowed(outsider, b.ip) || w.syn.Allowed(b.ip, b.ip) {
+		t.Error("* → 乙 的发现过滤不对")
+	}
+	if !hasPeers(w.sync(a), b) || !hasPeers(w.sync(b), a, c) {
+		t.Error("* → 乙 的对端表不对")
+	}
+	// 默认规则：成员之间都可见，非成员不可见。
+	push(admin.PolicyRule{Src: "*", Dst: "*", Proto: "any", Port: core.RulePortAny})
+	if !w.syn.Allowed(a.ip, c.ip) || !w.syn.Allowed(c.ip, b.ip) || w.syn.Allowed(outsider, a.ip) || w.syn.Allowed(a.ip, outsider) || w.syn.Allowed(a.ip, a.ip) {
+		t.Error("默认规则的发现过滤不对")
+	}
+	if !hasPeers(w.sync(a), b, c) {
+		t.Error("默认规则的对端表不对")
+	}
+	// 收回成具体规则：恢复原来的口径。
+	push(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
+	if !w.syn.Allowed(a.ip, b.ip) || w.syn.Allowed(a.ip, c.ip) || w.syn.Allowed(b.ip, c.ip) {
+		t.Error("收回通配规则后的发现过滤不对")
 	}
 }

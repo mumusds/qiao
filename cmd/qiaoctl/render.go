@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/doctor"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
@@ -27,7 +29,7 @@ func stageStyle(s cli.Style, stage, text string) string {
 	return s.Warn(text)
 }
 
-func scope(proto string, port uint16) string { return fmt.Sprintf("%s/%d", proto, port) }
+func scope(proto string, port uint16) string { return control.ScopeText(proto, port, false) }
 
 // rowsTTY 打印两栏中的一栏。
 func rowsTTY(w io.Writer, s cli.Style, title, peerHead string, rows []ipc.Row, now time.Time) {
@@ -123,6 +125,9 @@ func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time
 	}
 	field("编号", s.Dim("对方设备 "+r.Peer))
 	field("范围", s.Accent(scope(r.Proto, r.Port))+"  "+dir)
+	if r.Proto == core.ProtoAny && inbound {
+		field("    ", s.Warn(allPortsWarning))
+	}
 	limit := "中央策略没有覆盖这次访问的规则（不会放行）"
 	switch {
 	case r.HasRule && r.CapSeconds == 0:
@@ -152,7 +157,7 @@ func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time
 	}
 	for _, p := range st.Peers {
 		if p.DeviceID == r.Peer {
-			field("路径", fmt.Sprintf("%s %s", pathText[p.Path], s.Dim("本机观察，自 "+time.Unix(p.Since, 0).Local().Format("15:04:05"))))
+			field("路径", fmt.Sprintf("%s %s", pathText[p.Path], s.Dim(pathSince(p))))
 		}
 	}
 	if r.Service != nil {
@@ -219,12 +224,15 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 		fmt.Fprintf(w, "%s  %s\n", s.Bold(cli.Pad(nameOf(p.Name, p.IP, p.DeviceID), nameW)), s.Dim(dash(p.IP)))
 		if p.Related {
 			path := pathText[p.Path]
-			if p.Path == "none" {
+			switch p.Path {
+			case "none":
 				path = s.Bad(path)
-			} else {
+			case ipc.PathIdle:
+				path = s.Dim(path)
+			default:
 				path = s.OK(path)
 			}
-			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("路径"), path, s.Dim("本机观察，自 "+clock(p.Since)))
+			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("路径"), path, s.Dim(pathSince(p)))
 		} else {
 			fmt.Fprintf(w, "  %s  %s\n", s.Dim("路径"), s.Dim("仅在成员目录里：与本机之间没有中央规则，不能申请"))
 		}
