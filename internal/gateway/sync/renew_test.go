@@ -47,7 +47,7 @@ func TestRenewFollowsMembership(t *testing.T) {
 	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
 	w.adminPolicy(admin.PolicyRule{Src: "*", Dst: "*", Proto: "any", Port: core.RulePortAny})
 	sg := w.signer()
-	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
 		t.Fatal(err)
 	}
 	if ra := w.sync(a); !bytes.Equal(ra.SelfBinding, a.raw) || ra.SelfCert == "" {
@@ -75,7 +75,7 @@ func TestRenewFollowsMembership(t *testing.T) {
 		t.Error("新成员快照到达前，设备自己也应拿到旧绑定")
 	}
 
-	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.peerRaw(w.sync(a), b); !bytes.Equal(got, ren.Binding) {
@@ -121,7 +121,7 @@ func TestGatewayRenewRefused(t *testing.T) {
 	if err := w.adm.Revoke(ctx, b.id); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil && !errors.Is(err, admin.ErrNoState) {
+	if _, err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil && !errors.Is(err, admin.ErrNoState) {
 		t.Fatal(err)
 	}
 	if err := w.enr.Renew(ctx, other.Binding, other.CertPEM); !errors.Is(err, enroll.ErrState) {
@@ -135,7 +135,7 @@ func TestGatewayRenameAndRecycle(t *testing.T) {
 	a, b := w.enrollDevice("开发笔记本"), w.enrollDevice("推理机")
 	w.adminPolicy(admin.PolicyRule{Src: "*", Dst: "*", Proto: "any", Port: core.RulePortAny})
 	sg := w.signer()
-	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := w.adm.Rename(ctx, a.id, "财务终端")
@@ -171,7 +171,7 @@ func TestGatewayRenameAndRecycle(t *testing.T) {
 	if err := w.adm.Revoke(ctx, b.id); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
 		t.Fatal(err)
 	}
 	c, e, _ := w.request("推理机")

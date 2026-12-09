@@ -69,6 +69,9 @@ func history(ctx context.Context, tx *sql.Tx, deviceID, change string, b core.De
 func (a *Admin) Renew(ctx context.Context, deviceID string) (*Issued, error) {
 	var out *Issued
 	err := a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		cur, raw, certPEM, name, nameObj, err := a.current(ctx, tx, deviceID)
 		if err != nil {
 			return err
@@ -115,6 +118,9 @@ func (a *Admin) Rename(ctx context.Context, deviceID, newName string) ([]byte, e
 	}
 	var out []byte
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		cur, raw, certPEM, name, nameObj, err := a.current(ctx, tx, deviceID)
 		if err != nil {
 			return err

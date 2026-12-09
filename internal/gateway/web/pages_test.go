@@ -15,6 +15,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/auth"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
+	"github.com/mumusds/qiao/internal/recovery"
 )
 
 // fakeNet 是页面测试用的组网状态。草稿的“先到先得”规则照 gwsync 的写；
@@ -32,7 +33,10 @@ type fakeNet struct {
 	gaps    []gwsync.AuditGap
 	rejects []gwsync.AuditReject
 	revoked []gwsync.Device
+	rec     recovery.State
 }
+
+func (f *fakeNet) Recovery() recovery.State { return f.rec }
 
 func (f *fakeNet) RevokedDevices() []gwsync.Device { return f.revoked }
 
@@ -479,6 +483,19 @@ func TestCertExpiryNotices(t *testing.T) {
 	want(t, page, "qiao-admin renew --due 240h")
 	if strings.Contains(page, "网关的隧道证书") {
 		t.Error("网关没有隧道证书时不该提示它的证书")
+	}
+}
+
+// 恢复模式（T10、ADR 0020）：总览页说明暂停了什么、何时解除；解除后不再显示。
+func TestRecoveryNotice(t *testing.T) {
+	s := newSite(t)
+	s.net.rec = recovery.State{Active: true, RestoredAt: time.Now().Unix()}
+	op := s.user("op@x.test", auth.RoleOperator)
+	_, page, _ := op.get("/overview")
+	want(t, page, "网关处于恢复模式", "恢复码与独立恢复凭据已作废")
+	s.net.rec.Active = false
+	if _, page, _ = op.get("/overview"); strings.Contains(page, "恢复模式") {
+		t.Error("解除后仍显示恢复模式")
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/admin"
+	"github.com/mumusds/qiao/internal/checkpoint"
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
@@ -40,6 +41,10 @@ const usage = `用法：qiao-admin <命令> [选项]
   renew     换发隧道证书：--device 设备编号，或 --due 240h 续所有 10 天内到期的；身份与地址不变，授权照旧
   rename    改名：--device 设备编号 --name 新名称；旧名留在历史里
   revoke    撤销一台设备：登记簿与签名的撤销状态同时更新，由状态签名器随下一份证明发布
+  backup    写一份加密备份：--out 文件 [--secret-file 文件]（默认用解锁秘密加密）
+  restore   从备份恢复到空目录：--from 文件 --dir 目录；恢复后处于恢复模式，什么都不签
+  reconcile 恢复后按证据核对并解除恢复模式：从网关取当前状态，[--evidence 文件]... [--margin 100]
+  redeliver 网关从备份恢复后，把它缺少或落后的设备登记重新交给它（只交已签的对象）
   gateway-cert  为网关的隧道公钥签发证书（--pub 文件 --out 文件）
   policy        签署并发布策略（--file 规则文件）；不带 --file 时显示当前策略
                 policy drafts [--all]      列出网站提交的策略草稿
@@ -116,6 +121,26 @@ func main() {
 		dev := fs.String("device", "", "设备编号")
 		fs.Parse(args)
 		err = withAdmin(ctx, c, func(a *admin.Admin) error { return a.Revoke(ctx, *dev) })
+	case "backup":
+		out := fs.String("out", "", "写入加密备份的新文件（仅属主可读）")
+		secretFile := fs.String("secret-file", "", "备份秘密文件；不给时用 --unlock-file 的解锁秘密")
+		fs.Parse(args)
+		err = cmdBackup(ctx, c, *out, *secretFile)
+	case "restore":
+		from := fs.String("from", "", "加密备份文件；--dir 须是空目录")
+		secretFile := fs.String("secret-file", "", "制作备份时用的秘密文件；不给时用 --unlock-file")
+		fs.Parse(args)
+		err = cmdRestore(ctx, c, *from, *secretFile)
+	case "reconcile":
+		var files evidenceFlag
+		fs.Var(&files, "evidence", "证据文件：独立检查点、qiaoctl export-state 的导出；可重复")
+		margin := fs.Uint64("margin", admin.DefaultReconcileMargin, "新的一版在证据最高版本之上跳过的余量")
+		noGateway := fs.Bool("no-gateway", false, "不向网关取证据（网关也丢了时）")
+		fs.Parse(args)
+		err = cmdReconcile(ctx, c, files, *margin, *noGateway)
+	case "redeliver":
+		fs.Parse(args)
+		err = cmdRedeliver(ctx, c)
 	case "gateway-cert":
 		pub := fs.String("pub", "", "网关安装时导出的隧道公钥文件")
 		out := fs.String("out", "", "写入证书的文件")
@@ -174,8 +199,14 @@ func main() {
 		life := fs.Duration("lifetime", freshness.DefaultMaxProofLifetime, "每份证明的寿命（POL-05；不超过 15 分钟）")
 		every := fs.Duration("interval", 0, "签发间隔；0 表示寿命的三分之一")
 		once := fs.Bool("once", false, "签发并推送一次后退出")
+		cpDir := fs.String("checkpoint-dir", "", "独立检查点与最新提交记录（latest.json）的存放目录，宜在另一块盘或另一台设备上；默认是管理端目录下的 checkpoints")
+		cpEvery := fs.Duration("checkpoint-every", checkpoint.DefaultEvery, "写检查点的周期（AUD-03：每日至少一次）；0 表示不写")
+		cpKeep := fs.Int("checkpoint-keep", checkpoint.DefaultKeep, "检查点保留份数")
 		fs.Parse(args)
-		err = cmdSigner(ctx, c, *life, *every, *once)
+		if *cpDir == "" {
+			*cpDir = filepath.Join(*c.dir, "checkpoints")
+		}
+		err = cmdSigner(ctx, c, *life, *every, *once, checkpointOpts{*cpDir, *cpEvery, *cpKeep})
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
@@ -345,7 +376,20 @@ func maxText(sec uint64) string {
 // 每一轮从登记簿读出当前三份对象、重新验签、提交并签发一份全网证明，交给网关转发。
 // 网关不需要信任它的上传：每份对象自带签名，网关与设备各自验证。
 // 读不到权威状态时不签——这就是“停止续租”，设备会在上一份证明的截止时间停止业务访问。
-func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bool) error {
+// errDiverged：网关拒收了签名器的状态，因为它见过序号更高的、或同一序号内容不同的一份（ADR 0020）。
+var errDiverged = errors.New("网关已见过更新的或不同的状态（签发端可能从旧备份恢复）：运行 qiao-admin reconcile 核对")
+
+// checkpointOpts 是签名器写独立检查点的设置。
+type checkpointOpts struct {
+	dir   string
+	every time.Duration
+	keep  int
+}
+
+func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bool, cp checkpointOpts) error {
+	if cp.every < 0 || cp.keep <= 0 {
+		return errors.New("--checkpoint-every 不能为负，--checkpoint-keep 须大于 0")
+	}
 	if life <= 0 || life > freshness.DefaultMaxProofLifetime {
 		return fmt.Errorf("--lifetime 须在 0 与 %s 之间", freshness.DefaultMaxProofLifetime)
 	}
@@ -389,15 +433,65 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	lastCP := checkpoint.Latest(cp.dir)
+	var latestSeq uint64
 	round := func() error {
 		b, err := sg.Issue(ctx, life)
 		if err != nil {
 			return fmt.Errorf("未签发：%w", err)
 		}
-		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		// 每提交一组新状态，先把它写进独立盘上的最新提交记录，再发布：签发端从备份恢复后，
+		// 它是证明“没有更新的状态”的最新确认记录（ADR 0020）。写不进就不发布。
+		var p core.FreshnessProof
+		if err := core.Verify(b.Proof, sg.Trust.NetworkID, sg.Trust.Resolver(), &p); err != nil {
+			return fmt.Errorf("未发布：刚签的证明验不过：%w", err)
+		}
+		if p.Sequence != latestSeq {
+			if err := checkpoint.CheckLatest(cp.dir, sg.Trust, p); err != nil {
+				if herr := sg.Halt(ctx); herr != nil {
+					log.Error("置恢复模式失败", "error", herr)
+				}
+				return fmt.Errorf("%w：%v", errDiverged, err)
+			}
+			bindings, certs, names, err := sg.Devices(ctx)
+			if err != nil {
+				return fmt.Errorf("未发布：读不到设备绑定，最新提交记录没有写：%w", err)
+			}
+			f := checkpoint.File{Version: 1, Kind: checkpoint.KindLatest, NetworkID: sg.Trust.NetworkID, Generation: sg.Trust.Generation, CreatedAt: time.Now().Unix(),
+				Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation, Bindings: bindings, Certs: certs, Names: names}
+			if _, err := checkpoint.WriteLatest(cp.dir, &f); err != nil {
+				return fmt.Errorf("未发布：最新提交记录写不进 %s：%w", cp.dir, err)
+			}
+			latestSeq = p.Sequence
+		}
+		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if err := gw.PushState(pctx, control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation}); err != nil {
+		wantCP := cp.every > 0 && time.Since(lastCP) >= cp.every
+		res, err := gw.PushState(pctx, control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation, AuditHeads: wantCP})
+		if err != nil {
+			var ae *control.APIError
+			if errors.As(err, &ae) && (ae.Code == control.CodeRollback || ae.Code == control.CodeFork) {
+				// 置恢复模式：批准、撤销、发布与签发同时停下，等 qiao-admin reconcile。
+				if herr := sg.Halt(ctx); herr != nil {
+					log.Error("置恢复模式失败", "error", herr)
+				}
+				return fmt.Errorf("%w：%s", errDiverged, ae.Message)
+			}
 			return fmt.Errorf("已签发，但交给网关失败：%w", err)
+		}
+		if wantCP && res.AuditHeads != nil {
+			bindings, certs, names, err := sg.Devices(ctx)
+			if err != nil {
+				return fmt.Errorf("证明已送达，但读不到设备绑定，检查点没有写：%w", err)
+			}
+			f := checkpoint.File{Version: 1, NetworkID: sg.Trust.NetworkID, Generation: sg.Trust.Generation, CreatedAt: time.Now().Unix(),
+				Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation, Bindings: bindings, AuditHeads: res.AuditHeads, Certs: certs, Names: names}
+			p, err := checkpoint.Write(cp.dir, &f, cp.keep)
+			if err != nil {
+				return fmt.Errorf("证明已送达，但检查点没有写成：%w", err)
+			}
+			lastCP = time.Unix(f.CreatedAt, 0)
+			log.Info("已写独立检查点", "file", p, "chains", len(res.AuditHeads))
 		}
 		return nil
 	}
@@ -418,6 +512,12 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 			log.Warn("读不到登记簿：不签发", "error", kerr)
 		} else if key != lastKey || time.Since(lastOK) >= every {
 			if err := round(); err != nil {
+				if errors.Is(err, errDiverged) || errors.Is(err, admin.ErrRecovering) || errors.Is(err, admin.ErrSignerStale) {
+					// 网关见过更新的或不同的状态：本机的权威状态可能是从旧备份恢复的。再签只会造出分叉，
+					// 置恢复模式（批准、撤销、发布同时停下），停下等人核对。
+					log.Error("停止签发", "error", err)
+					return err
+				}
 				if ctx.Err() == nil {
 					log.Warn("本轮证明没有送达", "error", err)
 				}

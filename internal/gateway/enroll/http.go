@@ -13,6 +13,7 @@ import (
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/identity"
+	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
 
@@ -120,6 +121,20 @@ func (s *Service) Mux(l *slog.Logger) *http.ServeMux {
 		}
 		return nil, nil
 	})
+	admin(control.PathAdminRedeliver, control.ActionRedeliver, func(r *http.Request, payload []byte) (any, error) {
+		var p control.RedeliverPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return nil, ErrBadRequest
+		}
+		if err := s.Redeliver(r.Context(), p.Binding, []byte(p.CertPEM), p.Name); err != nil {
+			return nil, err
+		}
+		var b core.DeviceBinding
+		if core.Verify(p.Binding, s.trust.NetworkID, s.trust.Resolver(), &b) == nil {
+			s.event(r.Context(), sourceOf(r), "device.redeliver", b.DeviceID, fmt.Sprintf("网关恢复后补登：地址 %s，绑定第 %d 版", b.VirtualIP, b.BindingVersion))
+		}
+		return nil, nil
+	})
 	admin(control.PathAdminReject, control.ActionReject, func(r *http.Request, payload []byte) (any, error) {
 		var p control.RejectPayload
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -172,6 +187,8 @@ func toAPIError(err error) (int, control.APIError) {
 		return http.StatusNotFound, control.APIError{Code: control.CodeNotFound, Message: ErrNotFound.Error()}
 	case errors.Is(err, ErrState):
 		return http.StatusConflict, control.APIError{Code: control.CodeState, Message: err.Error()}
+	case errors.Is(err, recovery.ErrActive):
+		return http.StatusConflict, control.APIError{Code: control.CodeRecovering, Message: recovery.ErrActive.Error()}
 	case errors.Is(err, ErrPoolFull):
 		return http.StatusConflict, control.APIError{Code: control.CodePoolFull, Message: ErrPoolFull.Error()}
 	case errors.Is(err, ErrBadRequest), errors.Is(err, identity.ErrIssuedMismatch), errors.Is(err, nebcert.ErrNonConforming), isVerifyErr(err):

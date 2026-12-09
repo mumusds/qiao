@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mumusds/qiao/internal/checkpoint"
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/doctor"
@@ -47,6 +49,7 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
   rules    显示与本机有关的规则、此刻是否放行及理由
   simulate 判定一次访问此刻能否通过：--direction out|in --peer 对端 --port 端口|"*" [--proto tcp|udp]
   doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达、对外暴露
+  export-state 导出本机持有的签名状态，供签发端从备份恢复后核对：--out 文件（只含签名对象，不含密钥）
 
 授权相关命令经本机服务 qiaod 的受限接口执行：查看需属于 qiao 组，操作需属于 qiao-operator 组或为 root。
 退出码：0 成功；1 失败；2 参数错误；3 入网待批准；5 当前账户无权限；6 申请已变化，请重新查看；7 本机服务未运行。
@@ -159,10 +162,61 @@ func main() {
 		if err := grantCmd(cmd, fs, client, asJSON); err != nil {
 			cli.Die(program, exitFor(err), err)
 		}
+	case "export-state":
+		out := fs.String("out", "", "写入的新文件")
+		fs.Parse(os.Args[2:])
+		if err := exportState(*dir, *out); err != nil {
+			code := cli.ExitFailed
+			if errors.Is(err, os.ErrPermission) {
+				code = cli.ExitForbidden
+			}
+			cli.Die(program, code, err)
+		}
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
 	}
+}
+
+// exportState 写出本机持有的签名状态（T10、ADR 0020）。状态目录仅 root 可读，所以须以 root 运行。
+func exportState(dir, out string) error {
+	if out == "" {
+		return errors.New("需要 --out")
+	}
+	boot, err := endpoint.LoadBootstrap(dir)
+	if err != nil {
+		return fmt.Errorf("本机尚未入网：%w", err)
+	}
+	f, err := endpoint.ExportState(dir, &boot.Trust, time.Now())
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	w, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(data); err != nil {
+		w.Close()
+		os.Remove(out)
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	fmt.Printf("已导出到 %s\n", out)
+	if b, err := checkpoint.VerifyBundle(&boot.Trust, f.Proof, f.Policy, f.Membership, f.Revocation); err == nil {
+		fmt.Printf("  状态序号  %d（签发于 %s）\n", b.Proof.Sequence, time.Unix(b.Proof.IssuedAt, 0).Format("2006-01-02 15:04:05"))
+		fmt.Printf("  版本      策略 %d　成员 %d　撤销 %d\n", b.Policy.Version, b.Membership.Version, b.Revocation.Version)
+	} else {
+		fmt.Println("  状态      本机没有可用的状态证明，只导出了设备绑定")
+	}
+	fmt.Printf("  设备绑定  %d 份\n", len(f.Bindings))
+	fmt.Println("文件只含签名对象，不含密钥。交给签发端：qiao-admin reconcile --evidence 文件")
+	return nil
 }
 
 func dash(s string) string {

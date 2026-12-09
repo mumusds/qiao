@@ -26,6 +26,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/auth"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/identity"
+	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -76,10 +77,12 @@ create table policy_drafts(
   created_at     integer not null,
   resolved_at    integer not null default 0
 ) strict;
-`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew})
+`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew}, store.Migration{Version: 8, SQL: recovery.Migration})
 
 var (
-	ErrStale      = errors.New("sync: 策略版本不高于网关已有的版本")
+	ErrStale = errors.New("sync: 策略版本不高于网关已有的版本")
+	// ErrFork：同一提交序号或同一版本出现了与网关已有的不同的内容。签名方出了两份（或从旧备份恢复后重签），须人工核对。
+	ErrFork       = errors.New("sync: 同一版本出现了与网关已有的不同的内容")
 	ErrDeviceAuth = errors.New("sync: 设备凭据无效")
 	ErrBadPolicy  = errors.New("sync: 策略快照未通过验证")
 )
@@ -117,6 +120,8 @@ type view struct {
 	ips     map[netip.Addr]struct{}
 	policy  []byte
 	version uint64
+	// rec：恢复模式的记录（ADR 0020）。恢复模式期间谁也发现不了谁，同步只说“恢复中”，什么都不给。
+	rec recovery.State
 }
 
 // Service 是网关的同步服务（GW-02、GW-03 的分发部分）。
@@ -180,6 +185,10 @@ func (s *Service) Refresh(ctx context.Context) error {
 	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, revoked: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{},
 		wide: map[netip.Addr]struct{}{}, ips: map[netip.Addr]struct{}{}}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
+		var err error
+		if v.rec, err = recovery.Load(ctx, tx); err != nil {
+			return err
+		}
 		// 撤销名单取自签名器交来的那组对象（入库时已随证明验过，这里再验一次）。
 		// 入网表里的“已撤销”是收到名单时顺带记下的，以名单为准：不看名单，被撤销的设备会继续通过设备鉴权、继续被发现。
 		revID, revFP := map[string]struct{}{}, map[string]struct{}{}
@@ -310,8 +319,12 @@ func (s *Service) Refresh(ctx context.Context) error {
 // Allowed 判定 querier 能否得知 target 的候选地址：两者之间存在策略规则才行。
 // 它在数据面收包路径上被调用，只读一个原子指针。
 func (s *Service) Allowed(querier, target netip.Addr) bool {
-	return s.cur.Load().related(querier, target)
+	v := s.cur.Load()
+	return !v.rec.Active && v.related(querier, target)
 }
+
+// Recovery 返回恢复模式的记录（网站横幅、状态命令用）。
+func (s *Service) Recovery() recovery.State { return s.cur.Load().rec }
 
 // related 判定两个地址之间是否存在策略规则。通配规则只对在册成员成立。
 func (v *view) related(a, b netip.Addr) bool {
@@ -375,6 +388,11 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		return nil, "", err
 	}
 	now := s.now()
+	if v.rec.Active {
+		// 恢复模式（ADR 0020）：网关的库落后，它手里的状态包与对端都可能过时（对端可能已被撤销）。什么都不给，
+		// 只说“恢复中”；设备据此不改动本机，继续按已接受的状态执行。标志不带签名：设备见到它只会少做事，不会多放行。
+		return &control.SyncResponse{Recovering: true, Peers: [][]byte{}}, who.deviceID, nil
+	}
 	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}}
 	if who.revoked {
 		// 被撤销的设备只拿到签名器的那组对象（它据此得知自己已被撤销），没有对端、目录、名称与在线提示，
@@ -435,7 +453,11 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 			}
 			resp.Presence = append(resp.Presence, p)
 		}
-		_, err := tx.ExecContext(ctx, `insert into policy_status(device_id, delivered_version, delivered_at) values(?,?,?)
+		var err error
+		if resp.AuditReceived, err = auditReceived(ctx, tx, who.deviceID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `insert into policy_status(device_id, delivered_version, delivered_at) values(?,?,?)
 			on conflict(device_id) do update set delivered_version=excluded.delivered_version, delivered_at=excluded.delivered_at`,
 			who.deviceID, delivered, now.Unix())
 		return err
@@ -445,33 +467,41 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 	return resp, who.deviceID, nil
 }
 
-// Register 把本包的接口挂到 mux 上。checkAdmin 是入网服务的管理凭据校验。
-// PushState 接收状态签名器的一组对象。逐份验签、核对证明与内容的绑定；提交序号不回退。
-// 策略随之成为网关用于发现过滤的当前策略。
-func (s *Service) PushState(ctx context.Context, b control.StateBundle) error {
-	v, err := freshness.NewVerifier(freshness.Config{NetworkID: s.trust.NetworkID, Generation: s.trust.Generation,
-		DeviceID: "gateway", Keys: s.trust.Resolver(), Now: s.now}, freshness.HighWater{})
-	if err != nil {
-		return err
-	}
-	st, err := v.Accept(freshness.Bundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation})
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadPolicy, err)
-	}
-	if st.Proof.Scope != "*" {
-		return fmt.Errorf("%w: 只转发全网证明", ErrBadPolicy)
-	}
-	err = s.db.Update(ctx, func(tx *sql.Tx) error {
-		var seq uint64
-		var issued int64
-		e := tx.QueryRowContext(ctx, `select sequence, issued_at from state_bundle where id = 1`).Scan(&seq, &issued)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return e
+// PushState 接收状态签名器的一组对象。逐份验签、核对证明与内容的绑定；与网关已存的那一组比较，
+// 回退（ErrStale）与同一版本不同内容（ErrFork）都拒绝（ADR 0020）。网关只存最近接受的一组，它就是网关的高水位。
+// 策略随之成为网关用于发现过滤的当前策略。证明签发于恢复时刻之后时解除恢复模式。
+// b.AuditHeads 置位且这份证明严格新于已有的一份时，返回各审计链的最新批次（独立检查点用，AUD-03）。
+func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*control.StateResult, error) {
+	res := &control.StateResult{}
+	var st *freshness.State
+	var exited bool
+	err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		hw, seq, issued, have, err := s.highWater(ctx, tx)
+		if err != nil {
+			return err
 		}
-		if e == nil && (st.Proof.Sequence < seq || (st.Proof.Sequence == seq && st.Proof.IssuedAt < issued)) {
+		v, err := freshness.NewVerifier(freshness.Config{NetworkID: s.trust.NetworkID, Generation: s.trust.Generation,
+			DeviceID: "gateway", Keys: s.trust.Resolver(), Now: s.now}, hw)
+		if err != nil {
+			return err
+		}
+		st, err = v.Accept(freshness.Bundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation})
+		switch {
+		case errors.Is(err, freshness.ErrEquivocation):
+			return fmt.Errorf("%w: %v", ErrFork, err)
+		case errors.Is(err, freshness.ErrRollback):
+			return fmt.Errorf("%w: %v", ErrStale, err)
+		case err != nil:
+			return fmt.Errorf("%w: %v", ErrBadPolicy, err)
+		}
+		if st.Proof.Scope != "*" {
+			return fmt.Errorf("%w: 只转发全网证明", ErrBadPolicy)
+		}
+		if have && st.Proof.Sequence == seq && st.Proof.IssuedAt < issued {
 			return fmt.Errorf("%w: 证明比网关已有的旧", ErrStale)
 		}
-		_, e = tx.ExecContext(ctx, `insert into state_bundle(id, sequence, issued_at, proof, policy, membership, revocation) values(1,?,?,?,?,?,?)
+		newer := !have || st.Proof.Sequence > seq || st.Proof.IssuedAt > issued
+		_, e := tx.ExecContext(ctx, `insert into state_bundle(id, sequence, issued_at, proof, policy, membership, revocation) values(1,?,?,?,?,?,?)
 			on conflict(id) do update set sequence=excluded.sequence, issued_at=excluded.issued_at, proof=excluded.proof,
 			policy=excluded.policy, membership=excluded.membership, revocation=excluded.revocation`,
 			st.Proof.Sequence, st.Proof.IssuedAt, b.Proof, b.Policy, b.Membership, b.Revocation)
@@ -479,16 +509,59 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) error {
 			return e
 		}
 		// 名单上的设备在入网表里记为已撤销：名称释放给新设备，地址不回收（ADR 0019）。
-		return enroll.MarkRevoked(ctx, tx, s.trust, s.now(), st.Revocation.RevokedDeviceIDs, st.Revocation.RevokedCertFingerprints)
+		if err := enroll.MarkRevoked(ctx, tx, s.trust, s.now(), st.Revocation.RevokedDeviceIDs, st.Revocation.RevokedCertFingerprints); err != nil {
+			return err
+		}
+		rec, err := recovery.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if rec.Active && st.Proof.IssuedAt > rec.RestoredAt {
+			if err := recovery.Exit(ctx, tx, s.now()); err != nil {
+				return err
+			}
+			exited = true
+		}
+		if b.AuditHeads && newer {
+			res.AuditHeads, err = auditHeads(ctx, tx)
+		}
+		return err
 	})
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if exited {
+		slog.Info("收到恢复之后签发的状态，网关退出恢复模式", "sequence", st.Proof.Sequence)
 	}
 	if err := s.Publish(ctx, b.Policy); err != nil && !errors.Is(err, ErrStale) {
-		return err
+		return nil, err
 	}
-	// 策略版本没变时 Publish 不刷新视图，但撤销名单可能变了。
-	return s.Refresh(ctx)
+	// 策略版本没变时 Publish 不刷新视图，但撤销名单与恢复模式可能变了。
+	return res, s.Refresh(ctx)
+}
+
+// highWater 由网关已存的状态包算出已见高水位：证明里写明了三份对象的版本与摘要。
+// 库里的证明验不过时（库文件被改）按没有处理：能改库的人本来也能删掉这一行。
+func (s *Service) highWater(ctx context.Context, tx *sql.Tx) (hw freshness.HighWater, seq uint64, issued int64, have bool, err error) {
+	var raw []byte
+	err = tx.QueryRowContext(ctx, `select sequence, issued_at, proof from state_bundle where id = 1`).Scan(&seq, &issued, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return hw, 0, 0, false, nil
+	}
+	if err != nil {
+		return
+	}
+	var p core.FreshnessProof
+	if core.Verify(raw, s.trust.NetworkID, s.trust.Resolver(), &p) != nil || p.Sequence != seq {
+		return freshness.HighWater{}, 0, 0, false, nil
+	}
+	mark := func(r core.ContentRef) (m freshness.Mark) {
+		m.Version = r.Version
+		copy(m.Digest[:], r.Digest)
+		return
+	}
+	hw = freshness.HighWater{Sequence: p.Sequence, ProofDigest: core.Digest(raw), Policy: mark(p.Policy), Membership: mark(p.Membership), Revocation: mark(p.Revocation)}
+	return hw, seq, issued, true, nil
 }
 
 // bundle 取出签名器最近交来的一组对象；没有时返回 nil。
@@ -570,6 +643,7 @@ func (s *Service) Status(ctx context.Context) ([]DeviceStatus, error) {
 	return out, err
 }
 
+// Register 把本包的接口挂到 mux 上。checkAdmin 是入网服务的管理凭据校验。
 func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(ctx context.Context, rawAuth []byte, action string, body []byte) error) {
 	fail := func(w http.ResponseWriter, status int, code, msg string) {
 		w.Header().Set("Content-Type", "application/json")
@@ -592,6 +666,10 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		if err := checkAdmin(r.Context(), env.Auth, control.ActionPolicy, env.Payload); err != nil {
 			l.Warn("管理调用凭据无效", "action", control.ActionPolicy)
 			fail(w, http.StatusUnauthorized, control.CodeAdminAuth, "管理凭据无效")
+			return
+		}
+		if s.Recovery().Active {
+			fail(w, http.StatusConflict, control.CodeRecovering, recovery.ErrActive.Error())
 			return
 		}
 		var p control.PolicyPayload
@@ -686,20 +764,35 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			return internal(err)
 		}
 	})
+	// 只读：签发端从备份恢复后取证据。网关在恢复模式中也照给：每一份都是签名对象，签发端逐份验签、取序号最高的。
+	adminCall(control.PathAdminStateExport, control.ActionStateExport, func(r *http.Request, _ []byte) (any, int, string) {
+		f, err := s.ExportState(r.Context())
+		if err != nil {
+			l.Error("导出状态失败", "error", err)
+			return nil, http.StatusInternalServerError, control.CodeInternal
+		}
+		return f, http.StatusOK, ""
+	})
 	mux.HandleFunc("POST "+control.PathState, func(w http.ResponseWriter, r *http.Request) {
 		var b control.StateBundle
 		if !read(w, r, &b) {
 			return
 		}
-		switch err := s.PushState(r.Context(), b); {
+		res, err := s.PushState(r.Context(), b)
+		switch {
 		case err == nil:
 			if v, verr := s.PublishedVersion(r.Context()); verr == nil {
 				s.event(r, "policy.publish", fmt.Sprintf("策略版本 %d", v), "ok", "签名器的一组状态对象已通过验证并发布")
 			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte("{}"))
+			json.NewEncoder(w).Encode(res)
+		case errors.Is(err, ErrFork):
+			l.Error("签名器推来的状态与网关已有的同一版本内容不同：签发端可能从旧备份恢复后重签，须人工核对", "error", err)
+			s.event(r, "state.fork", "状态签名器", "denied", err.Error())
+			fail(w, http.StatusConflict, control.CodeFork, err.Error())
 		case errors.Is(err, ErrStale):
-			fail(w, http.StatusConflict, control.CodeStale, err.Error())
+			l.Warn("签名器推来的状态低于网关已见过的", "error", err)
+			fail(w, http.StatusConflict, control.CodeRollback, err.Error())
 		case errors.Is(err, ErrBadPolicy):
 			fail(w, http.StatusBadRequest, control.CodeBadRequest, "状态对象未通过验证")
 		default:
@@ -784,6 +877,10 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 	}
 	if d := now.Sub(time.Unix(r.IssuedAt, 0)); d > RequestSkew || d < -RequestSkew {
 		return nil, nil, fmt.Errorf("%w: 不在有效时间窗口内（请检查本机时钟）", ErrDeviceAuth)
+	}
+	// 恢复之前签的凭据一律拒收：一次性随机数表是备份时的，挡不住备份之后用过的凭据（ADR 0020）。
+	if v.rec.Stale(r.IssuedAt) {
+		return nil, nil, fmt.Errorf("%w: 凭据签发于网关恢复之前", ErrDeviceAuth)
 	}
 	// 被撤销的设备只能同步（拿到说明它已被撤销的那组对象），其余设备接口一律拒绝。
 	if who.revoked && action != control.ActionSync {

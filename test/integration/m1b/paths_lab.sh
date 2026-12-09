@@ -58,7 +58,8 @@ say "== 0 搭建：建网、装网关（含隧道身份）、三台设备入网"
 printf 'unlock-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/unlock"; chmod 600 "$W/unlock"
 ADM=(in_ns "$S" "$BIN/qiao-admin")
 AF=(--dir "$W/s" --unlock-file "$W/unlock")
-"${ADM[@]}" init "${AF[@]}" >"$W/init.out"
+# 本脚本验证“没有规则时默认拒绝”，网络按 closed 建（M1-F 起 init 默认 open：任意设备之间都可以申请）。
+"${ADM[@]}" init "${AF[@]}" --default-policy closed >"$W/init.out"
 FP="$(sed -n 's/^信任根指纹：//p' "$W/init.out")"
 GWI=(in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g" --unlock-file "$W/unlock")
 "${GWI[@]}" --trust "$W/s/trust.json" --trust-fingerprint "$FP" --listen "$GIP:8443" --public-url "https://$GIP:8443" --tunnel-listen "$GIP:4242" >"$W/gwi.out"
@@ -152,8 +153,10 @@ cat >"$W/policy.json" <<JSON
  {"src":"node-a","dst":"node-b","proto":"tcp","port":8081}
 ]}
 JSON
-"${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$W/policy.json" >>"$LOG"
-for _ in $(seq 100); do [ "$(path "$A" a "${VIP[b]}")" != absent ] && [ "$(actl rules --json | jget proof_valid_until)" != 0 ] && [ "$(bctl rules --json | jget proof_valid_until)" != 0 ] && break; sleep 0.25; done
+PV="$("${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$W/policy.json" | tee -a "$LOG" | sed -n 's/^策略第 \([0-9]*\) 版已签署.*/\1/p')"
+# 两端都已按这一版策略（带证明）执行之后再申请：申请与批准绑定在规则编号上，按旧版签的会在新版到达后失效。
+for _ in $(seq 100); do [ "$(path "$A" a "${VIP[b]}")" != absent ] && [ "$(actl rules --json | jget policy_version)" = "$PV" ] && [ "$(bctl rules --json | jget policy_version)" = "$PV" ] \
+  && [ "$(actl rules --json | jget proof_valid_until)" != 0 ] && [ "$(bctl rules --json | jget proof_valid_until)" != 0 ] && break; sleep 0.25; done
 ID80="$(actl request --to "${DEV[b]}" --port 8080 --json | jget request_id)"
 ID81="$(actl request --to "${DEV[b]}" --port 8081 --json | jget request_id)"
 wait_in "$ID80" pending && wait_in "$ID81" pending && ok "策略与状态证明已到两端；A 的两条申请到达 B，等 B 在本机处理" || bad "B 的入口没有出现待处理申请"

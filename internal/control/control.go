@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mumusds/qiao/internal/checkpoint"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
 )
@@ -37,6 +38,10 @@ const (
 	// 续证与改名（T19、ADR 0019）：签发端签好的新绑定与证书、新的显示名对象交给网关。
 	PathAdminRenew = "/v1/admin/devices/renew"
 	PathAdminName  = "/v1/admin/devices/name"
+	// 签发端从备份恢复后取证据：网关手里的状态与全部登记（T10、ADR 0020）。只读。
+	PathAdminStateExport = "/v1/admin/state/export"
+	// 网关从备份恢复后补登它不知道的已签发设备（ADR 0020）。
+	PathAdminRedeliver = "/v1/admin/devices/redeliver"
 
 	PathAdminPolicy = "/v1/admin/policy/publish"
 	// 网站提交的策略草稿：管理端拉取、处理（GW-03）。
@@ -56,6 +61,8 @@ const (
 	ActionReject       = "enroll.reject"
 	ActionRenew        = "device.renew"
 	ActionName         = "device.name"
+	ActionStateExport  = "state.export"
+	ActionRedeliver    = "device.redeliver"
 
 	MaxBody = 128 << 10
 )
@@ -106,6 +113,13 @@ type IssuePayload struct {
 type RenewPayload struct {
 	Binding []byte `json:"binding"`
 	CertPEM string `json:"cert_pem"`
+}
+
+// RedeliverPayload 是补登的正文：已签发设备的绑定、证书与显示名对象，全部由签发端签署（ADR 0020）。
+type RedeliverPayload struct {
+	Binding []byte `json:"binding"`
+	CertPEM string `json:"cert_pem"`
+	Name    []byte `json:"name"`
 }
 
 // NamePayload 是改名的正文：签发密钥签署的新显示名对象（core.DeviceName）。
@@ -165,7 +179,19 @@ type StateBundle struct {
 	Policy     []byte `json:"policy"`
 	Membership []byte `json:"membership"`
 	Revocation []byte `json:"revocation"`
+	// AuditHeads：签名器要写独立检查点时置位（AUD-03、ADR 0020）。网关只在这份证明严格新于它已有的一份时
+	// 在应答里给出各审计链的最新批次；重放旧证明拿不到。
+	AuditHeads bool `json:"audit_heads,omitempty"`
 }
+
+// StateResult 是网关对状态推送的应答。AuditHeads 是各设备每条审计链最新一批的原文（设备的日志密钥签署）；
+// 网关没有给出时为 null，给出了但一条链也没有时为空表。
+type StateResult struct {
+	AuditHeads [][]byte `json:"audit_heads"`
+}
+
+// MaxStateResult 是状态推送应答的上限：各链最新批次可能有几兆字节。
+const MaxStateResult = 32 << 20
 
 // SyncResponse 是网关给一台设备的同步数据。全部是签名对象的原文，设备逐个验证，不信网关的转述。
 // Peers 只含与请求设备之间存在规则的对端的绑定（GW-02：只提供必要的信息）。
@@ -189,6 +215,19 @@ type SyncResponse struct {
 	// 端点按续证规则复核（同编号、同三把公钥、同地址、版本更高、根证书验过）才换上，验不过不采用。
 	SelfBinding []byte `json:"self_binding,omitempty"`
 	SelfCert    string `json:"self_cert,omitempty"`
+	// AuditReceived 是网关对请求设备每条审计链已收到（或已过保留期删除）的最高批次序号（AUD-03）。
+	// 端点发现网关落后于本机已确认的批次时（网关从备份恢复），把本机仍留存的那些批次重新上传。
+	// 没有这一项（null）表示网关没有给出，端点什么也不做；空表表示网关一批也没有。
+	AuditReceived []AuditHead `json:"audit_received"`
+	// Recovering：网关处于恢复模式（ADR 0020），这份应答里什么都没有。设备不改动本机任何状态，
+	// 继续按已接受的执行。不带签名：设备见到它只会少做事。
+	Recovering bool `json:"recovering,omitempty"`
+}
+
+// AuditHead 是一条审计链在网关上的最高批次序号。
+type AuditHead struct {
+	QueueID  string `json:"queue_id"`
+	BatchSeq uint64 `json:"batch_seq"`
 }
 
 // DraftRule 是策略草稿里的一条规则，与 qiao-admin policy 读取的策略文件同一格式。
@@ -346,6 +385,9 @@ const (
 	CodeStale         = "stale_version"
 	CodeInternal      = "internal"
 	CodeRateLimited   = "rate_limited" // 来源地址请求过于频繁（HTTP 429）
+	CodeRecovering    = "recovering"   // 网关处于恢复模式（HTTP 409，ADR 0020）
+	CodeRollback      = "rollback"     // 推送的状态低于网关已见过的（HTTP 409）
+	CodeFork          = "fork"         // 推送的状态与网关已有的同一版本内容不同（HTTP 409）
 )
 
 // ErrPin 表示对端出示的 TLS 公钥不是引导文件里登记的那一把。
@@ -397,6 +439,10 @@ func NewClient(gatewayURL, pinHex string) (*Client, error) {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	return c.doLimit(ctx, method, path, in, out, MaxBody)
+}
+
+func (c *Client) doLimit(ctx context.Context, method, path string, in, out any, limit int) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -420,11 +466,11 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return fmt.Errorf("control: 无法连接网关 %s: %w", c.base, err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > MaxBody {
+	if len(data) > limit {
 		return fmt.Errorf("control: 响应过大")
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -456,6 +502,10 @@ type Signer interface {
 }
 
 func (c *Client) admin(ctx context.Context, s Signer, path, action string, payload, out any) error {
+	return c.adminLimit(ctx, s, path, action, payload, out, MaxBody)
+}
+
+func (c *Client) adminLimit(ctx context.Context, s Signer, path, action string, payload, out any, limit int) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -464,7 +514,18 @@ func (c *Client) admin(ctx context.Context, s Signer, path, action string, paylo
 	if err != nil {
 		return err
 	}
-	return c.do(ctx, http.MethodPost, path, AdminEnvelope{Auth: auth, Payload: body}, out)
+	return c.doLimit(ctx, http.MethodPost, path, AdminEnvelope{Auth: auth, Payload: body}, out, limit)
+}
+
+// Redeliver 把网关缺少的一台已签发设备重新交给网关。
+func (c *Client) Redeliver(ctx context.Context, s Signer, p RedeliverPayload) error {
+	return c.admin(ctx, s, PathAdminRedeliver, ActionRedeliver, p, nil)
+}
+
+// ExportState 取网关手里的状态与全部登记（检查点格式），供签发端核对。
+func (c *Client) ExportState(ctx context.Context, s Signer) (*checkpoint.File, error) {
+	var f checkpoint.File
+	return &f, c.adminLimit(ctx, s, PathAdminStateExport, ActionStateExport, struct{}{}, &f, MaxStateResult)
 }
 
 // Pending 拉取等待签发的申请。
@@ -530,6 +591,8 @@ func (c *Client) AuditUpload(ctx context.Context, auth []byte, batches [][]byte)
 }
 
 // PushState 把签名器的一组对象交给网关。
-func (c *Client) PushState(ctx context.Context, b StateBundle) error {
-	return c.do(ctx, http.MethodPost, PathState, b, nil)
+func (c *Client) PushState(ctx context.Context, b StateBundle) (*StateResult, error) {
+	var r StateResult
+	err := c.doLimit(ctx, http.MethodPost, PathState, b, &r, MaxStateResult)
+	return &r, err
 }

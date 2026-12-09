@@ -128,7 +128,7 @@ func TestPushStateValidBundleIsDistributed(t *testing.T) {
 		t.Fatal("还没有任何证明，同步数据里却带了状态对象")
 	}
 	bundle := w.issue(sg)
-	if err := w.syn.PushState(ctx, bundle); err != nil {
+	if _, err := w.syn.PushState(ctx, bundle); err != nil {
 		t.Fatalf("PushState: %v", err)
 	}
 	// 四份对象取自同一组，原样转交。
@@ -144,7 +144,7 @@ func TestPushStateValidBundleIsDistributed(t *testing.T) {
 		t.Errorf("三态: 已发布 %d 已送达 %d，预期都是 %d", s.Published, s.Delivered, ver)
 	}
 	// 同一组重复上传是幂等的。
-	if err := w.syn.PushState(ctx, bundle); err != nil {
+	if _, err := w.syn.PushState(ctx, bundle); err != nil {
 		t.Errorf("重复上传同一组: %v", err)
 	}
 	// 重新打开同一个库后仍在。
@@ -163,7 +163,7 @@ func TestPushStateRejectsInvalidBundle(t *testing.T) {
 	w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
 	sg := w.signer()
 	good := w.issue(sg)
-	if err := w.syn.PushState(ctx, good); err != nil {
+	if _, err := w.syn.PushState(ctx, good); err != nil {
 		t.Fatal(err)
 	}
 	// 再出一组更新的（规则变了）：下面各种坏的组合都以它为底，序号更高，不会因为“旧”而被拒。
@@ -223,7 +223,7 @@ func TestPushStateRejectsInvalidBundle(t *testing.T) {
 	}
 	for name, bad := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := w.syn.PushState(ctx, bad)
+			_, err := w.syn.PushState(ctx, bad)
 			if !errors.Is(err, gwsync.ErrBadPolicy) {
 				t.Errorf("得到 %v，预期 ErrBadPolicy", err)
 			}
@@ -239,7 +239,7 @@ func TestPushStateRejectsInvalidBundle(t *testing.T) {
 		})
 	}
 	// 对照：未改动的这一组是能通过的。
-	if err := w.syn.PushState(ctx, next); err != nil {
+	if _, err := w.syn.PushState(ctx, next); err != nil {
 		t.Fatalf("对照组: %v", err)
 	}
 	if resp := w.sync(a); !sameBundle(resp, next) {
@@ -264,7 +264,7 @@ func TestPushStateSequenceDoesNotGoBack(t *testing.T) {
 	}
 
 	for _, bd := range []control.StateBundle{b1, b2} {
-		if err := w.syn.PushState(ctx, bd); err != nil {
+		if _, err := w.syn.PushState(ctx, bd); err != nil {
 			t.Fatalf("按顺序上传: %v", err)
 		}
 	}
@@ -272,17 +272,17 @@ func TestPushStateSequenceDoesNotGoBack(t *testing.T) {
 		t.Fatal("第二组收回了规则，网关仍允许发现")
 	}
 	// 旧的一组（规则更宽）回不来。
-	if err := w.syn.PushState(ctx, b1); !errors.Is(err, gwsync.ErrStale) {
+	if _, err := w.syn.PushState(ctx, b1); !errors.Is(err, gwsync.ErrStale) {
 		t.Errorf("序号回退: 得到 %v，预期 ErrStale", err)
 	}
 	if resp := w.sync(a); !sameBundle(resp, b2) || len(resp.Peers) != 0 || w.syn.Allowed(a.ip, b.ip) {
 		t.Error("序号回退的上传改动了网关状态")
 	}
 	// 续签（同序号、更新的签发时间）接受；之后同序号更早的那份成为旧的。
-	if err := w.syn.PushState(ctx, b2renew); err != nil {
+	if _, err := w.syn.PushState(ctx, b2renew); err != nil {
 		t.Fatalf("续签: %v", err)
 	}
-	if err := w.syn.PushState(ctx, b2); !errors.Is(err, gwsync.ErrStale) {
+	if _, err := w.syn.PushState(ctx, b2); !errors.Is(err, gwsync.ErrStale) {
 		t.Errorf("同序号更早的证明: 得到 %v，预期 ErrStale", err)
 	}
 	if resp := w.sync(a); !sameBundle(resp, b2renew) {
@@ -293,7 +293,7 @@ func TestPushStateSequenceDoesNotGoBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := again.PushState(ctx, b1); !errors.Is(err, gwsync.ErrStale) {
+	if _, err := again.PushState(ctx, b1); !errors.Is(err, gwsync.ErrStale) {
 		t.Errorf("重新打开后序号回退: 得到 %v", err)
 	}
 }
@@ -487,7 +487,7 @@ func TestStatusTriState(t *testing.T) {
 	for port := 53; ver <= 4; port++ {
 		ver = w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "udp", Port: core.RulePort(port)})
 	}
-	if err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
 		t.Fatal(err)
 	}
 	w.sync(a)
@@ -531,13 +531,13 @@ func TestHTTPStateAndSyncAck(t *testing.T) {
 		return data
 	}
 
-	if code, _, body := do(http.MethodPost, control.PathState, enc(b2)); code != http.StatusOK || strings.TrimSpace(string(body)) != "{}" {
+	if code, _, body := do(http.MethodPost, control.PathState, enc(b2)); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"audit_heads":null}` {
 		t.Fatalf("上传有效的一组: %d %s", code, body)
 	}
 	if resp := w.sync(a); !sameBundle(resp, b2) {
 		t.Fatal("经 HTTP 上传的对象没有被转发")
 	}
-	if code, ae, _ := do(http.MethodPost, control.PathState, enc(b1)); code != http.StatusConflict || ae.Code != control.CodeStale {
+	if code, ae, _ := do(http.MethodPost, control.PathState, enc(b1)); code != http.StatusConflict || ae.Code != control.CodeRollback {
 		t.Errorf("上传旧的一组: %d %s", code, ae.Code)
 	}
 	bad := b2
@@ -599,7 +599,7 @@ func TestWildcardRulesDiscovery(t *testing.T) {
 	push := func(rules ...admin.PolicyRule) {
 		t.Helper()
 		w.adminPolicy(rules...)
-		if err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
+		if _, err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -633,7 +633,7 @@ func TestGatewayAbsorbsRevocation(t *testing.T) {
 	a, b, c := w.enrollDevice("甲"), w.enrollDevice("乙"), w.enrollDevice("丙")
 	w.adminPolicy(admin.PolicyRule{Src: "*", Dst: "*", Proto: "any", Port: core.RulePortAny})
 	sg := w.signer()
-	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
 		t.Fatal(err)
 	}
 	if !w.syn.Allowed(a.ip, c.ip) || !hasPeers(w.sync(c), a, b) {
@@ -643,7 +643,7 @@ func TestGatewayAbsorbsRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.now = w.now.Add(time.Minute)
-	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
 		t.Fatal(err)
 	}
 	if w.syn.Allowed(a.ip, c.ip) || w.syn.Allowed(c.ip, a.ip) || w.syn.Allowed(c.ip, b.ip) {

@@ -101,3 +101,21 @@ func WriteSecretFile(path string, data []byte) error {
 	}
 	return f.Close()
 }
+
+// BackupSecret 取加密备份的秘密（T10、ADR 0020）：--secret-file 优先；否则用解锁秘密（--unlock-file）。
+// 本机自动解锁的秘密存在状态目录里，用它加密的备份离开这台主机就打不开，所以不用。
+func BackupSecret(dir, secretFile, unlockFile string, restoring bool) ([]byte, error) {
+	if secretFile != "" {
+		return keystore.ReadSecretFile(secretFile)
+	}
+	if unlockFile != "" {
+		return keystore.ReadSecretFile(unlockFile)
+	}
+	if restoring {
+		return nil, errors.New("需要 --secret-file（制作备份时用的秘密）或 --unlock-file（备份默认用解锁秘密加密）")
+	}
+	if _, local, err := Unlock(dir, "", false); err == nil && local {
+		return nil, errors.New("本机用的是自动解锁（unlock.local），它不能用来加密备份：用 --secret-file 指定备份秘密，并把它另外保存")
+	}
+	return nil, errors.New("需要 --unlock-file 或 --secret-file")
+}

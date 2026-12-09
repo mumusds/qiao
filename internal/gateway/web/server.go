@@ -20,6 +20,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
+	"github.com/mumusds/qiao/internal/recovery"
 	webassets "github.com/mumusds/qiao/web"
 )
 
@@ -52,6 +53,8 @@ type Network interface {
 	AuditEvents(ctx context.Context, device string, limit int) ([]gwsync.AuditEvent, error)
 	AuditGaps(ctx context.Context) ([]gwsync.AuditGap, error)
 	AuditRejects(ctx context.Context, limit int) ([]gwsync.AuditReject, error)
+	// 网关是否处于从备份恢复后的恢复模式（T10、ADR 0020）。
+	Recovery() recovery.State
 }
 
 // Enrollments 是待审批的入网申请（只读；批准与签发在 qiao-admin）。

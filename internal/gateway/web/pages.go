@@ -66,6 +66,8 @@ type overviewData struct {
 	WarnText, WarnFlag      string
 	GatewayCert             int64
 	GatewaySoon, GatewayBad bool
+	// Restored 是网关从备份恢复的时刻；非 0 表示仍在恢复模式（T10、ADR 0020）。
+	Restored int64
 }
 
 func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +86,9 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, "读取设备失败", err)
 		return
+	}
+	if rec := s.cfg.Net.Recovery(); rec.Active {
+		d.Restored = rec.RestoredAt
 	}
 	warn := s.cfg.CertWarnBefore
 	d.WarnText, d.WarnFlag = control.DurationText(warn), flagDur(warn)

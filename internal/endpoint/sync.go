@@ -33,7 +33,9 @@ const (
 var (
 	ErrPolicyCorrupt  = errors.New("endpoint: 本机保存的策略损坏，拒绝更新以免版本回退；需重新入网或由操作者清理")
 	ErrPolicyRollback = errors.New("endpoint: 网关给出的策略版本低于本机已接受的版本")
-	ErrPolicyFork     = errors.New("endpoint: 同一版本号出现了不同内容的策略")
+	// ErrGatewayRecovering：网关处于恢复模式（ADR 0020），什么都没给。本机不改动任何状态。
+	ErrGatewayRecovering = errors.New("endpoint: 网关处于恢复模式，本机沿用已接受的状态")
+	ErrPolicyFork        = errors.New("endpoint: 同一版本号出现了不同内容的策略")
 )
 
 // Rule 是一条已换算成地址的放行规则。
@@ -93,6 +95,10 @@ func Sync(ctx context.Context, dir string, en *Enrolled, auth *keystore.Key, gw 
 // Accept 验证一份同步数据并落盘。网关不受信：策略必须由策略密钥签署且版本不回退，
 // 每个对端绑定必须由签发密钥签署。
 func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time) error {
+	if resp.Recovering {
+		// 网关的库落后：它给的任何东西都不用，对端也不清空（ADR 0020）。已有业务照常，直到证明截止。
+		return ErrGatewayRecovering
+	}
 	trust := &en.Bootstrap.Trust
 	curRaw, _ := os.ReadFile(filepath.Join(dir, filePolicy))
 	var cur core.PolicySnapshot
@@ -102,8 +108,13 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 		// 拒绝更新，规则保持为空（LoadView 同样拒绝这份文件），等操作者处理。
 		return ErrPolicyCorrupt
 	}
+	// 已见高水位：本机策略文件被删时也不能退回旧版本（没有证明的一路同样要查，M1-C 遗留）。
+	hw0, err := loadHighWater(dir)
+	if err != nil {
+		return err
+	}
 	if resp.Policy == nil {
-		if haveCur {
+		if haveCur || hw0.Policy.Version != 0 {
 			return ErrPolicyRollback // 已经有过策略，网关却说没有
 		}
 		return nil
@@ -120,6 +131,14 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 		case p.Version < cur.Version:
 			return ErrPolicyRollback
 		case p.Version == cur.Version && !bytes.Equal(curRaw, resp.Policy):
+			return ErrPolicyFork
+		}
+	}
+	if resp.Proof == nil && hw0.Policy.Version != 0 {
+		switch {
+		case p.Version < hw0.Policy.Version:
+			return ErrPolicyRollback
+		case p.Version == hw0.Policy.Version && core.Digest(resp.Policy) != hw0.Policy.Digest:
 			return ErrPolicyFork
 		}
 	}

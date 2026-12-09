@@ -3,6 +3,8 @@
 # 传输：TLS 1.3，客户端校验网关公钥等于引导文件登记的指纹；不走代理，不跟随重定向。
 # 请求体上限 128 KiB。秘密（邀请码、凭据）只在请求体内，不进 URL。
 # 审计事件在 M1-E 接入，现阶段各接口只写服务日志（不含秘密）。
+# 恢复模式（ADR 0020）：网关从备份恢复后，直到状态签名器推来恢复之后签发的状态，入网（/v1/enroll）与
+# 写入类管理接口（签发、续证、改名、补交、发布）一律 409 recovering；网关恢复时刻之前签发的设备与管理调用凭据一律 401。
 openapi: 3.1.0
 info:
   title: qiao control API
@@ -96,6 +98,33 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}   # name_taken、state_conflict
+  /v1/admin/devices/redeliver:
+    post:
+      summary: 补交网关缺少的已签发设备（网关从备份恢复之后）
+      description: >
+        认证：issuer-request（动作 device.redeliver）。角色：可信管理端（ADR 0020）。
+        正文 RedeliverPayload：binding 为签名的设备绑定，cert_pem 为它的证书，name 为签名的显示名对象；全部是签发端登记簿里已签的对象。
+        网关按入网同样的规则验证：绑定验签、证书与绑定的三把公钥一致、名称对象与设备一致且版本不低于绑定、已规范化；
+        地址已被占用返回 state_conflict，名字被占用返回 name_taken。登记以一份合成的、已用且已过期的邀请承载，不能用来入网。
+        幂等：同一绑定已登记为已签发时成功；同一授权公钥登记着别的内容时返回 state_conflict。写入网站操作记录（device.redeliver）。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 已登记}
+        "400": {$ref: "#/components/responses/Error"}   # 验签或一致性核对未通过
+        "401": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}   # recovering、state_conflict、name_taken
+  /v1/admin/state/export:
+    post:
+      summary: 导出网关当前的状态包与全部已签发登记（核对与补交的证据）
+      description: >
+        认证：issuer-request（动作 state.export，正文为空对象）。角色：可信管理端（ADR 0020）。只读；凭据一次性。
+        应答 StateExport：网关保存的状态包（若有）、已签发与已撤销登记的绑定与证书（含续证前的上一版）、显示名对象，
+        以及网关是否处于恢复模式（recovering）。全部是签名对象，签发端逐份验签后才用；恢复模式中的导出不算最新确认记录。
+        恢复模式期间同样可调用。应答上限 32 MiB。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 导出, content: {application/json: {schema: {$ref: "#/components/schemas/StateExport"}}}}
+        "401": {$ref: "#/components/responses/Error"}
   /v1/admin/policy/publish:
     post:
       summary: 发布策略快照
@@ -143,6 +172,8 @@ paths:
         设备须自行验证每个对象的签名，不以本接口的转述为依据。不返回任何真实网络地址。
         已被撤销的设备仍可调用本接口，但只得到状态签名器的那组对象（据此得知自己已被撤销），
         没有对端、目录、名称与在线提示；它调用其余设备接口一律 401。
+        网关处于恢复模式时（ADR 0020）应答只有 recovering: true，没有状态包、对端与其他内容；设备不改动本机任何状态，
+        继续按已接受的状态执行。
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/SyncRequest"}}}
@@ -174,13 +205,16 @@ paths:
         网关逐份验签并核对证明里的版本与摘要和内容一致，只接受全网证明（适用范围 "*"），提交序号不得回退。
         网关原样保存并经 /v1/sync 转发；它不能生成、延长或改写其中任何一份（POL-05、POL-07）。
         策略随之成为网关用于发现过滤的当前策略。
+        网关已存的一组就是它的高水位（ADR 0020）：序号更低返回 rollback，同一序号内容不同返回 fork；重放旧状态包没有效果。
+        幂等：同一组重复提交成功。证明签发于网关恢复时刻之后时解除恢复模式；撤销名单上的登记标为已撤销。
+        audit_heads 置位且这份证明严格新于网关已有的一份时，应答给出各审计链最新一批的原文（独立检查点用，AUD-03），否则为空。
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/StateBundle"}}}
       responses:
-        "200": {description: 已保存}
+        "200": {description: 已保存, content: {application/json: {schema: {$ref: "#/components/schemas/StateResult"}}}}
         "400": {$ref: "#/components/responses/Error"}
-        "409": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}   # rollback、fork
   # ---------- 后台网站（独立监听 web.listen，不在设备控制端口上）----------
   # 这一组接口面向浏览器：请求体为 application/x-www-form-urlencoded，成功或失败都以 303 跳转到页面。
   # 所有请求须带 Origin 且等于 web.public_url，表单里带与（预）会话绑定的 csrf 令牌；否则 403 并记操作记录。
@@ -358,6 +392,17 @@ components:
             本机的签名设备绑定，按成员快照选取（与 peers 的规则相同，ADR 0019）。端点只在本轮证明通过、它是当前绑定的续证、
             且成员快照登记了它时接受，随后换上 self_cert。
         self_cert: {type: string, description: 与 self_binding 配套的隧道证书（PEM）}
+        recovering: {type: boolean, description: "网关处于恢复模式（ADR 0020）：应答里没有别的内容，设备不改动本机。不带签名，只会让设备少做事"}
+        audit_received:
+          type: [array, "null"]
+          description: >
+            网关对本设备每条审计链已收到（或已过保留期删除）的最高批次序号（AUD-03、ADR 0020）。端点发现网关落后于本机已确认的批次时
+            （网关从备份恢复），把本机仍留存的那些批次重新上传。null 表示网关没有给出；空数组表示一批也没有。
+          items:
+            type: object
+            properties:
+              queue_id: {type: string}
+              batch_seq: {type: integer, format: int64}
         presence:
           type: array
           description: 网关上报的在线提示（未签名，只作提示）：各设备最近一次已认证同步的时间；0 表示从未同步
@@ -407,6 +452,31 @@ components:
         policy: {type: string, format: byte}
         membership: {type: string, format: byte}
         revocation: {type: string, format: byte}
+        audit_heads: {type: boolean, description: 签名器要写独立检查点时置位（AUD-03、ADR 0020）}
+    StateResult:
+      type: object
+      properties:
+        audit_heads:
+          type: [array, "null"]
+          items: {type: string, format: byte}
+          description: 各设备每条审计链最新一批的原文（设备日志密钥签署）；只在请求置位且证明严格更新时给出
+    StateExport:
+      type: object
+      description: 与独立检查点同一格式（internal/checkpoint，kind 为 gateway）；全部是签名对象原文
+      properties:
+        version: {type: integer}
+        kind: {type: string, enum: [gateway]}
+        recovering: {type: boolean, description: 网关正处于恢复模式：它手里的不是最新状态}
+        network_id: {type: string}
+        generation: {type: integer, format: int64}
+        created_at: {type: integer, format: int64}
+        proof: {type: string, format: byte}
+        policy: {type: string, format: byte}
+        membership: {type: string, format: byte}
+        revocation: {type: string, format: byte}
+        bindings: {type: array, items: {type: string, format: byte}}
+        certs: {type: array, items: {type: string}}
+        names: {type: array, items: {type: string, format: byte}}
     AdminEnvelope:
       type: object
       required: [auth, payload]
@@ -429,6 +499,6 @@ components:
       type: object
       required: [error, message]
       properties:
-        error: {type: string, enum: [invite_invalid, bad_request, name_taken, pool_full, not_found, state_conflict, admin_auth, internal]}
+        error: {type: string, enum: [invite_invalid, bad_request, name_taken, pool_full, not_found, state_conflict, admin_auth, device_auth, stale_version, rate_limited, recovering, rollback, fork, internal]}
         message: {type: string}
         suggestion: {type: string, description: name_taken 时给出的可用名称}

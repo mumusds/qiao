@@ -237,7 +237,7 @@ func (w *world) issue() control.StateBundle {
 func (w *world) prove() control.StateBundle {
 	w.t.Helper()
 	b := w.issue()
-	if err := w.gw.PushState(ctx, b); err != nil {
+	if _, err := w.gw.PushState(ctx, b); err != nil {
 		w.t.Fatalf("上传状态证明: %v", err)
 	}
 	return b
@@ -897,7 +897,7 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 	}
 
 	// 网关自己也不接受旧的或验不过的一组。
-	if err := w.gw.PushState(ctx, b2); apiCode(err) != control.CodeStale {
+	if _, err := w.gw.PushState(ctx, b2); apiCode(err) != control.CodeRollback {
 		t.Errorf("向网关上传旧的一组: %v", err)
 	}
 	forged := b3
@@ -905,7 +905,7 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 	mixed := b3
 	mixed.Policy = b2.Policy
 	for name, bad := range map[string]control.StateBundle{"证明签名被改": forged, "证明与策略不是同一组": mixed, "别的网络的整组": e, "空": {}} {
-		if err := w.gw.PushState(ctx, bad); apiCode(err) != control.CodeBadRequest {
+		if _, err := w.gw.PushState(ctx, bad); apiCode(err) != control.CodeBadRequest {
 			t.Errorf("向网关上传%s的一组: %v", name, err)
 		}
 	}

@@ -217,6 +217,44 @@ func (s *Service) auditAccept(ctx context.Context, who *member, raw []byte) (sta
 	return status, "", nil
 }
 
+// auditHeads 返回每条审计链最新一批的原文（独立检查点用，AUD-03）。只给仍留有批次的链。
+func auditHeads(ctx context.Context, tx *sql.Tx) ([][]byte, error) {
+	rows, err := tx.QueryContext(ctx, `select raw from audit_batches b where batch_seq = (select max(batch_seq) from audit_batches c
+		where c.device_id = b.device_id and c.queue_id = b.queue_id) order by device_id, queue_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := [][]byte{} // 空表也要给出：签名器据此知道这一轮给了链头（只是一条也没有）
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, rows.Err()
+}
+
+// auditReceived 返回一台设备每条审计链在网关上的最高批次序号（含已过保留期删除的）。
+func auditReceived(ctx context.Context, tx *sql.Tx, deviceID string) ([]control.AuditHead, error) {
+	rows, err := tx.QueryContext(ctx, `select q.queue_id, max(q.pruned_through, coalesce((select max(batch_seq) from audit_batches b
+		where b.device_id = q.device_id and b.queue_id = q.queue_id), 0)) from audit_queues q where q.device_id = ? order by q.queue_id`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []control.AuditHead{} // 空表也要给出：端点据此知道网关一批也没有，而不是网关不支持
+	for rows.Next() {
+		var h control.AuditHead
+		if err := rows.Scan(&h.QueueID, &h.BatchSeq); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // auditPrune 删除超过保留期的批次与事件，并记下每条队列删到了哪一批。
 func (s *Service) auditPrune(ctx context.Context) error {
 	keep := time.Duration(s.auditKeep.Load())

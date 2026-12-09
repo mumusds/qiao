@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
@@ -1004,6 +1006,17 @@ func TestAcceptHighWaterPreventsRollback(t *testing.T) {
 				t.Errorf("%s: 得到 %v，预期 freshness.ErrRollback", name, err)
 			}
 		}
+		// 网关不给证明、只给一份签名有效的旧策略（M1-C 遗留的缺口）：同样按高水位拒绝；没有策略也算回退。
+		if err := f.accept(s1.Policy, b); !errors.Is(err, ErrPolicyRollback) {
+			t.Errorf("没有证明的旧策略: 得到 %v，预期 ErrPolicyRollback", err)
+		}
+		if err := f.accept(nil, b); !errors.Is(err, ErrPolicyRollback) {
+			t.Errorf("没有证明也没有策略: 得到 %v，预期 ErrPolicyRollback", err)
+		}
+		forked := f.policyM(3, 2, open...) // 与已见的第 3 版同版本、不同原文
+		if err := f.accept(forked, b); !errors.Is(err, ErrPolicyFork) {
+			t.Errorf("没有证明的同版本另一份: 得到 %v，预期 ErrPolicyFork", err)
+		}
 		if got := files(t, f.dir); len(got) != 1 || got[fileHighWater] != before[fileHighWater] {
 			t.Errorf("被拒绝的旧组写了文件或动了高水位: %d 个文件", len(got))
 		}
@@ -1448,4 +1461,61 @@ func TestSignAck(t *testing.T) {
 			}
 		}
 	})
+}
+
+// 导出（qiaoctl export-state）：本机最近接受的一组状态与见过的绑定，签发端核对时能验过；没有任何密钥文件。
+func TestExportState(t *testing.T) {
+	f := newSyncFixture(t)
+	if _, err := ExportState(f.dir, &f.trust, f.now); err == nil {
+		t.Error("未入网时导出了状态")
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, fileBinding), f.self.raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := f.peer("dev-b", "10.77.0.3")
+	s := f.state(1, 1, []core.Rule{r(f.self.id, b.id, "tcp", 22)}, f.self, b)
+	f.mustAcceptState(s, b)
+	if err := os.WriteFile(filepath.Join(f.dir, fileAuth), []byte("secret-key-material"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x, err := ExportState(f.dir, &f.trust, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(x.Proof, s.Proof) || !bytes.Equal(x.Policy, s.Policy) || !bytes.Equal(x.Membership, s.Membership) || !bytes.Equal(x.Revocation, s.Revocation) {
+		t.Error("导出的不是本机接受的那组状态")
+	}
+	if len(x.Bindings) < 1 || !bytes.Equal(x.Bindings[0], f.self.raw) {
+		t.Errorf("导出的绑定: %d 份", len(x.Bindings))
+	}
+	data, _ := json.Marshal(x)
+	if bytes.Contains(data, []byte("secret-key-material")) || bytes.Contains(data, []byte(base64.StdEncoding.EncodeToString([]byte("secret-key-material")))) {
+		t.Error("导出里有密钥文件的内容")
+	}
+}
+
+// 网关处于恢复模式（ADR 0020）：应答里只有恢复标志。本机什么都不改，对端不清空；
+// 应答里即使另带了与本机相同的一组状态而没有对端，也一样不用（否则已有业务会断到签名器下次推送）。
+func TestAcceptIgnoresRecoveringGateway(t *testing.T) {
+	f := newSyncFixture(t)
+	b := f.peer("dev-b", "10.77.0.3")
+	s1 := f.state(1, 1, []core.Rule{r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "tcp", 22)}, f.self, b)
+	f.mustAcceptState(s1, b)
+	before := files(t, f.dir)
+	same := s1.resp()
+	same.Recovering = true
+	for name, resp := range map[string]*control.SyncResponse{
+		"只有标志": {Recovering: true, Peers: [][]byte{}},
+		"标志加同一组状态、没有对端": same,
+	} {
+		if err := Accept(f.dir, f.en, resp, f.now); !errors.Is(err, ErrGatewayRecovering) {
+			t.Errorf("%s: 得到 %v，预期 ErrGatewayRecovering", name, err)
+		}
+		if !reflect.DeepEqual(files(t, f.dir), before) {
+			t.Errorf("%s: 改动了本机状态", name)
+		}
+	}
+	if l := f.world(); len(l.Peers) != 1 {
+		t.Errorf("恢复模式期间对端被清空：剩 %d 个", len(l.Peers))
+	}
 }

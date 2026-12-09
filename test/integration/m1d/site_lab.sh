@@ -70,7 +70,7 @@ cf="$(cell node-a 3 <"$W/devices.html")"
 cell node-a 5 <"$W/devices.html" | grep -q "近期在线" && ok "在线状态“近期在线”，并标明是网关记录（$(cell node-a 5 <"$W/devices.html")）" || bad "在线状态：$(cell node-a 5 <"$W/devices.html")"
 page adm "/devices?q=node-b" >"$W/q.html"
 grep -q "<b>node-b</b>" "$W/q.html" && ! grep -q "<b>node-a</b>" "$W/q.html" && ok "按名称查找" || bad "按名称查找"
-page adm "/devices?q=${VIP[c]}" | grep -q "<b>node-c</b>" && ok "按组网地址查找" || bad "按地址查找"
+has adm "/devices?q=${VIP[c]}" "<b>node-c</b>" && ok "按组网地址查找" || bad "按地址查找"
 page adm "/devices?q=${FPA:0:10}" >"$W/q.html"
 grep -q "<b>node-a</b>" "$W/q.html" && ! grep -q "<b>node-b</b>" "$W/q.html" && ok "按指纹开头查找" || bad "按指纹查找"
 in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$W/d.invite" >/dev/null
@@ -133,8 +133,8 @@ r="$(rc "${ADM[@]}" policy sign "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --i
 cat "$W/last.out" >>"$LOG"
 r="$(rc "${ADM[@]}" policy sign "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id 2 --yes)"
 [ "$r" != 0 ] && ok "草稿 2 的基线已不是当前版本：拒绝签署（$(tail -1 "$W/last.out")）" || bad "过时的草稿被签署"
-for _ in $(seq 50); do page adm /policy/drafts/2 | grep -q "不能再签署" && break; sleep 0.2; done   # 状态签名器为新版本出证明后，网关才把它算作已发布
-page adm /policy/drafts/2 | grep -q "不能再签署" && ok "网站把草稿 2 标为已过时" || bad "网站未标过时"
+for _ in $(seq 50); do has adm /policy/drafts/2 "不能再签署" && break; sleep 0.2; done   # 状态签名器为新版本出证明后，网关才把它算作已发布
+has adm /policy/drafts/2 "不能再签署" && ok "网站把草稿 2 标为已过时" || bad "网站未标过时"
 r="$(rc "${ADM[@]}" policy reject "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id 2 --reason "基线已变，请重提")"
 [ "$r" = 0 ] && has adm /policy "基线已变，请重提" && ok "qiao-admin policy reject 的原因显示在网站上" || bad "拒绝草稿（$r）"
 
@@ -179,7 +179,7 @@ for _ in $(seq 50); do peers a | grep -q "node-c" || break; sleep 0.2; done
 pa="$(peers a)"
 echo "$pa" | grep -q "node-b/有规则" && ! echo "$pa" | grep -q "node-c" && ok "关闭目录后 A 只看到与自己有规则的 B（$pa）" || bad "关闭目录后 A 看到：$pa"
 login adm2 admin@corp.test >/dev/null
-page adm2 /overview | grep -q "成员目录对端点<b>不可见</b>" && ok "总览写明成员目录当前对端点不可见" || bad "总览的目录说明"
+has adm2 /overview "成员目录对端点<b>不可见</b>" && ok "总览写明成员目录当前对端点不可见" || bad "总览的目录说明"
 
 say "== 5 入网接口按来源限速（GW-01）"
 codes=""

@@ -16,6 +16,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/freshness"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -61,6 +62,16 @@ func parentOf(raw []byte) []byte {
 // signState 在事务里把三份对象更新到与登记簿一致。desired 非 nil 时先把它记为管理员想要的规则。
 // 返回当前策略的原文与版本。
 func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule) (polRaw []byte, polVer uint64, err error) {
+	return a.signStateStep(ctx, tx, desired, 0)
+}
+
+// signStateStep 同 signState。bump 大于 0 时三份对象无论变没变都重签一版，版本各跳 bump
+// （从备份恢复后核对用，ADR 0020：跳过可能已被别处见过的版本号，不与它们撞号）。
+func (a *Admin) signStateStep(ctx context.Context, tx *sql.Tx, desired *[]core.Rule, bump uint64) (polRaw []byte, polVer uint64, err error) {
+	step := uint64(1)
+	if bump > 0 {
+		step = bump
+	}
 	if a.policy == nil {
 		return nil, 0, errors.New("admin: 策略密钥未载入")
 	}
@@ -158,8 +169,8 @@ func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule)
 			same = cur.Members[i].DeviceID == members[i].DeviceID && bytes.Equal(cur.Members[i].BindingDigest, members[i].BindingDigest)
 		}
 	}
-	if !same {
-		memVer++
+	if !same || bump > 0 {
+		memVer += step
 		signed, err := core.Sign(a.policy, core.MembershipSnapshot{StateHeader: hdr(memVer, parentOf(memRaw)), Members: members})
 		if err != nil {
 			return nil, 0, err
@@ -182,8 +193,8 @@ func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule)
 		}
 		same = fmt.Sprint(cur.RevokedDeviceIDs) == fmt.Sprint(revIDs) && fmt.Sprint(cur.RevokedCertFingerprints) == fmt.Sprint(revFPs)
 	}
-	if !same {
-		revVer++
+	if !same || bump > 0 {
+		revVer += step
 		signed, err := core.Sign(a.policy, core.RevocationState{StateHeader: hdr(revVer, parentOf(revRaw)), RevokedCertFingerprints: revFPs, RevokedDeviceIDs: revIDs})
 		if err != nil {
 			return nil, 0, err
@@ -241,11 +252,11 @@ func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule)
 		if err := core.Verify(cur, a.Trust.NetworkID, a.Trust.Resolver(), &p); err != nil {
 			return nil, 0, fmt.Errorf("admin: 本地保存的当前策略验证失败: %w", err)
 		}
-		if rulesEqual(p.Rules, rules) && p.MembershipVersion == memVer {
+		if bump == 0 && rulesEqual(p.Rules, rules) && p.MembershipVersion == memVer {
 			return cur, polVer, nil
 		}
 	}
-	polVer++
+	polVer += step
 	signed, err := core.Sign(a.policy, core.PolicySnapshot{StateHeader: hdr(polVer, parentOf(cur)), MembershipVersion: memVer, Rules: rules})
 	if err != nil {
 		return nil, 0, err
@@ -259,6 +270,9 @@ func (a *Admin) signState(ctx context.Context, tx *sql.Tx, desired *[]core.Rule)
 // RefreshState 在登记簿变化之后把三份对象更新到一致。
 func (a *Admin) RefreshState(ctx context.Context) error {
 	return a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		_, _, err := a.signState(ctx, tx, nil)
 		return err
 	})
@@ -300,6 +314,35 @@ type Signer struct {
 	Trust *core.TrustBundle
 	db    *store.DB
 	auth  *freshness.Authority
+}
+
+// Devices 返回签发端登记过的全部设备（含已撤销的）的绑定、隧道证书与显示名对象，写进独立检查点：
+// 网关据此验审计批次的签名（AUD-03），签发端从备份恢复后据此核对（ADR 0020）。
+func (s *Signer) Devices(ctx context.Context) (bindings [][]byte, certs []string, names [][]byte, err error) {
+	bindings, certs, names = [][]byte{}, []string{}, [][]byte{}
+	err = s.db.View(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `select binding, cert_pem, name_obj from devices order by device_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw, name []byte
+			var cert string
+			if err := rows.Scan(&raw, &cert, &name); err != nil {
+				return err
+			}
+			bindings = append(bindings, raw)
+			if cert != "" {
+				certs = append(certs, cert)
+			}
+			if name != nil {
+				names = append(names, name)
+			}
+		}
+		return rows.Err()
+	})
+	return
 }
 
 // OpenSigner 打开签名器。dir 是管理端的状态目录。
@@ -353,6 +396,26 @@ func OpenSigner(ctx context.Context, dir string, secret []byte, now func() time.
 }
 
 func (s *Signer) Close() error { return s.db.Close() }
+
+// ErrSignerStale 表示登记簿里的签名器状态与这个进程内存里的不同：核对（reconcile）改过它，或有另一个签名器在用同一目录。
+// 再签只会造出回退或分叉的证明，停下，重启签名器。
+var ErrSignerStale = errors.New("admin: 登记簿里的签名器状态已被改动（核对之后，或另一个签名器在用同一目录）：重启签名器")
+
+// Halt 在网关报告回退或分叉时置恢复模式：本机的权威状态不可信，签署、批准、撤销、发布一律停下，等 qiao-admin reconcile。
+// 已在恢复模式时不改动原来的记录。
+func (s *Signer) Halt(ctx context.Context) error {
+	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		rec, err := recovery.Load(ctx, tx)
+		if err != nil || rec.Active {
+			return err
+		}
+		saved, err := loadSaved(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return recovery.Enter(ctx, tx, time.Now(), time.Unix(0, 0), saved.Sequence)
+	})
+}
 
 // StateKey 返回当前三份对象的摘要串。签名器用它发现登记簿有了新状态（新策略、新成员、新撤销），
 // 以便立刻签发，而不是等到下一个周期：撤销与收回权限不应被续签间隔拖住。
@@ -436,6 +499,23 @@ func (s *Signer) catchUp(ctx context.Context) error {
 // 两轮之间有多个新版本时先按顺序逐个提交（catchUp）。
 // 返回可直接交给网关转发的整组对象。
 func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.Bundle, error) {
+	before := s.auth.Saved()
+	inStep := func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
+		saved, err := loadSaved(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if saved.Sequence != before.Sequence || saved.Committed != before.Committed {
+			return ErrSignerStale
+		}
+		return nil
+	}
+	if err := s.db.View(ctx, inStep); err != nil {
+		return nil, err
+	}
 	var st *State
 	for try := 0; ; try++ {
 		var err error
@@ -461,6 +541,9 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.
 		return nil, err
 	}
 	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := inStep(tx); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `insert into signer_state(id, state) values(1, ?) on conflict(id) do update set state = excluded.state`, enc)
 		return err
 	}); err != nil {

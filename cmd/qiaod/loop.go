@@ -404,9 +404,25 @@ func (d *daemon) startSync(ctx context.Context) {
 	go func() {
 		sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		err := endpoint.Sync(sctx, d.o.dir, d.en, d.auth, d.gw, ack, time.Now())
+		now := time.Now()
+		raw, err := endpoint.SignSync(d.auth, d.en.Binding.NetworkID, d.en.Binding.DeviceID, now)
+		var resp *control.SyncResponse
+		if err == nil {
+			resp, err = d.gw.SyncAck(sctx, raw, ack)
+		}
+		if err == nil {
+			err = endpoint.Accept(d.o.dir, d.en, resp, now)
+		}
 		if err == nil {
 			d.ackSent = ackFor // 只在同步协程写、主循环在 syncBusy 为假时读
+			// 网关落后于本机已确认的审计批次（从备份恢复）：把留存的那些重新排队上传（AUD-03）。
+			if resp.AuditReceived != nil {
+				if n, rerr := d.book.AuditReconcile(sctx, resp.AuditReceived, now); rerr != nil {
+					d.log.Warn("对照网关的审计链头失败", "error", rerr)
+				} else if n > 0 {
+					d.log.Warn("网关缺少本机已确认的审计批次，重新上传本机留存的部分", "batches", n)
+				}
+			}
 		}
 		d.synced <- err
 	}()

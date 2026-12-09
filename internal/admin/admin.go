@@ -19,6 +19,7 @@ import (
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
+	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
@@ -31,7 +32,31 @@ var (
 	ErrNotInit      = errors.New("admin: 该目录尚未初始化")
 	ErrCandidateIP  = errors.New("admin: 候选地址不可分配")
 	ErrAlreadyOther = errors.New("admin: 这把授权公钥已登记为另一台设备且已撤销")
+	// ErrRecovering：签发端从备份恢复后处于恢复模式（ADR 0020）。它的登记簿可能落后于真实状态，
+	// 在此期间签署、批准、撤销、续证、改名、发布与签发证明一律拒绝，直到 qiao-admin reconcile 核对完成。
+	ErrRecovering = errors.New("admin: 签发端处于恢复模式，先运行 qiao-admin reconcile 核对")
 )
+
+// notRecovering 在恢复模式期间拒绝一切写操作。
+func notRecovering(ctx context.Context, tx *sql.Tx) error {
+	rec, err := recovery.Load(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if rec.Active {
+		return ErrRecovering
+	}
+	return nil
+}
+
+// Recovery 返回恢复模式的记录。
+func (a *Admin) Recovery(ctx context.Context) (rec recovery.State, err error) {
+	err = a.db.View(ctx, func(tx *sql.Tx) error {
+		rec, err = recovery.Load(ctx, tx)
+		return err
+	})
+	return
+}
 
 // 默认值见 docs/dev/10。
 const (
@@ -68,7 +93,7 @@ create table used_keys(pubkey blob primary key, device_id text not null) strict;
 `}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}, {Version: 4, SQL: `
 -- 显示名对象（core.DeviceName，签发密钥签署）。早先登记的设备在下次批准重试或改名时补签。
 alter table devices add column name_obj blob;
-`}, {Version: 5, SQL: migrationsV5}}
+`}, {Version: 5, SQL: migrationsV5}, {Version: 6, SQL: recovery.Migration}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {
@@ -301,6 +326,9 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 	req := rv.Request
 	var out *Issued
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		var id, state, ip, certPEM, name string
 		var binding, nameObj []byte
 		err := tx.QueryRowContext(ctx, `select device_id, state, virtual_ip, binding, cert_pem, name, name_obj from devices where auth_key = ?`, req.AuthPublicKey).Scan(&id, &state, &ip, &binding, &certPEM, &name, &nameObj)
@@ -417,6 +445,9 @@ func (a *Admin) issueCert(b *core.DeviceBinding) ([]byte, error) {
 // 撤销状态、成员快照与策略在同一事务里重签；由状态签名器随下一份证明下发。
 func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
 	return a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `update devices set state='revoked', revoked_at=? where device_id=? and state='active'`, a.now().Unix(), deviceID)
 		if err != nil {
 			return err

@@ -148,6 +148,14 @@ func ParseCA(caPEM []byte) (cert.Certificate, error) {
 // VerifyDevice 用根证书校验一张 PEM 形式的设备证书（签名、有效期、网段约束），
 // 并检查它符合本项目的签发约束。now 之时证书必须有效。
 func VerifyDevice(caPEM, certPEM []byte, now time.Time) (*Info, error) {
+	return verifyDevice(caPEM, certPEM, &now)
+}
+
+// InspectDevice 与 VerifyDevice 相同，只是不看有效期：签发端从备份恢复后核对旧证据时用，
+// 证书配上绑定以后只是存档，不据此建立任何会话。
+func InspectDevice(caPEM, certPEM []byte) (*Info, error) { return verifyDevice(caPEM, certPEM, nil) }
+
+func verifyDevice(caPEM, certPEM []byte, now *time.Time) (*Info, error) {
 	ca, err := ParseCA(caPEM)
 	if err != nil {
 		return nil, err
@@ -162,7 +170,7 @@ func VerifyDevice(caPEM, certPEM []byte, now time.Time) (*Info, error) {
 	if !c.CheckSignature(ca.PublicKey()) {
 		return nil, fmt.Errorf("%w: 不是由该根证书签发", ErrNonConforming)
 	}
-	if c.Expired(now) || ca.Expired(now) {
+	if now != nil && (c.Expired(*now) || ca.Expired(*now)) {
 		return nil, fmt.Errorf("%w: 证书或根证书不在有效期内", ErrNonConforming)
 	}
 	if len(ca.Networks()) != 1 || !ca.Networks()[0].Contains(c.Networks()[0].Addr()) || c.Networks()[0].Bits() != ca.Networks()[0].Bits() {

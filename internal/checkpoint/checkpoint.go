@@ -1,0 +1,314 @@
+// Package checkpoint 是独立检查点（AUD-03、GW-05、T10；ADR 0020）。
+//
+// 同一格式也用作签发端核对的证据：网关的状态导出、端点的 qiaoctl export-state 都写成这种文件，只是没有审计链头。
+//
+// 状态签名器每天把一份检查点写到另一台自控设备（--checkpoint-dir）。检查点里全是已有的签名对象，
+// 不新增任何密钥：签名器签的状态证明与三份内容对象、签发密钥签的设备绑定、各设备日志密钥签的
+// 每条审计链最新一批。网关从备份恢复后，用它核对：状态有没有落后、审计链在检查点之前有没有缺口或被改动。
+//
+// 检查点证明历史是否被改动；要还原丢失的细节，须依靠端点留存或完整备份（规格 AUD-03）。
+package checkpoint
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mumusds/qiao/internal/core"
+)
+
+// DefaultEvery、DefaultKeep 是写检查点的周期与保留份数（AUD-03“每日至少一次”）。见 docs/dev/10。
+const (
+	DefaultEvery = 24 * time.Hour
+	DefaultKeep  = 30
+	// MaxSize 是一份检查点文件的上限。
+	MaxSize = 64 << 20
+)
+
+// 文件的种类（File.Kind）。
+const (
+	KindCheckpoint = ""         // 每日的独立检查点（带各审计链的链头）
+	KindLatest     = "latest"   // 状态签名器每次提交新状态时写的最新提交记录（LatestName）
+	KindGateway    = "gateway"  // 网关导出的当前状态与全部登记
+	KindEndpoint   = "endpoint" // 端点导出的本机所见（qiaoctl export-state）
+)
+
+// LatestName 是最新提交记录在检查点目录里的文件名。
+const LatestName = "latest.json"
+
+// File 是检查点文件的内容（JSON，原文按 base64）。
+type File struct {
+	Version    int      `json:"version"`
+	Kind       string   `json:"kind,omitempty"`
+	Recovering bool     `json:"recovering,omitempty"` // 网关导出时网关正处于恢复模式：它手里的不是最新状态
+	NetworkID  string   `json:"network_id"`
+	Generation uint64   `json:"generation"`
+	CreatedAt  int64    `json:"created_at"`
+	Proof      []byte   `json:"proof"`
+	Policy     []byte   `json:"policy"`
+	Membership []byte   `json:"membership"`
+	Revocation []byte   `json:"revocation"`
+	Bindings   [][]byte `json:"bindings"`    // 设备绑定（签发密钥签署），据此验批次签名；签发端核对时也据此重建登记簿
+	AuditHeads [][]byte `json:"audit_heads"` // 每条审计链最新一批的原文（设备的日志密钥签署）
+	// 以下两项只供签发端核对（qiao-admin reconcile）：隧道证书（PEM，与绑定里的证书指纹配对）与显示名对象。
+	Certs []string `json:"certs,omitempty"`
+	Names [][]byte `json:"names,omitempty"`
+}
+
+// Head 是检查点记下的一条审计链的链头。
+type Head struct {
+	DeviceID string
+	QueueID  string
+	BatchSeq uint64
+	Digest   [32]byte
+	IssuedAt int64
+}
+
+// Verified 是验过签的检查点。
+type Verified struct {
+	CreatedAt  time.Time
+	Proof      core.FreshnessProof
+	Revocation core.RevocationState
+	Heads      []Head
+}
+
+var ErrInvalid = errors.New("checkpoint: 检查点验证不过")
+
+// Verify 逐份验签：证明与三份内容对象互相匹配（不看有效期：检查点本来就是旧的）、绑定由签发密钥签署、
+// 每个链头由所属设备绑定里的日志密钥签署。任何一份验不过，整份不用。
+func Verify(f *File, trust *core.TrustBundle) (*Verified, error) {
+	if f.Version != 1 || f.NetworkID != trust.NetworkID || f.Generation != trust.Generation {
+		return nil, fmt.Errorf("%w: 版本、网络或信任世代不符", ErrInvalid)
+	}
+	v := &Verified{CreatedAt: time.Unix(f.CreatedAt, 0)}
+	b, err := VerifyBundle(trust, f.Proof, f.Policy, f.Membership, f.Revocation)
+	if err != nil {
+		return nil, err
+	}
+	v.Proof, v.Revocation = b.Proof, b.Revocation
+	audit := map[string]core.DeviceBinding{} // 日志公钥的密钥 ID → 绑定
+	for _, raw := range f.Bindings {
+		var b core.DeviceBinding
+		if err := core.Verify(raw, trust.NetworkID, trust.Resolver(), &b); err != nil {
+			return nil, fmt.Errorf("%w: 设备绑定: %v", ErrInvalid, err)
+		}
+		audit[string(core.KeyID(core.PurposeDeviceAudit, b.AuditPublicKey))] = b
+	}
+	var owner core.DeviceBinding
+	resolver := func(id []byte) (core.TrustedKey, bool) {
+		b, ok := audit[string(id)]
+		owner = b
+		return core.TrustedKey{Public: b.AuditPublicKey, Purpose: core.PurposeDeviceAudit}, ok
+	}
+	for _, raw := range f.AuditHeads {
+		var b core.AuditBatch
+		if err := core.Verify(raw, trust.NetworkID, resolver, &b); err != nil {
+			return nil, fmt.Errorf("%w: 审计批次: %v", ErrInvalid, err)
+		}
+		if b.DeviceID != owner.DeviceID || b.Generation != trust.Generation || b.Validate() != nil {
+			return nil, fmt.Errorf("%w: 审计批次不属于签它的设备", ErrInvalid)
+		}
+		v.Heads = append(v.Heads, Head{DeviceID: b.DeviceID, QueueID: b.QueueID, BatchSeq: b.BatchSeq, Digest: sha256.Sum256(raw), IssuedAt: b.IssuedAt})
+	}
+	sort.Slice(v.Heads, func(i, j int) bool {
+		if v.Heads[i].DeviceID != v.Heads[j].DeviceID {
+			return v.Heads[i].DeviceID < v.Heads[j].DeviceID
+		}
+		return v.Heads[i].QueueID < v.Heads[j].QueueID
+	})
+	return v, nil
+}
+
+// Bundle 是验过签、互相匹配的一组状态对象。
+type Bundle struct {
+	Proof      core.FreshnessProof
+	Policy     core.PolicySnapshot
+	Membership core.MembershipSnapshot
+	Revocation core.RevocationState
+}
+
+// VerifyBundle 验一组状态对象：证明由状态签名密钥签署，三份内容对象由策略密钥签署且正是证明绑定的那几份，
+// 策略绑定的成员版本与成员快照一致。不看有效期：核对用的证据本来就是旧的。
+func VerifyBundle(trust *core.TrustBundle, proof, policy, membership, revocation []byte) (*Bundle, error) {
+	b := &Bundle{}
+	if err := core.Verify(proof, trust.NetworkID, trust.Resolver(), &b.Proof); err != nil {
+		return nil, fmt.Errorf("%w: 状态证明: %v", ErrInvalid, err)
+	}
+	if b.Proof.Generation != trust.Generation {
+		return nil, fmt.Errorf("%w: 状态证明的信任世代", ErrInvalid)
+	}
+	for _, it := range []struct {
+		name string
+		raw  []byte
+		out  core.Payload
+		hdr  *core.StateHeader
+		ref  core.ContentRef
+	}{
+		{"策略", policy, &b.Policy, &b.Policy.StateHeader, b.Proof.Policy},
+		{"成员", membership, &b.Membership, &b.Membership.StateHeader, b.Proof.Membership},
+		{"撤销", revocation, &b.Revocation, &b.Revocation.StateHeader, b.Proof.Revocation},
+	} {
+		if err := core.Verify(it.raw, trust.NetworkID, trust.Resolver(), it.out); err != nil {
+			return nil, fmt.Errorf("%w: %s对象: %v", ErrInvalid, it.name, err)
+		}
+		d := core.Digest(it.raw)
+		if it.hdr.Version != it.ref.Version || !bytes.Equal(d[:], it.ref.Digest) || it.hdr.Generation != trust.Generation {
+			return nil, fmt.Errorf("%w: %s对象与证明不匹配", ErrInvalid, it.name)
+		}
+	}
+	if b.Policy.MembershipVersion != b.Membership.Version {
+		return nil, fmt.Errorf("%w: 策略与成员版本不一致", ErrInvalid)
+	}
+	return b, nil
+}
+
+// Read 读出一份检查点文件。
+func Read(path string) (*File, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > MaxSize {
+		return nil, fmt.Errorf("checkpoint: %s 过大", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f File
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("checkpoint: %s 无法解析: %w", path, err)
+	}
+	return &f, nil
+}
+
+const prefix, suffix = "checkpoint-", ".json"
+
+// Write 把检查点写进 dir（不存在时建成 0700），文件名带时间；只保留最新的 keep 份。返回写入的路径。
+func Write(dir string, f *File, keep int) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	name := prefix + time.Unix(f.CreatedAt, 0).UTC().Format("20060102T150405Z") + suffix
+	p := filepath.Join(dir, name)
+	tmp, err := os.CreateTemp(dir, "."+name+".tmp-")
+	if err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	tmp.Close()
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	if keep <= 0 {
+		keep = DefaultKeep
+	}
+	all, _ := List(dir)
+	for i := 0; i+keep < len(all); i++ {
+		os.Remove(all[i])
+	}
+	return p, nil
+}
+
+// ErrAhead 表示独立盘上的最新提交记录比要写的这一组新，或同一序号而内容不同：本机登记簿可能是从旧备份恢复的。
+var ErrAhead = errors.New("checkpoint: 最新提交记录比本机的状态新")
+
+// CheckLatest 对照 dir 下已有的最新提交记录：它比 p 新、或同一序号而内容不同时返回 ErrAhead，调用方不得覆盖它。
+// 没有记录、或记录验不过（不能当证据，覆盖无妨）时返回 nil。
+func CheckLatest(dir string, trust *core.TrustBundle, p core.FreshnessProof) error {
+	old, err := Read(filepath.Join(dir, LatestName))
+	if err != nil {
+		return nil
+	}
+	b, err := VerifyBundle(trust, old.Proof, old.Policy, old.Membership, old.Revocation)
+	if err != nil {
+		return nil
+	}
+	same := func(x, y core.ContentRef) bool { return x.Version == y.Version && bytes.Equal(x.Digest, y.Digest) }
+	o := b.Proof
+	if o.Sequence > p.Sequence || (o.Sequence == p.Sequence && !(same(o.Policy, p.Policy) && same(o.Membership, p.Membership) && same(o.Revocation, p.Revocation))) {
+		return fmt.Errorf("%w（记录是第 %d 组，本机是第 %d 组）", ErrAhead, o.Sequence, p.Sequence)
+	}
+	return nil
+}
+
+// WriteLatest 把最新提交记录原子地写成 dir 下的 LatestName（覆盖上一份）。调用前先用 CheckLatest 核对。
+func WriteLatest(dir string, f *File) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, LatestName)
+	tmp, err := os.CreateTemp(dir, "."+LatestName+".tmp-")
+	if err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(data); err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), p)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return p, nil
+}
+
+// List 按时间先后列出 dir 里的检查点文件。
+func List(dir string) ([]string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range ents {
+		if n := e.Name(); e.Type().IsRegular() && strings.HasPrefix(n, prefix) && strings.HasSuffix(n, suffix) {
+			out = append(out, filepath.Join(dir, n))
+		}
+	}
+	sort.Strings(out) // 文件名里的时间是固定宽度的 UTC
+	return out, nil
+}
+
+// Latest 返回 dir 里最新一份检查点的时刻；没有时为零值。
+func Latest(dir string) time.Time {
+	all, err := List(dir)
+	if err != nil || len(all) == 0 {
+		return time.Time{}
+	}
+	n := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(all[len(all)-1]), prefix), suffix)
+	t, err := time.Parse("20060102T150405Z", n)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}

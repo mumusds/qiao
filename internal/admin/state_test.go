@@ -20,6 +20,12 @@ import (
 // approve 批准一台新设备并返回签发结果（含绑定原文）。
 func (f *fixture) approve(name, ip string) *admin.Issued {
 	f.t.Helper()
+	return f.approveOn(f.adm, name, ip)
+}
+
+// approveOn 在给定的签发端上批准一台新设备。
+func (f *fixture) approveOn(adm *admin.Admin, name, ip string) *admin.Issued {
+	f.t.Helper()
 	auth, err := keystore.Generate(core.PurposeDeviceAuth)
 	if err != nil {
 		f.t.Fatal(err)
@@ -32,12 +38,12 @@ func (f *fixture) approve(name, ip string) *admin.Issued {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	raw, err := core.Sign(auth, core.EnrollmentRequest{NetworkID: f.adm.Trust.NetworkID, Challenge: core.EnrollChallenge("invite-" + name + ip),
+	raw, err := core.Sign(auth, core.EnrollmentRequest{NetworkID: adm.Trust.NetworkID, Challenge: core.EnrollChallenge("invite-" + name + ip),
 		RequestedName: name, TunnelPublicKey: tun.Public(), AuthPublicKey: auth.Public(), AuditPublicKey: audit.Public(), CreatedAt: f.now.Unix()})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	iss, err := f.adm.Approve(ctx, raw, ip, core.KeyFingerprint(auth.Public()))
+	iss, err := adm.Approve(ctx, raw, ip, core.KeyFingerprint(auth.Public()))
 	if err != nil {
 		f.t.Fatalf("批准 %s: %v", name, err)
 	}
@@ -771,5 +777,79 @@ func TestDefaultPolicyOnlyOnFirstSign(t *testing.T) {
 	rules := open.state().pol.Rules
 	if len(rules) != 2 || core.MatchRule(rules, "x", "y", core.ProtoAny, 0) != nil || core.MatchRule(rules, "x", "y", "tcp", 22) == nil {
 		t.Errorf("协议通配规则不对: %+v", rules)
+	}
+}
+
+// 两个签发端进程同时批准同一份入网申请（T13“同时审批同一邀请”）：登记簿事务串行，按授权公钥幂等，
+// 只产生一个设备编号、一条登记、一个地址；换一个候选地址再批准同一份申请被拒。
+func TestConcurrentApproveSameRequest(t *testing.T) {
+	f := newFixture(t)
+	other, err := admin.Open(ctx, f.dir, secret, func() time.Time { return f.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	auth, err := keystore.Generate(core.PurposeDeviceAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := keystore.Generate(core.PurposeDeviceAudit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tun, err := keystore.GenerateTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := core.Sign(auth, core.EnrollmentRequest{NetworkID: f.adm.Trust.NetworkID, Challenge: core.EnrollChallenge("invite-e"),
+		RequestedName: "node-e", TunnelPublicKey: tun.Public(), AuthPublicKey: auth.Public(), AuditPublicKey: audit.Public(), CreatedAt: f.now.Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := core.KeyFingerprint(auth.Public())
+	const n = 16
+	type result struct {
+		id  string
+		err error
+	}
+	out := make(chan result, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		adm := f.adm
+		if i%2 == 1 {
+			adm = other
+		}
+		go func() {
+			<-start
+			iss, err := adm.Approve(ctx, raw, "10.77.0.9", fp)
+			if err != nil {
+				out <- result{err: err}
+				return
+			}
+			out <- result{id: iss.DeviceID}
+		}()
+	}
+	close(start)
+	ids := map[string]bool{}
+	for i := 0; i < n; i++ {
+		r := <-out
+		if r.err != nil {
+			t.Logf("一方失败：%v", r.err)
+			continue
+		}
+		ids[r.id] = true
+	}
+	if len(ids) != 1 {
+		t.Fatalf("同一份申请产生了 %d 个设备编号：%v", len(ids), ids)
+	}
+	devs, err := f.adm.Devices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) != 1 || devs[0].VirtualIP != "10.77.0.9" {
+		t.Fatalf("登记簿应只有一台 10.77.0.9 的设备：%+v", devs)
+	}
+	if _, err := other.Approve(ctx, raw, "10.77.0.10", fp); err == nil {
+		t.Fatal("同一份申请换个地址又被批准了一次")
 	}
 }

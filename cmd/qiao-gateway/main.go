@@ -48,6 +48,9 @@ const usage = `用法：qiao-gateway <命令> [选项]
   account      管理账号白名单：add|list|disable|enable|role（--email --role admin|operator|auditor）
   recovery-credential  生成独立恢复凭据，写入 --out 指定的新文件；只能生成一次
   policy-status  每台设备的策略三态：已发布 / 已送达 / 设备确认已在本机生效（GW-03）；--json
+  backup       加密备份网关状态到 --out 指定的新文件（--secret-file 或 --unlock-file）
+  restore      从 --from 指定的加密备份恢复到空的 --dir，并进入恢复模式
+  checkpoint-check  对照独立检查点（--file）核对网关库：审计链与状态序号
 `
 
 func open(ctx context.Context, dir string) (*conf.Config, *core.TrustBundle, *store.DB, error) {
@@ -104,6 +107,12 @@ func main() {
 		err = account(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
 	case "recovery-credential":
 		err = recoveryCredential(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "backup":
+		err = cmdBackup(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "restore":
+		err = cmdRestore(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "checkpoint-check":
+		err = cmdCheckpointCheck(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
 	case "invite":
 		ttl := fs.Duration("ttl", enroll.DefaultInviteTTL, "有效期，最长 7 天")
 		out := fs.String("out", "", "写入邀请码的新文件")

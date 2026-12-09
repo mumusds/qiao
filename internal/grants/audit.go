@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/store"
 )
@@ -257,6 +258,31 @@ func (b *Book) AuditAck(ctx context.Context, seq uint64) error {
 		_, err := tx.Exec(`UPDATE audit_batches SET acked = ? WHERE batch_seq = ? AND acked = 0`, now, seq)
 		return err
 	})
+}
+
+// AuditReconcile 对照网关报来的各链最高批次（AUD-03、ADR 0020）：网关落后于本机已确认的批次时
+// （它从备份恢复，丢了备份之后收下的批次），把本机仍留存的那些批次重新置为待传。
+// 只看在 before 之前已确认的批次：之后才确认的，网关报链头时可能还没收下。返回重新置为待传的批数。
+func (b *Book) AuditReconcile(ctx context.Context, heads []control.AuditHead, before time.Time) (n int64, err error) {
+	err = b.db.Update(ctx, func(tx *sql.Tx) error {
+		queue, err := metaGet(tx, "queue")
+		if err != nil || queue == "" {
+			return err
+		}
+		var have uint64
+		for _, h := range heads {
+			if h.QueueID == queue {
+				have = h.BatchSeq
+			}
+		}
+		r, err := tx.Exec(`UPDATE audit_batches SET acked = 0 WHERE acked <> 0 AND acked < ? AND batch_seq > ?`, before.Unix(), have)
+		if err != nil {
+			return err
+		}
+		n, err = r.RowsAffected()
+		return err
+	})
+	return
 }
 
 // AuditPrune 删除确认已超过 keep 的批次。未确认的批次不删。

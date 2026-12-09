@@ -18,6 +18,7 @@ import (
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/ratelimit"
+	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -234,6 +235,9 @@ func (s *Service) Enroll(ctx context.Context, invite string, rawRequest []byte) 
 
 	var out *Enrollment
 	err = s.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		// 幂等：这把授权公钥已有申请，直接返回它（必须是同一个邀请）。
 		if e, err := s.get(ctx, tx, `auth_key = ?`, req.AuthPublicKey); err == nil {
 			var boundInvite []byte
@@ -370,6 +374,9 @@ func (s *Service) Pending(ctx context.Context) ([]Enrollment, error) {
 // 版本不低于绑定里的 NameVersion，且名称与申请时登记的规范化名称一致——网关不接受“签的是另一个名字”。
 func (s *Service) Issue(ctx context.Context, id string, bindingRaw, certPEM, nameRaw []byte) error {
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		e, err := s.get(ctx, tx, `id = ?`, id)
 		if err != nil {
 			return err
@@ -432,6 +439,9 @@ func (s *Service) Renew(ctx context.Context, bindingRaw, certPEM []byte) error {
 		return fmt.Errorf("%w: %v", identity.ErrIssuedMismatch, err)
 	}
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		e, err := s.get(ctx, tx, `auth_key = ?`, nb.AuthPublicKey)
 		if err != nil {
 			return err
@@ -466,6 +476,73 @@ func (s *Service) Renew(ctx context.Context, bindingRaw, certPEM []byte) error {
 	})
 }
 
+// Redeliver 补登一台网关不知道的已签发设备（T10、ADR 0020）。网关从备份恢复后，备份之后入网的设备在库里没有登记，
+// 无法同步；签发端把它的绑定、证书与显示名对象重新交来。按签发时的规则完整验证：签发密钥签的绑定、根证书签的
+// 证书且公钥与地址一致、指向它的显示名对象；地址与名称不与已有登记冲突。它不能改动已有的登记：这把授权公钥已有
+// 登记时拒绝（同一份已签发的幂等）。补登的这条没有设备签名的申请与邀请：request 一列存绑定原文，邀请记一条
+// 已用掉、已过期的占位（按设备编号派生，不能用来入网）。
+func (s *Service) Redeliver(ctx context.Context, bindingRaw, certPEM, nameRaw []byte) error {
+	var nb core.DeviceBinding
+	if err := core.Verify(bindingRaw, s.trust.NetworkID, s.trust.Resolver(), &nb); err != nil {
+		return fmt.Errorf("%w: %v", identity.ErrIssuedMismatch, err)
+	}
+	b, _, err := identity.VerifyIssued(s.trust, bindingRaw, certPEM,
+		identity.DeviceKeys{Tunnel: nb.TunnelPublicKey, Auth: nb.AuthPublicKey, Audit: nb.AuditPublicKey}, s.now())
+	if err != nil {
+		return err
+	}
+	var dn core.DeviceName
+	if err := core.Verify(nameRaw, s.trust.NetworkID, s.trust.Resolver(), &dn); err != nil || dn.DeviceID != b.DeviceID || dn.NameVersion < b.NameVersion {
+		return fmt.Errorf("%w: 显示名对象与设备不符", identity.ErrIssuedMismatch)
+	}
+	display, key, err := identity.NormalizeName(dn.Name)
+	if err != nil || display != dn.Name {
+		return fmt.Errorf("%w: 显示名未规范化", identity.ErrIssuedMismatch)
+	}
+	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
+		if e, err := s.get(ctx, tx, `auth_key = ?`, b.AuthPublicKey); err == nil {
+			if e.State == StateIssued && bytes.Equal(e.Binding, bindingRaw) {
+				return nil
+			}
+			return fmt.Errorf("%w: 网关已有这台设备的登记（%s）", ErrState, e.State)
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `select count(*) from enrollments where candidate_ip = ? and state <> 'rejected'`, b.VirtualIP).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return fmt.Errorf("%w: 地址 %s 已有别的登记", ErrState, b.VirtualIP)
+		}
+		taken := func(k string) bool {
+			var c int
+			tx.QueryRowContext(ctx, `select count(*) from enrollments where name_key = ? and `+nameHeld, k).Scan(&c)
+			return c > 0
+		}
+		if taken(key) {
+			sug, _ := identity.SuggestName(display, taken)
+			return &NameTakenError{Name: display, Suggestion: sug}
+		}
+		now := s.now().Unix()
+		ih := sha256.Sum256([]byte("qiao-redeliver-v1\x00" + b.DeviceID))
+		if _, err := tx.ExecContext(ctx, `insert into invites(token_hash, created_at, expires_at, used_by) values(?,?,?,?)`, ih[:], now, now, b.AuthPublicKey); err != nil {
+			return err
+		}
+		idRaw := make([]byte, 12)
+		if _, err := rand.Read(idRaw); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `insert into enrollments(id, auth_key, invite_hash, request, name, name_key, candidate_ip, state, binding, cert_pem, created_at, updated_at, name_obj)
+			values(?,?,?,?,?,?,?,'issued',?,?,?,?,?)`, "enr-"+hex.EncodeToString(idRaw), b.AuthPublicKey, ih[:], bindingRaw, display, key, b.VirtualIP,
+			bindingRaw, string(certPEM), now, now, nameRaw)
+		return err
+	})
+}
+
 // Rename 保存签发端签的新显示名对象（UX-01）：验签、指向一台已签发的设备、名称版本更高、名称已规范化，
 // 且规范化后不与别的设备重名（重名时给出可用的候选，不静默覆盖）。
 // 返回改名前的名称；同一对象重复提交时返回空串。
@@ -480,6 +557,9 @@ func (s *Service) Rename(ctx context.Context, nameRaw []byte) (string, error) {
 	}
 	var old string
 	err = s.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `select id, binding, name_obj, name from enrollments where state = 'issued'`)
 		if err != nil {
 			return err
@@ -590,6 +670,18 @@ func (s *Service) Reject(ctx context.Context, id, reason string) error {
 }
 
 // CheckAdmin 验证一次管理调用的凭据：签发密钥签署、动作相符、正文摘要相符、在时间窗口内、未被用过。
+// notRecovering 在恢复模式期间拒绝入网、签发、续证与改名（ADR 0020）：网关的库落后，名称、地址与登记的判断都可能是错的。
+func notRecovering(ctx context.Context, tx *sql.Tx) error {
+	rec, err := recovery.Load(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if rec.Active {
+		return recovery.ErrActive
+	}
+	return nil
+}
+
 func (s *Service) CheckAdmin(ctx context.Context, rawAuth []byte, action string, body []byte) error {
 	var r core.IssuerRequest
 	if err := core.Verify(rawAuth, s.trust.NetworkID, s.trust.Resolver(), &r); err != nil {
@@ -604,6 +696,12 @@ func (s *Service) CheckAdmin(ctx context.Context, rawAuth []byte, action string,
 		return fmt.Errorf("%w: 凭据不在有效时间窗口内", ErrAdminAuth)
 	}
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		// 恢复之前签的凭据一律拒收：一次性随机数表是备份时的（ADR 0020）。
+		if rec, err := recovery.Load(ctx, tx); err != nil {
+			return err
+		} else if rec.Stale(r.IssuedAt) {
+			return fmt.Errorf("%w: 凭据签发于网关恢复之前", ErrAdminAuth)
+		}
 		if _, err := tx.ExecContext(ctx, `delete from admin_nonces where seen_at < ?`, now.Add(-2*AdminRequestSkew).Unix()); err != nil {
 			return err
 		}

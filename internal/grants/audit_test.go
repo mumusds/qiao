@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
 )
@@ -182,4 +183,59 @@ func TestAuditFullBlocksOnlyNewGrants(t *testing.T) {
 	// 腾出空间（提高上限）之后恢复。
 	a.book.SetAuditLimit(DefaultAuditMaxBytes)
 	noErr(t, a.book.Submit(bg, a.w, mine))
+}
+
+// AUD-03、ADR 0020：网关从备份恢复后落后于本机已确认的批次，本机把仍留存的那些重新置为待传；
+// 在报链头之后才确认的批次不动。
+func TestAuditReconcile(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	ka, err := keystore.Generate(core.PurposeDeviceAudit)
+	noErr(t, err)
+	l.establish(a, b, "tcp", 22, h8, h1)
+	first := a.seal(ka)
+	noErr(t, a.book.Resync(bg, b.id))
+	id2, err := a.book.Draft(bg, b.id, "tcp", 443, h1)
+	noErr(t, err)
+	noErr(t, a.book.Submit(bg, a.w, id2))
+	both := a.seal(ka)
+	if len(first) != 1 || len(both) != 2 {
+		t.Fatalf("批次 %d %d", len(first), len(both))
+	}
+	queue := first[0].QueueID
+	noErr(t, a.book.AuditAck(bg, 1))
+	noErr(t, a.book.AuditAck(bg, 2))
+	l.clk.Advance(time.Minute)
+	pending := func() []uint64 {
+		rows, err := a.book.AuditPending(bg, 10, 1<<30)
+		noErr(t, err)
+		var out []uint64
+		for _, r := range rows {
+			out = append(out, r.Seq)
+		}
+		return out
+	}
+
+	// 网关有全部两批：什么也不做。
+	n, err := a.book.AuditReconcile(bg, []control.AuditHead{{QueueID: queue, BatchSeq: 2}}, l.clk.Now())
+	if noErr(t, err); n != 0 || len(pending()) != 0 {
+		t.Fatalf("网关不落后时重新排队了 %d 批", n)
+	}
+	// 报链头的时刻早于确认时刻：不动（网关报的时候可能还没收下）。
+	if n, _ := a.book.AuditReconcile(bg, []control.AuditHead{}, l.clk.Now().Add(-2*time.Minute)); n != 0 {
+		t.Fatalf("确认晚于报链头的批次被重新排队 %d 批", n)
+	}
+	// 网关只有第 1 批：第 2 批重新待传。
+	if n, err := a.book.AuditReconcile(bg, []control.AuditHead{{QueueID: queue, BatchSeq: 1}, {QueueID: "other", BatchSeq: 9}}, l.clk.Now()); err != nil || n != 1 {
+		t.Fatalf("网关落后一批: %d %v", n, err)
+	}
+	if got := pending(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("待传 %v，预期 [2]", got)
+	}
+	// 网关这条链一批也没有（空表）：留存的全部重新待传。
+	noErr(t, a.book.AuditAck(bg, 2))
+	l.clk.Advance(time.Minute)
+	if n, err := a.book.AuditReconcile(bg, []control.AuditHead{}, l.clk.Now()); err != nil || n != 2 {
+		t.Fatalf("网关没有这条链: %d %v", n, err)
+	}
 }

@@ -6,6 +6,7 @@
 
 - [第一批：撤销与换机](#第一批撤销与换机)
 - [第二批：续证与改名](#第二批续证与改名)
+- [第三批：加密备份、恢复与独立检查点](#第三批加密备份恢复与独立检查点)
 
 # 第一批：撤销与换机
 
@@ -127,7 +128,7 @@
 | m0c/tun_leak | 通过 |
 | m0a/relay_ciphertext | 实验网已启动时通过；从未启动的实验网开始跑时退出码 1 |
 
-- web_lab 未通过的一项是“只读审计员登录，页面标明角色”：登录跳转正确（303 到总览），随后取总览页没有匹配到“只读审计员”字样。单独重跑该脚本时这一项通过。原因未查明，按偶发记录，不当作已排除。
+- web_lab 未通过的一项是“只读审计员登录，页面标明角色”：登录跳转正确（303 到总览），随后取总览页没有匹配到“只读审计员”字样。单独重跑该脚本时这一项通过。原因未查明，按偶发记录，不当作已排除。（第三批查明是脚本写法问题并已修正，见第三批 2.1。）
 - m0a 的退出码 1 来自 `scripts/lab/up.sh`：在本容器里新起实验网时最后一步返回 1，但实验网可用；脚本开了 `set -e`，于是提前退出。先起好实验网再跑即通过。这是容器环境的老问题，与本批改动无关。
 
 ### 2.2 单元测试
@@ -158,3 +159,100 @@
 - `renew --due` 会把已过期的设备也列出并逐台报“已过期”，命令以非零退出，提醒管理员处理。
 - 改名不动申请的修订号（修订号来自申请方签名，本机改不了）；卡片重新展示靠卡片摘要的变化（ADR 0019 第 5 条的偏差说明）。
 - 网关自身的隧道证书仍须 `qiao-admin gateway-cert` 手工换发并重启网关。
+
+# 第三批：加密备份、恢复与独立检查点
+
+决定与理由见 [ADR 0020](../../adr/0020-加密备份恢复模式与独立检查点.md)。本批没有需要负责人决定的事项：备份格式不新增算法，恢复与核对只收紧（缺最新确认记录时保持恢复模式，不放宽）。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 加密备份格式（分块 AES-256-GCM，头部参与认证） | `internal/keystore/backup.go` |
+| 网关备份、恢复、检查点核对 | `cmd/qiao-gateway/backup.go`（`backup`、`restore`、`checkpoint-check`）；`internal/gateway/sync/checkpoint.go`（`ExportState`、`CheckCheckpoint`） |
+| 恢复模式（网关与签发端） | `internal/recovery`；网关 `internal/gateway/sync/sync.go`（`Sync`、`PushState`）、`internal/gateway/enroll/service.go`（`notRecovering`）；网站横幅 `web/templates/overview.html`、`internal/gateway/web/pages.go` |
+| 网关高水位（回退、分叉都拒收） | `internal/gateway/sync/sync.go`（`PushState`） |
+| 独立检查点与最新提交记录 | `internal/checkpoint`；`qiao-admin signer --checkpoint-dir/--checkpoint-every/--checkpoint-keep`（`cmd/qiao-admin/main.go`） |
+| 端点补传审计；见到恢复标志不改动本机 | `internal/grants/audit.go`（`AuditReconcile`）、`cmd/qiaod/loop.go`；`internal/endpoint/sync.go`（`ErrGatewayRecovering`、无证明一路查高水位） |
+| 签发端备份、恢复、核对、补交 | `internal/admin/backup.go`、`reconcile.go`、`state.go`（`Halt`、`ErrSignerStale`、`Devices`）；`cmd/qiao-admin/backup.go`（`backup`、`restore`、`reconcile`、`redeliver`） |
+| 端点导出（核对证据） | `internal/endpoint/export.go`；`qiaoctl export-state` |
+| 只按设备编号与公钥核对证书（不看有效期，核对用） | `internal/tunnel/nebcert/nebcert.go`（`InspectDevice`） |
+| 新管理接口与同步字段 | `internal/control/control.go`；`api/openapi/v1.yaml` |
+| 实验网脚本 | `test/integration/m2a/restore_lab.sh` |
+| 文档 | ADR 0020；dev/02、03、06、10、11 |
+
+没有新增依赖；`third_party/nebula/` 没有改动。删掉了只有一个 `doc.go` 的占位包 `internal/gateway/auditrx`：审计接收一直在 `internal/gateway/sync`（ADR 0017 已说明），dev/02、03、06 的指向随之更正。
+
+### 修掉的缺口
+
+- **签发端库回退后签名器序号冲突**（任务卡已知问题）：恢复后进入恢复模式，一切签署拒绝；`reconcile` 按证据重建后在最高版本之上跳过余量重签。
+- **网关不拒同序号不同内容的状态包**：现在回 409 `fork`；更低的序号回 409 `rollback`。
+- **端点没有证明的同步一路不查高水位**（M1-C 遗留）：现在一样拒绝回退与分叉。
+- 本批设计中发现并堵上的：
+  - 核对之后，仍在运行的旧签名器会带着内存里的旧序号接着签：登记簿里的签名器状态与内存不一致时停签（`ErrSignerStale`）。
+  - 一份过时的签发端副本可能覆盖真实的最新提交记录：写之前核对，记录更新或同序号不同内容时置恢复模式并停签。
+  - 只凭撤销之前的检查点重建会让撤销复活：缺最新确认记录时保持恢复模式（T10）。
+  - 网关恢复后不知道备份之后入网的设备：`qiao-admin redeliver` 补交。
+  - 网关恢复模式期间若给出与端点相同的状态包、空的对端表，端点会接受并断开已有业务，直到签名器下次推送：改为只给“恢复中”标志，端点什么都不改（`TestAcceptIgnoresRecoveringGateway`）。
+
+## 2. 已运行验证
+
+### 2.1 实验网
+
+`test/integration/m2a/restore_lab.sh`（新增），输出 [`lab/restore_lab.txt`](lab/restore_lab.txt)，58 项全部通过。签名器每 3 秒续签、每 4 秒写一份检查点；检查点目录在管理端目录之外（代表另一块盘）。
+
+1. **备份**：网关与签发端在运行中各写一份备份（0600）。两份备份里都找不到解锁秘密、SMTP 口令、私钥、明文数据库头与账号邮箱。错误的秘密打不开两种备份；改动头部或正文末块的一个字节都被拒绝；失败的恢复不留目录、不留临时目录。
+2. **备份之后**：撤销 C；D 入网，D→B 授权；新授权 B→A；B 在本机拒绝 A→B tcp/9300（B 上有服务在听，仍不通）；审计传完；签名器写下新的检查点与 `latest.json`。
+3. **网关恢复到空目录**（[`lab/restore-gw.txt`](lab/restore-gw.txt)）：作废网页会话、登录挑战与独立恢复凭据，进入恢复模式。恢复出来的库缺 3 条审计链的新批次，也没有 D 的登记。旧网页会话失效，重新登录后总览页有恢复模式横幅；新设备入网被拒（`recovering`）。A 的状态序号与策略版本都没变，本机记下网关处于恢复模式；A→B、B→A 的业务照常。
+4. **解除、补交、补传、核对**：签名器推送后网关解除恢复模式；备份里还是“已签发”的 C 按撤销名单标为 `revoked`，横幅消失。补交前 D 的同步被拒（网关不认识它）；`qiao-admin redeliver` 补登 D（[`lab/restore-redeliver.txt`](lab/restore-redeliver.txt)），再跑一次报告一致；D 同步恢复，D→B 连通。各端按网关告知的链头补传，丢失的 3 条链头都回到网关；`qiao-gateway checkpoint-check` 对照丢失之前的最新检查点全部一致（[`lab/restore-checkpoint-check.txt`](lab/restore-checkpoint-check.txt)）。
+5. **签发端用撤销 C 之前的备份恢复**（[`lab/restore-adm.txt`](lab/restore-adm.txt)）：签名器拒绝签发并退出；撤销被拒。只给撤销之前的检查点时保持恢复模式，提示缺少最新确认记录（[`lab/restore-reconcile-old.txt`](lab/restore-reconcile-old.txt)，T10）。给出网关当前状态、`latest.json` 与 A 的导出（[`lab/restore-export-a.txt`](lab/restore-export-a.txt)）后核对通过（[`lab/restore-reconcile.txt`](lab/restore-reconcile.txt)）：C 为已撤销，D 补登，策略 5 → 105、提交序号 3 → 103。重启签名器后 A、B、D 接受新的一版，没有报告分叉或隔离，签名器照常运行；C 没有复活；A→B、B→A、D→B 的授权照常（授权世代沿用）；B 的本机拒绝仍在。
+6. **并发与回退（T13）**：两个 `qiao-admin approve` 同时批准同一申请，只产生一个设备编号：证据这一遍一方成功，另一方以退出码 1 报“网关上没有编号为…的待批申请”（它查网关时申请已被对方批完）；开发中的几遍里也出现过两方都成功、拿到同一编号的情形（签发端按授权公钥幂等）；E 在登记簿与网关各一条，地址只分配一次（[`lab/restore-concurrent-approve.txt`](lab/restore-concurrent-approve.txt)）。两个 `qiao-admin policy --file` 同时发布，两份都成功、按顺序各占一版，各端收敛到最终一版且没有分叉或隔离；已有授权照常，本机拒绝仍在（[`lab/restore-concurrent-publish.txt`](lab/restore-concurrent-publish.txt)）。把撤销之前的老状态包重放到 `/v1/state`，网关回 409 `rollback`，各端版本不变，C 仍为已撤销。
+7. **秘密**：服务日志、命令输出与端点导出里没有解锁秘密、SMTP 口令与私钥。
+
+每个脚本先输出到临时目录跑一遍，再写进证据目录跑一遍，两遍都全部通过。
+
+回归（输出写到临时目录，未改写原证据）：在本批工作树里重跑 M1 与 M2-A 前两批的实验脚本。
+
+| 脚本 | 结果 |
+| --- | --- |
+| m2a/revoke_lab、m2a/renew_lab | 全部通过 |
+| m1a/install_lab、m1c/grants_lab | 全部通过 |
+| m1d/local_lab、m1d/site_lab | 全部通过 |
+| m1e/audit_lab、m1e/links_lab、m1f/open_lab | 全部通过 |
+| m1d/web_lab | 第一遍 1 项未通过（脚本写法，见下）；修正后重跑全部通过（`site_lab` 同样改过后也重跑通过） |
+| m1b/paths_lab | 5 项未通过（脚本时序，第二批代码同样复现，见下）；修正后重跑全部通过（中继送达 20/20，G 物理口上明文标记 0 次；有业务流量时 494ms 切回直连） |
+| m0c/tun_leak | 通过 |
+| m0a/relay_ciphertext | 第一遍退出码 1（`scripts/lab/up.sh`，与第二批记的相同），再跑通过 |
+
+- **web_lab**：未通过的仍是第二批记下的那一项“只读审计员登录，页面标明角色”，这次查明了原因。脚本开着 `pipefail`，写法是 `page … | grep -q 字样`：`grep -q` 一匹配就退出，`page` 还在往管道里写剩下的页面，收到 SIGPIPE 以非零退出，整条管道于是判为失败。页面越长、字样越靠前越容易出现，所以时有时无。改为先把页面存成文件再查（`lib/web.sh` 的 `has`），`web_lab.sh` 与 `site_lab.sh` 里同样写法的 8 处一并改掉。第二批 2.1 记的“原因未查明”即此。
+- **paths_lab**：第 2、3 步的 5 项未通过：切到中继后 8080 不通，所以没有业务流量，也就不切回直连。原因在脚本：M1-F 起 `qiao-admin init` 默认 open，第一版策略里有一条“任意设备之间都可以申请”的规则；脚本发布新策略后只等“A 看得到 B 且两端证明有效”就申请，这在旧的默认规则下已经成立，于是申请与批准都绑在默认规则的编号上。几秒后新策略到达，规则编号变了，已批准的 8080 按规则编号失效，待批的 8081 按新规则重签，B 以“中央策略没有覆盖”拒收旧修订。这是按设计的行为（授权绑定规则编号与授权世代，ADR 0011；默认规则见 ADR 0016），不是缺陷。在第二批提交 `cb0bf23` 的工作树里跑同一脚本，同样 5 项未通过；第二批回归那一遍通过，是那次申请恰好晚于新策略到达。脚本改为 `init --default-policy closed`（与它“没有规则时默认拒绝”的前提一致），并等两端的 `policy_version` 都到了刚发布的版本再申请。
+- 单元测试 `TestRedeliver` 偶发失败：补交清单按入网时间、再按设备编号排序，同一秒入网的两台设备顺序随编号随机；测试改为不依赖这个顺序。
+
+### 2.2 单元测试
+
+- 备份格式：`TestBackupRoundTrip`、`TestBackupRejectsTampering`（秘密不对、用途不符，头部或正文被改动、截断、调换、追加，都打不开，也不返回部分内容）、`TestBackupNames`。
+- 网关：`TestRecoveryMode`（恢复时刻及之前签的凭据拒收；只给恢复标志；写入类操作拒绝；恢复时刻同一秒签的证明不解除）、`TestRecoveryVoidsWebSecrets`、`TestPushStateRejectsFork`、`TestAuditHeadsForCheckpoint`（重放同一份证明拿不到链头）、`TestCheckpointCheck`、`TestExportState`、`TestRedeliver`、`TestRecoveryNotice`（网站横幅）。
+- 端点：`TestAcceptIgnoresRecoveringGateway`、`TestAcceptHighWaterPreventsRollback`（新增无证明一路）、`TestExportState`（导出里没有任何密钥文件的内容）；`TestAuditReconcile`。
+- 签发端：`TestReconcileRebuildsFromEvidence`（只有中途检查点时 `ErrNotCurrent`）、`TestReconcileKeepsRecoveryWithoutEvidence`、`TestReconcileRejectsForkedEvidence`、`TestSignerHalt`、`TestSignerStaleWhenAnotherCommitted`、`TestConcurrentApproveSameRequest`（两个签发端实例、16 路同时批准同一申请：一个编号、一条登记；换地址再批被拒）；`TestLatestRecord`。
+
+## 3. 已从源码核实
+
+- 端点的验证器接受与高水位同序号、同内容的证明（`internal/freshness/verifier.go` 第 176～192 行只拒回退与分叉）。所以恢复模式期间若网关照给状态包而不给对端，与备份一样新的端点会清空对端；这就是改为只给标志的原因。实验网里各端都比备份新，这个情形没有在实验网复现，靠单元测试覆盖。
+- 同步出错时 qiaod 不对照审计链头（`cmd/qiaod/loop.go` 的 `startSync` 只在 `Accept` 成功后调用 `AuditReconcile`），网关在恢复模式期间也不给链头，所以补传在网关解除恢复模式之后开始；实验网 A 的日志与此一致。
+- 签发端 `Approve` 在同一事务里按授权公钥查已有登记，有则原样返回（`internal/admin/admin.go` 第 334 行）；SQLite 写事务串行，所以并发批准同一申请不会产生第二个编号。
+- 网关恢复只写进空目录：先写临时目录、完整性检查、核对网络，全部成功才改名换上（`cmd/qiao-gateway/backup.go`）。
+
+## 4. 尚待验证
+
+- **内网真机**：大库的备份与恢复耗时（规格第 10 节 RTO 2 小时、RPO 24 小时）；检查点目录放在独立盘或另一台机器上的实际部署；真实 SMTP 下恢复后重新登录。
+- **网关与签发端同时丢失**（ADR 0020 第 9 条的顺序）：只从源码与单元测试核对（`--no-gateway`），实验网没有走一遍。
+- **端点留存期之外的审计**：超过 `qiaod --audit-keep` 的批次无法补回，检查点核对会报缺失；实验网没有构造这种情况。
+- **恢复模式期间端点的证明到期**：恢复模式拖得比证明寿命长时，各端按截止时间停止业务；没有实测。
+
+## 5. 已知限度
+
+- 恢复模式期间不能入网、改名、续证、发布，要等签名器推送。签名器不在运行时，恢复模式一直持续。
+- 网关恢复后，各账号须重新生成恢复码，管理员须重新生成独立恢复凭据。
+- 签发端核对之后，端点看到的版本号一次跳 100（`--margin`）。
+- 网关恢复之后、`redeliver` 之前，备份之后入网的设备同步被拒，补交后自动恢复。
+- 检查点目录默认在管理端目录下；不改到独立盘，签发端目录丢失时就没有最新确认记录，只能建立新的信任世代（第 5 批）。

@@ -51,6 +51,9 @@ func (a *Admin) GatewayCert(ctx context.Context, tunnelPub []byte, replace bool)
 	}
 	var out []byte
 	err := a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		now := a.now()
 		var key []byte
 		var pem string
@@ -189,6 +192,9 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 		rules = append(rules, core.Rule{RuleID: id, SrcDeviceID: src, DstDeviceID: dst, Proto: r.Proto, DstPort: port, MaxSeconds: maxSec})
 	}
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
+		if err := notRecovering(ctx, tx); err != nil {
+			return err
+		}
 		var err error
 		raw, version, err = a.signState(ctx, tx, &rules)
 		return err
