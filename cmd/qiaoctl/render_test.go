@@ -111,3 +111,51 @@ func TestWidth(t *testing.T) {
 		t.Fatal("宽度计算不对")
 	}
 }
+
+func TestPeersTTY(t *testing.T) {
+	st, _ := sample()
+	st.Gateway, st.PolicyVersion, st.ProofValidUntil, st.PendingIn = "connected", 5, 999, 1
+	st.Peers = []ipc.Peer{{DeviceID: "dev-a", Name: "开发笔记本", IP: "10.77.0.2", Fingerprint: fpA, Related: true, Path: "direct", Since: 1, Online: "stale", OnlineAt: 2},
+		{DeviceID: "dev-d", Name: "财务终端", IP: "10.77.0.4", Fingerprint: "SHA256:dddd"}}
+	var buf bytes.Buffer
+	peersTTY(&buf, cli.Style{On: true}, st, time.Unix(100, 0))
+	out := strip(buf.String())
+	for _, want := range []string{"推理服务器", fpB, "已连接 本机观察", "策略版本 5", "开发笔记本", fpA, "直连 本机观察", "状态陈旧 网关上报于", "不能申请", "dev-d", "有 1 条访问申请待本机处理"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "离线") {
+		t.Error("没有证据不应写“离线”")
+	}
+	st.ProofProblem = "已过期"
+	buf.Reset()
+	peersTTY(&buf, cli.Style{}, st, time.Unix(100, 0))
+	if !strings.Contains(buf.String(), "业务访问全部暂停") {
+		t.Error("证明不可用时应写明后果")
+	}
+}
+
+func TestEventTTYAndNextStep(t *testing.T) {
+	var buf bytes.Buffer
+	now := time.Unix(1000, 0)
+	eventTTY(&buf, cli.Style{On: true}, grants.Event{Kind: grants.EvRequestNew, Subject: "req-1", Detail: "开发笔记本 申请 tcp/22", Created: 990}, now)
+	eventTTY(&buf, cli.Style{On: true}, grants.Event{Kind: grants.EvPathDown, Subject: "dev-c", Detail: "持续不通", Created: 900, Count: 3, Resolved: 950}, now)
+	out := strip(buf.String())
+	for _, want := range []string{"今天", "新的访问申请", "qiaoctl approve --id req-1", "持续断线", "×3", "已恢复于"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "qiaoctl approve") != 1 {
+		t.Error("只有未处理的申请才给出处理命令")
+	}
+	for _, k := range []string{ipc.OpRequest, ipc.OpDraft, ipc.OpApprove, ipc.OpDeny, ipc.OpWithdraw, ipc.OpCancel, ipc.OpSubmit} {
+		if nextStep(k, "req-1") == "" {
+			t.Errorf("%s 没有下一步提示", k)
+		}
+	}
+	if nextStep(ipc.OpDelete, "x") != "" {
+		t.Error("删除不需要下一步提示")
+	}
+}

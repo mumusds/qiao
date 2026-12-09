@@ -8,6 +8,7 @@ import (
 
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/doctor"
+	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
 )
 
@@ -188,4 +189,108 @@ func doctorTTY(w io.Writer, s cli.Style, r *doctor.Report) {
 	} else {
 		fmt.Fprintln(w, s.OK("全部通过"))
 	}
+}
+
+// peersTTY 打印本机身份与本机看得到的设备。指纹整行显示；路径是本机观察，在线状态是网关上报，分开写。
+// 没有证据不写“离线”：只有“近期在线 / 状态陈旧 / 状态未知”。
+func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
+	clock := func(unix int64) string { return time.Unix(unix, 0).Local().Format("15:04:05") }
+	fmt.Fprintf(w, "%s  %s  %s\n", s.Bold(nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID)), s.Dim(dash(st.Self.IP)), s.Dim("本机"))
+	fmt.Fprintf(w, "  %s  %s\n", s.Dim("身份指纹"), st.Self.Fingerprint)
+	gw := s.OK("已连接")
+	if st.Gateway != "connected" {
+		gw = s.Bad("不通")
+	}
+	fmt.Fprintf(w, "  %s  %s %s  %s\n", s.Dim("网关隧道"), gw, s.Dim("本机观察"), s.Dim(fmt.Sprintf("· 策略版本 %d", st.PolicyVersion)))
+	if st.ProofValidUntil == 0 || st.ProofProblem != "" {
+		fmt.Fprintf(w, "  %s  %s\n", s.Dim("状态证明"), s.Bad("不可用："+dash(st.ProofProblem)+"。业务访问全部暂停。"))
+	}
+	fmt.Fprintln(w)
+	if len(st.Peers) == 0 {
+		fmt.Fprintln(w, s.Dim("没有对端：中央策略里没有涉及本机的规则。规则由管理员在后台网站提出、签署后生效。"))
+	}
+	nameW := 0
+	for _, p := range st.Peers {
+		if n := cli.Width(nameOf(p.Name, p.IP, p.DeviceID)); n > nameW {
+			nameW = n
+		}
+	}
+	for _, p := range st.Peers {
+		fmt.Fprintf(w, "%s  %s\n", s.Bold(cli.Pad(nameOf(p.Name, p.IP, p.DeviceID), nameW)), s.Dim(dash(p.IP)))
+		if p.Related {
+			path := pathText[p.Path]
+			if p.Path == "none" {
+				path = s.Bad(path)
+			} else {
+				path = s.OK(path)
+			}
+			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("路径"), path, s.Dim("本机观察，自 "+clock(p.Since)))
+		} else {
+			fmt.Fprintf(w, "  %s  %s\n", s.Dim("路径"), s.Dim("仅在成员目录里：与本机之间没有中央规则，不能申请"))
+		}
+		if p.Online != "" {
+			text := map[string]string{"online": s.OK("近期在线"), "stale": s.Warn("状态陈旧"), "unknown": s.Dim("状态未知")}[p.Online]
+			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("在线"), text, s.Dim("网关上报于 "+clock(p.OnlineAt)))
+		}
+		fmt.Fprintf(w, "  %s  %s\n", s.Dim("指纹"), dash(p.Fingerprint))
+		fmt.Fprintf(w, "  %s  %s\n", s.Dim("编号"), s.Dim(p.DeviceID))
+	}
+	if st.PendingIn > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, s.Warn(fmt.Sprintf("有 %d 条访问申请待本机处理", st.PendingIn))+s.Dim(" · qiaoctl in --filter pending"))
+	}
+}
+
+var eventKindText = map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
+	grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试"}
+
+// eventTTY 打印一条事件：时间、种类、说明各占一列，已恢复的变暗。
+func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
+	at := time.Unix(e.Created, 0).Local()
+	stamp := at.Format("01-02 15:04:05")
+	if y, m, d := now.Local().Date(); at.Year() == y && at.Month() == m && at.Day() == d {
+		stamp = "今天  " + at.Format("15:04:05")
+	}
+	kind := cli.Pad(eventKindText[e.Kind], 12)
+	switch {
+	case e.Resolved != 0:
+		kind = s.Dim(kind)
+	case e.Kind == grants.EvApplyFailed || e.Kind == grants.EvProof || e.Kind == grants.EvIPCDenied:
+		kind = s.Bad(kind)
+	default:
+		kind = s.Warn(kind)
+	}
+	detail := e.Detail
+	if e.Subject != "" {
+		detail += s.Dim("（" + e.Subject + "）")
+	}
+	if e.Count > 1 {
+		detail += s.Dim(fmt.Sprintf(" ×%d", e.Count))
+	}
+	if e.Resolved != 0 {
+		detail += s.OK(" 已恢复于 " + time.Unix(e.Resolved, 0).Local().Format("15:04:05"))
+	}
+	fmt.Fprintf(w, "%s  %s  %s\n", s.Dim(stamp), kind, strings.TrimSpace(detail))
+	if e.Kind == grants.EvRequestNew && e.Resolved == 0 && e.Subject != "" {
+		fmt.Fprintf(w, "%s  %s\n", cli.Pad("", cli.Width(stamp)), s.Dim("→ 查看并处理：qiaoctl approve --id "+e.Subject))
+	}
+}
+
+// nextStep 是一次操作成功后在终端上补的一句：接下来会发生什么、去哪里看。
+func nextStep(kind, id string) string {
+	switch kind {
+	case ipc.OpRequest, ipc.OpSubmit:
+		return "申请已发出，等对方在自己的设备上同意。进度：qiaoctl out"
+	case ipc.OpDraft:
+		return "已存为草稿，还没有发出。发出：qiaoctl request --submit " + id
+	case ipc.OpApprove:
+		return "本机规则生效后对方才连得上。查看：qiaoctl in · 随时阻断：qiaoctl withdraw --id " + id
+	case ipc.OpDeny:
+		return "已拒绝；对方可以重新申请。"
+	case ipc.OpWithdraw:
+		return "本机不再放行这条访问。"
+	case ipc.OpCancel:
+		return "已撤回；以后再要访问需要重新申请。"
+	}
+	return ""
 }

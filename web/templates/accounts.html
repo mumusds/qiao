@@ -4,11 +4,10 @@
 <p class="sub">谁能登录后台。三种角色都不能在网站上签署策略、批准入网或代人同意访问。</p>
 {{if .Flash}}<div class="note {{if .Err}}bad{{else}}ok{{end}}">{{.Flash}}</div>{{end}}
 <div class="card"><div class="tablewrap"><table>
-<thead><tr><th>邮箱</th><th>动态码</th><th>状态</th><th>角色与状态</th></tr></thead>
+<thead><tr><th>邮箱</th><th>动态码</th><th>角色与状态</th></tr></thead>
 <tbody>{{range .List}}{{$a := .}}<tr>
-<td>{{.Email}}<br><span class="mute">{{ts .CreatedAt}} 添加</span></td>
+<td>{{.Email}}{{if eq .Email $.Sess.Email}} <span class="src">你</span>{{end}}{{if .Disabled}} <span class="chip bad">已停用</span>{{end}}<br><span class="mute">{{ts .CreatedAt}} 添加</span></td>
 <td>{{if .TOTP}}<span class="chip ok">已开启</span>{{else}}<span class="chip">未开启</span>{{end}}</td>
-<td>{{if .Disabled}}<span class="chip bad">已停用</span>{{else}}<span class="chip ok">可登录</span>{{end}}</td>
 <td><form class="rowform" method="post" action="/accounts/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <select name="role" aria-label="角色">{{range $.Roles}}<option value="{{.}}"{{if eq . $a.Role}} selected{{end}}>{{index $.Text .}}</option>{{end}}</select>
 <select name="disabled" aria-label="状态"><option value="0"{{if not .Disabled}} selected{{end}}>可登录</option><option value="1"{{if .Disabled}} selected{{end}}>停用</option></select>
@@ -19,14 +18,19 @@
 </div>
 <div class="card">
 <h2>添加账号</h2>
-<form method="post" action="/accounts">
+<form class="addrow" method="post" action="/accounts">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label for="email">邮箱</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="off">
-<label for="role">角色</label>
-<select id="role" name="role">{{range .Roles}}<option value="{{.}}">{{index $.Text .}}</option>{{end}}</select>
-<p class="mute">管理员：管理账号、提交策略草稿。受限操作者：提交策略草稿。只读审计员：只能查看。三种角色都不能在网站上签署策略、批准入网或代设备所有者同意访问。</p>
-<div class="row"><button type="submit">添加</button></div>
+<div class="grow"><label for="email">邮箱</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="off" placeholder="name@example.com"></div>
+<div><label for="role">角色</label>
+<select id="role" name="role">{{range .Roles}}<option value="{{.}}">{{index $.Text .}}</option>{{end}}</select></div>
+<button type="submit">添加</button>
 </form>
+<dl class="legend hint">
+<dt>管理员</dt><dd>管理账号、提交策略草稿。</dd>
+<dt>受限操作者</dt><dd>提交策略草稿。</dd>
+<dt>只读审计员</dt><dd>只能查看。</dd>
+</dl>
+<p class="mute">新账号第一次登录用邮件验证码；登录后可在“账号安全”里开启动态码。</p>
 </div>
 </main>
 {{template "foot" .}}{{end}}

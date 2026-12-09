@@ -180,7 +180,7 @@ def row_view(row, now=None):
         "tone": tone,
         "detail": detail,
         "source": source_of(row),
-        "actions": row_actions(row),
+        "actions": row_buttons(row),
     }
 
 
@@ -206,6 +206,162 @@ def row_actions(row):
     return []
 
 
+def row_buttons(row):
+    """一行上的全部按钮：能做的操作，加上“详情”（只读，谁都能看；待我处理的行已有“查看并处理”）。"""
+    acts = row_actions(row)
+    if not any(k == "review" for k, _ in acts):
+        acts = acts + [("detail", "详情")]
+    return acts
+
+
+def confirm_text(key, row):
+    """需要先问一句再做的操作：(标题, 说明, 按钮文字)；不需要确认时返回 None。
+
+    只对“放弃已有的东西”问：不再需要一条已允许的访问、从列表删除记录。
+    立即阻断是收紧操作，要快，不加确认；撤回尚未批准的申请也不问。
+    """
+    who = name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer"))
+    scope = "%s/%s" % (row.get("proto"), row.get("port"))
+    if key == "cancel" and row.get("stage") in ("allowed", "suspended"):
+        return ("不再需要这条访问？", "本机到 %s 的 %s 会立即停止放行。以后再要访问，需要重新申请并等对方同意。" % (who, scope), "不再需要")
+    if key == "delete":
+        return ("从列表删除这条记录？", "只删除本机列表里这条已结束的记录（%s · %s），不影响任何正在生效的访问。" % (who, scope), "删除")
+    return None
+
+
+DONE_TEXT = {
+    "request": "申请已发出，等对方在自己的设备上同意。",
+    "draft": "已存为草稿，还没有发出。",
+    "submit": "申请已发出，等对方在自己的设备上同意。",
+    "approve": "已允许。本机规则生效后对方才连得上，状态见“别人访问我”。",
+    "deny": "已拒绝这条申请。",
+    "withdraw": "已阻断：本机不再放行这条访问。",
+    "cancel": "已撤回。",
+    "delete": "已从列表删除。",
+    "edit": "已修改。",
+}
+
+
+def done_text(op):
+    """一次操作成功后在窗口里说的一句话。"""
+    return DONE_TEXT.get((op or {}).get("kind"), "已完成。")
+
+
+def check_text(result):
+    """连接检查的结果写成一句话（本机观察）。"""
+    state = (result or {}).get("state") or ((result or {}).get("service") or {}).get("state")
+    return "连接检查：" + SERVICE_TEXT.get(state, "已完成，结果见这一行") + "（本机观察）"
+
+
+def check_tone(result):
+    state = (result or {}).get("state") or ((result or {}).get("service") or {}).get("state")
+    return "ok" if state == "open" else "warn"
+
+
+def empty_text(column, flt, query, has_peers, can_operate):
+    """列表为空时说明原因与下一步，而不是只写“没有内容”。"""
+    if query:
+        return "没有符合“%s”的条目。清空查找框可看到全部。" % query
+    if flt == "pending":
+        return "没有等待处理的申请。" if column == "inbound" else "没有等待对方处理的申请。"
+    if flt == "allowed":
+        return "此刻没有已允许的访问。"
+    if flt == "ended":
+        return "没有已结束的记录。"
+    if column == "inbound":
+        return "还没有人申请访问本机。有人申请时，这里和托盘图标会提示你；你同意之前本机不放行。"
+    if not has_peers:
+        return "中央策略里还没有与本机相关的规则，所以没有可申请的设备。规则由管理员在后台网站提出、签署后生效。"
+    if not can_operate:
+        return "还没有出站申请。当前账户只能查看；发出申请需属于 qiao-operator 组。"
+    return "还没有出站申请。点右上角“申请访问…”（Ctrl+N）选择设备与端口。"
+
+
+def devices(status, now=None):
+    """“设备”页：本机身份，以及本机看得到的每台设备的路径与在线状态，各带来源（UX-01、UX-04）。"""
+    now = time.time() if now is None else now
+    me = (status or {}).get("self", {})
+    mine = {"name": name_of(me.get("name"), me.get("ip"), me.get("device_id")), "ip": me.get("ip", ""), "device_id": me.get("device_id", ""),
+            "fingerprint": me.get("fingerprint", ""), "cert_fingerprint": me.get("cert_fingerprint", "")}
+    peers = []
+    for p in (status or {}).get("peers") or []:
+        related = bool(p.get("related"))
+        if related:
+            path = PATH_TEXT.get(p.get("path"), "路径未知")
+            tone = {"direct": "ok", "relay": "ok", "none": "bad"}.get(p.get("path"), "off")
+            if p.get("since"):
+                path += " · 自 " + clock(p["since"], now)
+        else:
+            path, tone = "仅在成员目录里：没有规则，不能申请，也没有数据路径", "off"
+        online = ONLINE_TEXT.get(p.get("online"), "状态未知")
+        if p.get("online_at"):
+            online += " · " + clock(p["online_at"], now)
+        peers.append({"name": name_of(p.get("name"), p.get("ip"), p.get("device_id")), "ip": p.get("ip", ""), "device_id": p.get("device_id", ""),
+                      "fingerprint": p.get("fingerprint") or "（没有这台设备的已验签身份）", "related": related,
+                      "path": path, "path_tone": tone, "path_source": "本机观察",
+                      "online": online, "online_tone": {"online": "ok", "stale": "warn"}.get(p.get("online"), "off"), "online_source": "网关上报"})
+    peers.sort(key=lambda x: (not x["related"], x["name"]))
+    return {"self": mine, "peers": peers}
+
+
+def search_devices(peers, text):
+    q = text.strip().lower()
+    if not q:
+        return list(peers)
+    return [p for p in peers if q in " ".join([p["name"], p["ip"], p["device_id"], p["fingerprint"]]).lower()]
+
+
+def merge_events(known, new):
+    """把新取到的事件并进已有列表：同一事件（同 id）只留最新的一份，按最近更新排在前。"""
+    by = {}
+    for e in list(known) + list(new):
+        key = e.get("id") or ("seq", e.get("seq"))
+        if key not in by or e.get("seq", 0) >= by[key].get("seq", 0):
+            by[key] = e
+    return sorted(by.values(), key=lambda e: (e.get("updated") or e.get("created") or 0, e.get("seq", 0)), reverse=True)[:200]
+
+
+def inbox(events, status=None, now=None):
+    """事件收件箱（OPS-04）：新的申请、规则未生效、证明异常、同步失败、持续断线、越权尝试。
+
+    每条给出：时间、标题、说明、是否已恢复、可打开的申请编号。来源都是本机服务的记录。
+    """
+    now = time.time() if now is None else now
+    names = {}
+    for p in (status or {}).get("peers") or []:
+        names[p.get("device_id")] = name_of(p.get("name"), p.get("ip"), p.get("device_id"))
+    rows = {r.get("request_id"): r for r in (status or {}).get("inbound") or []}
+    out = []
+    for e in events:
+        kind = e.get("kind", "")
+        resolved = bool(e.get("resolved"))
+        tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad"}.get(kind, "warn")
+        detail = e.get("detail", "")
+        subject = e.get("subject", "")
+        open_id = ""
+        if kind == "request_new":
+            r = rows.get(subject)
+            if r is not None:
+                detail = "%s 申请访问本机的 %s/%s" % (name_of(r.get("peer_name"), r.get("peer_ip"), r.get("peer")), r.get("proto"), r.get("port"))
+                if r.get("stage") == "wait_me":
+                    open_id = subject
+                else:
+                    resolved, tone = True, "off"
+        elif subject in names and names[subject] not in detail:
+            detail = (names[subject] + "：" + detail) if detail else names[subject]
+        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down") else "已记录")
+        if e.get("count", 1) > 1:
+            detail += "（共 %d 次）" % e["count"]
+        out.append({"id": e.get("id", 0), "kind": kind, "title": EVENT_TEXT.get(kind, kind), "detail": detail, "tone": tone, "state": state,
+                    "time": clock(e.get("updated") or e.get("created") or 0, now), "resolved": resolved, "open": open_id, "source": "本机记录"})
+    return out
+
+
+def open_count(events, status=None):
+    """收件箱里还没恢复、没处理的条数，显示在页签上。"""
+    return sum(1 for x in inbox(events, status) if not x["resolved"] and x["kind"] != "ipc_denied")
+
+
 def card(status, row, now=None):
     """批准卡片（UX-02）：双方名称、地址、完整指纹、方向、范围、时长。指纹不截断。"""
     me = status.get("self", {})
@@ -226,7 +382,7 @@ def card(status, row, now=None):
         if p.get("device_id") == row.get("peer") and p.get("related"):
             path = PATH_TEXT.get(p.get("path"), "") + "（本机观察）"
     return {
-        "title": "访问申请",
+        "title": "访问申请" if inbound and row.get("stage") == "wait_me" else "访问详情",
         "id": row.get("request_id", ""),
         "revision": row.get("revision", 0),
         "digest": row.get("digest", ""),
@@ -322,6 +478,7 @@ def menu(status, dnd=False):
         n = status.get("pending_in", 0)
         items.append(("pending", "待我处理　%d" % n, n > 0))
     items.append(("open", "打开管理窗", True))
+    items.append(("events", "事件", status is not None))
     items.append(("request", "申请访问…", status is not None and status.get("caller") == "operate"))
     items.append(("dnd", "勿扰　" + ("开" if dnd else "关"), True))
     if status is not None:
@@ -383,7 +540,7 @@ def dump(status, error=None, locked=True, events=()):
         for r in rows:
             v = row_view(r)
             lines.append("  %s  %s  %s  [%s]  %s  〔%s〕  %s" % (v["id"], v["peer"], v["scope"], v["stage"], v["detail"], v["source"],
-                                                           " / ".join(t for _, t in v["actions"])))
+                                                           " / ".join(t for k, t in v["actions"] if k != "detail")))
     for name, value, _, src in footer(status):
         lines.append("%s：%s〔%s〕" % (name, value, src))
     for e in events:

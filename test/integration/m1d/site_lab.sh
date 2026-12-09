@@ -83,7 +83,7 @@ page adm /overview | grep -q "待审批的入网申请</span><b>1</b>" && ok "�
 
 say "== 2 三态：初始全部生效（GW-03）"
 for n in a b c; do s="$(state "$n")"; echo "$s" | grep -q "已生效" && ok "node-$n：$s" || bad "node-$n：$s"; done
-page adm /policy | grep -q "node-a.*node-b\|tcp/9000" && page adm /policy | grep -q "最长 8h0m0s" && ok "策略页显示当前版本的规则与上限时长" || bad "策略页规则"
+page adm /policy | grep -q "node-a.*node-b\|tcp/9000" && page adm /policy | grep -q "最长 8 小时" && ok "策略页显示当前版本的规则与上限时长" || bad "策略页规则"
 
 say "== 3 草稿：并发提交、差异、签署、三态（X03、WEB-04、T14）"
 stop_qiaod c; touch "$W/b-broken"

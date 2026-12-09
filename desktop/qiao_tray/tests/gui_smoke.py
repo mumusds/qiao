@@ -10,7 +10,8 @@ import sys
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from qiao_tray import model, notify, session, tray, window  # noqa: E402
 from qiao_tray.tests import fixture  # noqa: E402
@@ -98,7 +99,8 @@ def body(app):
     window.load_css()
     st = fixture.status()
     actions = []
-    win = window.MainWindow(app, lambda k, r: actions.append((k, r["request_id"])), lambda: actions.append(("request", "")))
+    opened = []
+    win = window.MainWindow(app, lambda k, r: actions.append((k, r["request_id"])), lambda: actions.append(("request", "")), lambda: actions.append(("refresh", "")), opened.append)
     win.update(st)
     shot(win, "tray-window")
     t = " ".join(texts(win))
@@ -108,6 +110,72 @@ def body(app):
         if b.get_label() == "查看并处理":
             b.emit("clicked")
     check("点“查看并处理”只是打开卡片", actions == [("review", "req-5a1f")])
+    check("每一行都有“详情”或“查看并处理”", sum(1 for b in buttons(win) if b.get_label() in ("详情", "查看并处理")) == 6)
+
+    # 设备页：本机指纹完整可复制；每台设备的路径与在线状态各带来源。
+    win.show_view("devices")
+    shot(win, "tray-devices")
+    t = " ".join(texts(win))
+    check("设备页：本机身份指纹完整显示", fixture.FP_B in t and "身份指纹" in t and "证书指纹" in t)
+    check("设备页：路径（本机观察）与在线状态（网关上报）分开标注", all(x in t for x in ("直连", "经自有网关中继", "本机观察", "近期在线", "网关上报", "状态未知")) and "离线" not in t)
+    check("设备页：仅在成员目录里的设备写明不能申请", "不能申请" in t and fixture.FP_C in t)
+
+    # 事件页：收件箱；未处理的申请可从这里打开。
+    now = st["updated_at"]
+    win.set_events(model.merge_events([], [
+        {"id": 1, "seq": 3, "kind": "request_new", "subject": "req-5a1f", "created": now - 60, "updated": now - 60, "count": 1},
+        {"id": 3, "seq": 5, "kind": "path_down", "subject": "dev-c", "detail": "到对端的数据路径持续不通", "created": now - 500, "updated": now - 400, "count": 3, "resolved": now - 100},
+        {"id": 4, "seq": 6, "kind": "apply_failed", "subject": "req-9d02", "detail": "规则未能下发", "created": now - 30, "updated": now - 30, "count": 1},
+        {"id": 5, "seq": 7, "kind": "ipc_denied", "detail": "账户 1001 试图批准申请，已拒绝", "created": now - 20, "updated": now - 20, "count": 2}]))
+    win.show_view("events")
+    shot(win, "tray-events")
+    t = " ".join(texts(win))
+    check("事件页：列出申请、未生效、断线、越权四类，并标明状态", all(x in t for x in ("新的访问申请", "规则未生效", "持续断线", "越权尝试", "已恢复", "仍在发生", "本机记录")))
+    check("事件页签上显示未处理条数", win._tabs["events"].get_label() == "事件 · 2")
+    for b in buttons(win._inbox):
+        if b.get_label() == "查看并处理":
+            b.emit("clicked")
+    check("事件页：从事件打开对应的申请", opened == ["req-5a1f"])
+
+    # 提示条：成功与失败外观不同；Esc、Ctrl+F、Ctrl+数字。
+    win.message("已阻断：本机不再放行这条访问。", "ok")
+    check("成功提示显示在窗口内", win._banner.get_visible() and win._banner.has_css_class("ok"))
+    win._key(Gdk.KEY_Escape, False)
+    check("Esc 关掉提示条", not win._banner.get_visible())
+    win._key(Gdk.KEY_1, True)
+    check("Ctrl+1 回到访问页", win.view == "grants")
+    win._search.set_text("构建机")
+    pump(50)
+    check("查找只留下匹配的行", "req-80c3" not in " ".join(texts(win)) and "构建机 02" in " ".join(texts(win)))
+    win._key(Gdk.KEY_Escape, False)
+    check("Esc 清空查找", win._search.get_text() == "")
+    win._key(Gdk.KEY_n, True)
+    win._key(Gdk.KEY_F5, False)
+    check("Ctrl+N 申请访问、F5 刷新", actions[-2:] == [("request", ""), ("refresh", "")])
+
+    asked = []
+    title, text, act = model.confirm_text("cancel", st["outbound"][0])
+    ask = window.ConfirmWindow(win, title, text, act, lambda: asked.append(1))
+    shot(ask, "tray-confirm")
+    check("确认框默认焦点在“取消”", ask.get_focus() is not None and ask.get_focus().get_label() == "取消")
+    for b in buttons(ask):
+        if b.get_label() == "不再需要":
+            b.emit("clicked")
+    pump(50)
+    check("确认后才执行", asked == [1])
+
+    detail = window.CardWindow(win, st, st["outbound"][0], lambda *a: actions.append(("decide", "")))
+    shot(detail, "tray-detail")
+    check("详情卡只读：没有允许与拒绝", detail.get_title() == "访问详情" and not any(b.get_label().startswith("允许") or b.get_label() == "拒绝" for b in buttons(detail)))
+    detail.close()
+
+    empty_st = fixture.status()
+    empty_st["outbound"], empty_st["inbound"], empty_st["pending_in"] = [], [], 0
+    win.update(empty_st)
+    shot(win, "tray-window-empty")
+    t = " ".join(texts(win))
+    check("空状态说明下一步", "申请访问…" in t and "Ctrl+N" in t and "同意之前本机不放行" in t)
+    win.update(st)
 
     decided = []
     card = window.CardWindow(win, st, st["inbound"][0], lambda *a: decided.append(a))
@@ -160,8 +228,8 @@ def body(app):
           and os.path.exists(os.path.join(tray.ICON_DIR, icon + ".svg")))
     _rev, layout = call(bus, "/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
     labels = [c[1]["label"] for c in layout[2]]
-    check("托盘菜单：%s" % " / ".join(labels), labels[:4] == ["待我处理　1", "打开管理窗", "申请访问…", "勿扰　关"])
-    for i in (2, 5):
+    check("托盘菜单：%s" % " / ".join(labels), labels[:5] == ["待我处理　1", "打开管理窗", "事件", "申请访问…", "勿扰　关"])
+    for i in (2, 6):
         call(bus, "/MenuBar", "com.canonical.dbusmenu", "Event", GLib.Variant("(isvu)", (i, "clicked", GLib.Variant("s", ""), 0)))
     pump(100)
     check("点菜单项回到应用；说明行不可点", clicked == ["open"])

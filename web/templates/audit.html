@@ -9,9 +9,9 @@
 <div class="card"><div class="tablewrap"><table>
 <thead><tr><th>时间</th><th>账号</th><th>操作</th><th>对象</th><th>结果</th><th>说明</th><th>来源地址</th></tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td class="nowrap">{{ts .At}}</td><td>{{.Actor}}{{if .Role}}<br><span class="mute">{{.Role}}</span>{{end}}</td><td>{{.ActionText}}</td><td>{{.Object}}</td>
-<td><span class="chip {{.Class}}">{{if eq .Result "ok"}}成功{{else if eq .Result "denied"}}被拒绝{{else}}失败{{end}}</span></td><td>{{.Detail}}</td><td class="mono">{{.Source}}</td>
-</tr>{{else}}<tr><td colspan="7" class="mute">没有记录。</td></tr>{{end}}</tbody>
+<td class="nowrap">{{ts .At}}</td><td>{{.Who}}{{if .RoleText}}<br><span class="mute">{{.RoleText}}</span>{{end}}</td><td>{{.ActionText}}</td><td>{{.Object}}</td>
+<td><span class="chip {{.Class}}">{{.ResultText}}</span></td><td>{{.Detail}}</td><td class="mono">{{if eq .Source "local"}}本机{{else}}{{.Source}}{{end}}</td>
+</tr>{{else}}<tr><td colspan="7" class="mute">{{if .Only}}没有符合这个筛选条件的记录。<a href="/audit">看全部</a>{{else}}还没有记录。{{end}}</td></tr>{{end}}</tbody>
 </table></div>
 <p class="mute">最近 300 条，由网关记录：登录、越权与伪造请求、账号变更、策略草稿与发布。记录不含验证码、动态码或任何密钥。它由网关自己写入，没有设备签名；网关被攻破时不能作为证据。</p>
 </div>

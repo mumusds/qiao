@@ -26,6 +26,7 @@ class App(Gtk.Application):
         self._show_window, self._use_tray = show_window, use_tray
         self._status, self._error = None, None
         self._after = None  # 只为启动之后的新事件弹气泡
+        self._log = []  # 事件收件箱：启动时取一次已有的，之后并入新到的
         self._dnd = False
         self._win = self._tray = self._notifier = None
         self._stop = threading.Event()
@@ -59,9 +60,10 @@ class App(Gtk.Application):
 
     def open_window(self):
         if self._win is None:
-            self._win = window.MainWindow(self, self._row_action, self._request)
+            self._win = window.MainWindow(self, self._row_action, self._request, self._refresh, self._open_request)
             self._win.connect("close-request", self._closed)
             self._win.update(self._status, self._error)
+            self._win.set_events(self._log)
         self._win.present()
 
     def _closed(self, _win):
@@ -89,6 +91,11 @@ class App(Gtk.Application):
                 continue
             if self._after is None:
                 self._after = status.get("event_seq", 0)
+                try:
+                    # 收件箱要有启动之前的事件；它们只进列表，不弹气泡。
+                    window.idle(self._logged, self._client.events(0, 0))
+                except ipc.IPCError:
+                    pass
             try:
                 events = self._client.events(self._after, 10)
             except ipc.IPCError:
@@ -103,6 +110,7 @@ class App(Gtk.Application):
                 except ipc.IPCError:
                     continue
                 window.idle(self._updated, status, None)
+                window.idle(self._logged, events)
                 window.idle(self._events, events, status)
 
     def _refresh(self):
@@ -123,6 +131,11 @@ class App(Gtk.Application):
             self._tray.update(state, tip, model.menu(status, self._dnd))
         if self._win is not None:
             self._win.update(status, error)
+
+    def _logged(self, events):
+        self._log = model.merge_events(self._log, events)
+        if self._win is not None:
+            self._win.set_events(self._log)
 
     def _events(self, events, status):
         if self._dnd:
@@ -147,6 +160,9 @@ class App(Gtk.Application):
         elif key == "pending":
             self.open_window()
             self._win.show_filter("inbound", "pending")
+        elif key == "events":
+            self.open_window()
+            self._win.show_view("events")
         elif key == "request":
             self.open_window()
             self._request()
@@ -162,9 +178,16 @@ class App(Gtk.Application):
             return
         self.open_window()
         if key == "review":
-            row = self._find("inbound", subject)
-            if row is not None:
-                self._card(row)
+            self._open_request(subject)
+        else:
+            self._win.show_view("events")
+
+    def _open_request(self, request_id):
+        row = self._find("inbound", request_id)
+        if row is not None:
+            self._card(row)
+        elif self._win is not None:
+            self._win.message("这条申请已经不在了：可能已被撤回、过期或处理过。", "warn")
 
     def _find(self, column, request_id):
         for r in (self._status or {}).get(column) or []:
@@ -180,12 +203,16 @@ class App(Gtk.Application):
             window.RequestWindow(self._win, self._status, self._run).present()
 
     def _row_action(self, key, row):
-        if key == "review":
+        if key in ("review", "detail"):
             self._card(row)
         elif key == "check":
             self._run(None, check=row["request_id"])
         else:
-            self._run(model.simple_op(key, row))
+            ask = model.confirm_text(key, row)
+            if ask is None:
+                self._run(model.simple_op(key, row))
+            else:
+                window.ConfirmWindow(self._win, ask[0], ask[1], ask[2], lambda: self._run(model.simple_op(key, row))).present()
 
     def _decide(self, kind, row, duration):
         try:
@@ -199,16 +226,17 @@ class App(Gtk.Application):
         def work():
             try:
                 if check:
-                    self._client.check(check)
+                    res = self._client.check(check)
+                    message, tone = model.check_text(res), model.check_tone(res)
                 else:
                     self._client.do(op)
-                message = ""
+                    message, tone = model.done_text(op), "ok"
             except ipc.IPCError as e:
-                message = _ERRORS.get(e.code) or e.message
-            window.idle(self._done, message)
+                message, tone = "没有执行：" + (_ERRORS.get(e.code) or e.message), "bad"
+            window.idle(self._done, message, tone)
         threading.Thread(target=work, daemon=True).start()
 
-    def _done(self, message):
+    def _done(self, message, tone="bad"):
         if self._win is not None:
-            self._win.message(message)
+            self._win.message(message, tone)
         self._refresh()

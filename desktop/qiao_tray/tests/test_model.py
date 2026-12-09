@@ -135,6 +135,79 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(model.footer(self.st)[2][2], "bad")
         self.assertEqual(model.footer(None)[0][1], "未运行")
 
+    def test_every_row_opens_detail(self):
+        for r in self.st["outbound"] + self.st["inbound"]:
+            keys = [k for k, _ in model.row_buttons(r)]
+            self.assertTrue("detail" in keys or "review" in keys, r["request_id"])
+            self.assertFalse("detail" in keys and "review" in keys)
+        # 详情是只读的：非待处理的行打开卡片也不能决定
+        self.assertFalse(model.card(self.st, self.st["inbound"][1], NOW)["can_decide"])
+        self.assertEqual(model.card(self.st, self.st["inbound"][1], NOW)["title"], "访问详情")
+        self.assertEqual(model.card(self.st, self.st["inbound"][0], NOW)["title"], "访问申请")
+
+    def test_confirm_only_when_giving_something_up(self):
+        out = self.st["outbound"]
+        self.assertEqual(model.confirm_text("cancel", out[0])[2], "不再需要")   # 已允许
+        self.assertIsNone(model.confirm_text("cancel", out[1]))                 # 还在等对方：撤回不问
+        self.assertEqual(model.confirm_text("delete", out[2])[2], "删除")
+        # 收紧类操作不加确认：阻断要快
+        self.assertIsNone(model.confirm_text("withdraw", self.st["inbound"][1]))
+        self.assertIsNone(model.confirm_text("deny", self.st["inbound"][0]))
+
+    def test_done_and_empty_text(self):
+        self.assertIn("等对方", model.done_text({"kind": "request"}))
+        self.assertIn("已阻断", model.done_text({"kind": "withdraw"}))
+        self.assertEqual(model.done_text({"kind": "?"}), "已完成。")
+        self.assertIn("Ctrl+N", model.empty_text("outbound", "all", "", True, True))
+        self.assertIn("qiao-operator", model.empty_text("outbound", "all", "", True, False))
+        self.assertIn("没有可申请的设备", model.empty_text("outbound", "all", "", False, True))
+        self.assertIn("同意之前本机不放行", model.empty_text("inbound", "all", "", True, True))
+        self.assertIn("“ssh”", model.empty_text("inbound", "all", "ssh", True, True))
+        self.assertIn("有服务应答", model.check_text({"state": "open"}))
+        self.assertEqual(model.check_tone({"state": "timeout"}), "warn")
+
+    def test_devices_view_sources(self):
+        v = model.devices(self.st, NOW)
+        self.assertEqual(v["self"]["fingerprint"], fixture.FP_B)
+        self.assertEqual([p["name"] for p in v["peers"]], ["开发笔记本", "构建机 02", "财务终端"])  # 有规则的在前
+        a, c, dd = v["peers"]
+        self.assertTrue(a["path"].startswith("直连") and a["path_source"] == "本机观察")
+        self.assertTrue(a["online"].startswith("近期在线") and a["online_source"] == "网关上报")
+        self.assertTrue(c["path"].startswith("经自有网关中继"))
+        self.assertEqual(c["online"], "状态未知")       # 没有证据不写“离线”
+        self.assertIn("不能申请", dd["path"])
+        self.assertNotIn("离线", str(v))
+        self.assertEqual(a["fingerprint"], fixture.FP_A)  # 指纹不截断
+        self.assertEqual([p["name"] for p in model.search_devices(v["peers"], "10.77.0.6")], ["构建机 02"])
+
+    def test_inbox(self):
+        ev = [{"id": 1, "seq": 3, "kind": "request_new", "subject": "req-5a1f", "created": NOW - 60, "updated": NOW - 60, "count": 1},
+              {"id": 2, "seq": 4, "kind": "request_new", "subject": "req-41c0", "created": NOW - 9000, "updated": NOW - 9000, "count": 1},
+              {"id": 3, "seq": 5, "kind": "path_down", "subject": "dev-c", "detail": "到对端的数据路径持续不通", "created": NOW - 500, "updated": NOW - 400, "count": 3, "resolved": NOW - 100},
+              {"id": 4, "seq": 6, "kind": "apply_failed", "subject": "req-9d02", "detail": "规则未能下发", "created": NOW - 30, "updated": NOW - 30, "count": 1},
+              {"id": 5, "seq": 7, "kind": "ipc_denied", "detail": "uid 1001 尝试 approve", "created": NOW - 20, "updated": NOW - 20, "count": 2}]
+        rows = model.inbox(model.merge_events([], ev), self.st, NOW)
+        self.assertEqual([x["id"] for x in rows], [5, 4, 1, 3, 2])  # 最近的在前
+        by = {x["id"]: x for x in rows}
+        self.assertEqual(by[1]["open"], "req-5a1f")
+        self.assertIn("开发笔记本 申请访问本机的 udp/5353", by[1]["detail"])
+        self.assertEqual((by[2]["open"], by[2]["state"]), ("", "已处理"))   # 已经批准过的申请不再能从这里打开
+        self.assertEqual(by[3]["state"], "已恢复")
+        self.assertIn("构建机 02", by[3]["detail"])
+        self.assertIn("共 3 次", by[3]["detail"])
+        self.assertEqual((by[4]["state"], by[4]["tone"]), ("仍在发生", "bad"))
+        self.assertEqual(by[5]["title"], "越权尝试")
+        self.assertEqual(model.open_count(ev, self.st), 2)  # 待处理的申请、未生效的规则
+        # 同一事件更新后只留最新的一份
+        newer = dict(ev[3], seq=9, resolved=NOW, updated=NOW)
+        merged = model.merge_events(ev, [newer])
+        self.assertEqual(len(merged), 5)
+        self.assertEqual(model.inbox(merged, self.st, NOW)[0]["state"], "已恢复")
+
+    def test_menu_has_events(self):
+        self.assertEqual([k for k, _t, _e in model.menu(self.st)][:4], ["pending", "open", "events", "request"])
+        self.assertFalse(dict((k, e) for k, _t, e in model.menu(None))["events"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,27 +42,33 @@
 {{end}}{{if and (not .Conflict.Removed) (not .Conflict.Added)}}（两份内容相同）{{end}}</pre>
 <p class="mute">“-” 是对方有而你没有的规则，“+” 是你有而对方没有的规则。</p>
 </div>{{end}}
-{{if .CanEdit}}<div class="card">
-<p>在这里提出对策略的修改。草稿只是<b>意图</b>：网站没有签名密钥，不会改变已发布的策略；持签名密钥的管理员用 <code>qiao-admin policy sign</code> 核对差异后签署才会发布。</p>
-{{if .FormErr}}<div class="note bad">{{.FormErr}}</div>{{end}}
+{{if .CanEdit}}<details class="card fold"{{if .Editing}} open{{end}}>
+<summary><b>提出对策略的修改</b><span class="mute">从当前规则出发写一份草稿，交给持签名密钥的管理员签署</span></summary>
+<p>草稿只是<b>意图</b>：网站没有签名密钥，不会改变已发布的策略；持签名密钥的管理员用 <code>qiao-admin policy sign</code> 核对差异后签署才会发布。</p>
+{{if .FormErr}}<div class="note bad"><b>没有保存：</b>{{.FormErr}}</div>{{end}}
 <form method="post" action="/policy/drafts">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="head" value="{{.Head}}">
 <label for="body">完整的规则列表（JSON，与 <code>qiao-admin policy</code> 的文件格式相同）</label>
 <textarea id="body" name="body" rows="14" class="mono" spellcheck="false" required>{{.Body}}</textarea>
-<p class="mute">src、dst 写设备名称或设备编号；proto 为 tcp 或 udp；max 是单次授权的最长时间（如 1h、8h），省略或 permanent 表示可永久。提交的是整份规则：没写进来的规则等于删除。</p>
+<dl class="legend hint">
+<dt><code>src</code> <code>dst</code></dt><dd>来源与目的设备，写设备名称或设备编号。</dd>
+<dt><code>proto</code> <code>port</code></dt><dd>协议（tcp 或 udp）与端口。</dd>
+<dt><code>max</code></dt><dd>单次授权最长多久，如 <code>1h</code>、<code>8h</code>；省略或写 <code>permanent</code> 表示可永久。</dd>
+</dl>
+<p class="mute">提交的是<b>整份</b>规则：没写进来的规则等于删除。提交后可在下面的列表里查看与当前策略的差异，也可以撤回。</p>
 <label for="note">修改说明（给签署人看）</label>
-<input id="note" name="note" type="text" maxlength="500" value="{{.Note}}">
+<input id="note" name="note" type="text" maxlength="500" value="{{.Note}}" placeholder="例如：给新来的推理机开放 8080">
 <div class="row"><button type="submit">提交草稿</button></div>
 </form>
-</div>{{else}}<div class="card"><p class="mute">你的角色是只读的，不能提交策略草稿。</p></div>{{end}}
+</details>{{else}}<div class="card"><p class="mute">你的角色是只读的，不能提交策略草稿。</p></div>{{end}}
 <div class="card"><div class="tablewrap"><table>
 <thead><tr><th>编号</th><th>提交人</th><th>提交时间</th><th>基于版本</th><th>状态</th><th>说明</th></tr></thead>
 <tbody>{{range .Drafts}}<tr>
 <td><a href="/policy/drafts/{{.ID}}">草稿 {{.ID}}</a></td><td>{{.Author}}</td><td>{{ts .CreatedAt}}</td><td>{{.BaseVersion}}</td>
 <td><span class="chip {{.Class}}">{{.StateText}}</span>{{if .ResultVersion}}<br><span class="mute">发布为版本 {{.ResultVersion}}</span>{{end}}{{if .Reason}}<br><span class="mute">{{.Reason}}</span>{{end}}</td>
 <td>{{.Note}}</td>
-</tr>{{else}}<tr><td colspan="6" class="mute">还没有草稿。</td></tr>{{end}}</tbody>
+</tr>{{else}}<tr><td colspan="6" class="mute">还没有草稿。{{if .CanEdit}}展开上面的“提出对策略的修改”可以写第一份。{{end}}</td></tr>{{end}}</tbody>
 </table></div></div>
 </main>
 {{template "foot" .}}{{end}}

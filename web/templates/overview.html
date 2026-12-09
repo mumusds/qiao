@@ -17,9 +17,21 @@
 <a class="card stat" href="/audit?result=denied"><span>近 24 小时被拒绝的操作</span><b>{{.Denied}}</b><span>越权、伪造请求等</span></a>
 </div>
 <div class="card">
+<h2>最近的操作 <span class="src">网关记录</span></h2>
+{{if .Recent}}<div class="tablewrap"><table>
+<thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>结果</th></tr></thead>
+<tbody>{{range .Recent}}<tr>
+<td class="nowrap mute">{{ts .At}}</td><td>{{.Who}}</td><td>{{.ActionText}}{{if .Object}} <span class="mute">· {{.Object}}</span>{{end}}</td>
+<td><span class="chip {{.Class}}">{{.ResultText}}</span></td>
+</tr>{{end}}</tbody>
+</table></div>
+<p class="more"><a href="/audit">查看全部操作记录</a></p>
+{{else}}<p class="mute">还没有操作记录。</p>{{end}}
+</div>
+<div class="card">
 <h2>这些数字的来源</h2>
 <dl class="legend">
-<dt><span class="src">网关记录</span></dt><dd>“近期在线”指设备在最近 {{.StaleAfter}} 内来同步过。超过这个时间显示“状态陈旧”，不代表设备已离线。</dd>
+<dt><span class="src">网关记录</span></dt><dd>“近期在线”指设备在最近 {{.StaleAfter}}内来同步过。超过这个时间显示“状态陈旧”，不代表设备已离线。</dd>
 <dt><span class="src">设备签名</span></dt><dd>“已生效”只在收到<b>设备自己签名</b>的确认后才计入；“已送达”只说明网关把策略发给了设备。</dd>
 <dt><span class="src">上限</span></dt><dd>策略规则是<b>访问上限</b>，不等于已经允许访问：每一条访问还要目的设备的所有者在自己的设备上同意。</dd>
 <dt><span class="src">暂无</span></dt><dd>连接审计（谁在何时连了谁）尚未提供：这里没有数据，不等于没有连接发生。</dd>

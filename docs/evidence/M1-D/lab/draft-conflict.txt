@@ -1,2 +1,2 @@
-- node-a → node-b  tcp/9001  单次最长 1h0m0s
+- node-a → node-b  tcp/9001  单次最长 1 小时
 + node-b → node-a  udp/5353  不限时长

@@ -184,7 +184,7 @@ func TestPolicyTriStateAndEscaping(t *testing.T) {
 		t.Fatal(code)
 	}
 	want(t, page, "版本 3", "网关记录", "设备签名确认", "已生效", "应用失败", "不是当前版本", "尚未送达", "未送达",
-		"nft: &lt;b&gt;规则装不上&lt;/b&gt;", "&lt;script&gt;alert(1)&lt;/script&gt;", "最长 1h0m0s", "你的角色是只读的")
+		"nft: &lt;b&gt;规则装不上&lt;/b&gt;", "&lt;script&gt;alert(1)&lt;/script&gt;", "最长 1 小时", "你的角色是只读的")
 	if strings.Contains(page, "<script") || strings.Contains(page, "<b>规则装不上") {
 		t.Error("设备名或失败原因未经编码")
 	}
@@ -292,7 +292,7 @@ func TestDraftConflictShowsDiff(t *testing.T) {
 	if code != 409 {
 		t.Fatalf("后到的提交应为 409，实际 %d", code)
 	}
-	want(t, page, "没有保存", "a@x.test", "草稿 1", "- 开发笔记本 → 推理机  tcp/8080  单次最长 8h0m0s", "+ 开发笔记本 → 推理机  tcp/443  不限时长",
+	want(t, page, "没有保存", "a@x.test", "草稿 1", "- 开发笔记本 → 推理机  tcp/8080  单次最长 8 小时", "+ 开发笔记本 → 推理机  tcp/443  不限时长",
 		`name="head" value="3:1"`, "加 443", "&#34;port&#34;:443")
 	if len(s.net.drafts) != 1 {
 		t.Fatal("冲突的草稿被保存了")
@@ -355,4 +355,55 @@ func TestAccountAdmin(t *testing.T) {
 	}
 	_, page, _ := adm.get("/audit")
 	want(t, page, "添加账号", "修改账号", "new@x.test", "最后一位管理员")
+}
+
+// 界面细节（UX-01、GW-04、OPS-04）：导航角标给出待办数，总览列出最近操作，
+// 时长、角色、动作都写成中文，不出现 8h0m0s、operator、policy.draft 这类内部写法；
+// 草稿编辑器平时收起，出错时展开并保留已填内容。
+func TestReadablePages(t *testing.T) {
+	s := newSite(t)
+	seed(s)
+	op := s.user("op@x.test", auth.RoleOperator)
+	_, page, _ := op.get("/overview")
+	want(t, page, `待审批的入网申请</span>1</span>`, "最近的操作", "查看全部操作记录", "登录")
+	if strings.Contains(page, "m0s") {
+		t.Error("总览上出现了未翻译的时长")
+	}
+	_, page, _ = op.get("/policy")
+	want(t, page, `<details class="card fold">`, "提出对策略的修改")
+	csrf := field(page, "csrf")
+	code, page, _ := op.do("POST", "/policy/drafts", url.Values{"csrf": {csrf}, "head": {field(page, "head")}, "body": {"{oops"}}, s.ts.URL)
+	if code != 400 {
+		t.Fatal(code)
+	}
+	want(t, page, `<details class="card fold" open>`, "{oops", "没有保存：")
+	_, page, _ = op.get("/audit")
+	want(t, page, "受限操作者", "提交策略草稿", "失败")
+	for _, raw := range []string{">operator<", "policy.draft", ">login<", "版本冲突"} {
+		if strings.Contains(page, raw) {
+			t.Errorf("审计页出现内部写法 %q", raw)
+		}
+	}
+	_, page, _ = op.get("/audit?result=denied")
+	want(t, page, "没有符合这个筛选条件的记录")
+	_, page, _ = op.get("/devices")
+	want(t, page, "dev-a", `placeholder="按名称、组网地址或指纹开头查找"`)
+}
+
+func TestDurationText(t *testing.T) {
+	for d, w := range map[time.Duration]string{8 * time.Hour: "8 小时", 90 * time.Minute: "1 小时 30 分钟", 45 * time.Second: "45 秒", 2 * time.Minute: "2 分钟", 0: "0 秒"} {
+		if g := control.DurationText(d); g != w {
+			t.Errorf("%v: %q，应为 %q", d, g, w)
+		}
+	}
+}
+
+// field 从页面里取一个表单字段的值。
+func field(page, name string) string {
+	i := strings.Index(page, `name="`+name+`" value="`)
+	if i < 0 {
+		return ""
+	}
+	rest := page[i+len(`name="`+name+`" value="`):]
+	return rest[:strings.Index(rest, `"`)]
 }

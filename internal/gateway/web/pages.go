@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,6 +56,7 @@ type overviewData struct {
 	Denied                      int
 	StaleAfter                  string
 	Directory                   bool
+	Recent                      []opRow
 }
 
 func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +70,7 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 		s.cfg.Log.Error("读取邮件状态失败", "error", err)
 	}
 	d := overviewData{page: s.base(r, "总览", se, ""), Mail: &st, MailClass: mail.ClassText[mail.Class(st.LastClass)],
-		StaleAfter: s.cfg.StaleAfter.String(), Directory: s.cfg.DirectoryVisible}
+		StaleAfter: control.DurationText(s.cfg.StaleAfter), Directory: s.cfg.DirectoryVisible}
 	devs, err := s.cfg.Net.Devices(ctx)
 	if err != nil {
 		s.fail(w, "读取设备失败", err)
@@ -109,9 +111,12 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if ops, err := s.cfg.Auth.Ops(ctx, 200); err == nil {
 		day := s.now().Add(-24 * time.Hour).Unix()
-		for _, o := range ops {
+		for i, o := range ops {
 			if o.At >= day && o.Result == "denied" {
 				d.Denied++
+			}
+			if i < 6 {
+				d.Recent = append(d.Recent, newOpRow(o))
 			}
 		}
 	}
@@ -201,7 +206,7 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		Rows       []deviceRow
 		Pending    []enroll.Enrollment
 		StaleAfter string
-	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, s.cfg.StaleAfter.String()})
+	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, control.DurationText(s.cfg.StaleAfter)})
 }
 
 // ---------- 访问策略 ----------
@@ -229,6 +234,7 @@ type policyData struct {
 	FormErr   string
 	Conflict  *conflictView
 	Submitted int64
+	Editing   bool // 草稿编辑器是否展开：刚提交失败、有冲突时展开，平时收起
 }
 
 type draftRow struct {
@@ -346,7 +352,7 @@ func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 	body, note := r.PostForm.Get("body"), strings.TrimSpace(r.PostForm.Get("note"))
 	again := func(status int, f func(*policyData)) {
 		s.policyView(w, r, se, status, func(d *policyData) {
-			d.Body, d.Note = body, note
+			d.Body, d.Note, d.Editing = body, note, true
 			f(d)
 		})
 	}
@@ -372,7 +378,7 @@ func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 			cv.Who, cv.OtherID = conflict.Other.Author, conflict.Other.ID
 		}
 		cv.Removed, cv.Added = gwsync.DiffLines(conflict.Lines, mine)
-		s.log(r, se.Email, string(se.Role), "policy.draft", "", "failed", "版本冲突：页面 "+head.String()+"，当前 "+conflict.Head.String())
+		s.log(r, se.Email, string(se.Role), "policy.draft", "", "failed", conflictDetail(head, conflict.Head))
 		// 表单里的 Head 换成最新的：提交者看过差异后再点一次提交，就是明确地基于新状态提交。
 		again(http.StatusConflict, func(pd *policyData) { pd.Conflict = cv })
 	case err != nil:
@@ -467,10 +473,51 @@ func (s *Server) draftWithdraw(w http.ResponseWriter, r *http.Request) {
 // ---------- 审计 ----------
 
 var actionText = map[string]string{
-	"login.email": "登录（邮件验证码）", "login.totp": "登录（动态码）", "logout": "退出",
+	"login": "登录", "login.email": "登录（邮件验证码）", "login.totp": "登录（动态码）", "logout": "退出",
+	"policy.publish": "发布策略", "account.role": "修改账号角色", "account.disable": "停用账号", "account.enable": "启用账号", "totp.reset": "重置动态码",
 	"access.denied": "越权访问", "request.forged": "伪造或过期的请求", "totp.begin": "生成动态码种子", "totp.confirm": "确认动态码", "totp.enable": "开启动态码",
 	"account.add": "添加账号", "account.set": "修改账号", "policy.draft": "提交策略草稿", "policy.draft.withdraw": "撤回策略草稿",
 	"policy.draft.signed": "草稿已签署发布", "policy.draft.rejected": "草稿被拒绝", "smtp.test": "邮件试发",
+}
+
+// actorText 是不属于任何登录账号的操作者：页面上写明它是谁，不显示内部名。
+var actorText = map[string]string{"console": "网关主机控制台", "qiao-admin": "签发端（qiao-admin）", "-": "未登录"}
+
+// opRow 是一条操作记录在页面上的样子：动作、角色、操作者都换成读得懂的文字。
+type opRow struct {
+	auth.Op
+	Who, RoleText, ActionText, ResultText, Class string
+}
+
+func newOpRow(o auth.Op) opRow {
+	x := opRow{Op: o, Who: o.Actor, RoleText: auth.RoleText[auth.Role(o.Role)], ActionText: actionText[o.Action], ResultText: "失败", Class: "warn"}
+	if t := actorText[o.Actor]; t != "" {
+		x.Who = t
+	}
+	if x.RoleText == "" {
+		x.RoleText = o.Role
+	}
+	if x.ActionText == "" {
+		x.ActionText = o.Action
+	}
+	switch o.Result {
+	case "ok":
+		x.ResultText, x.Class = "成功", "ok"
+	case "denied":
+		x.ResultText, x.Class = "被拒绝", "bad"
+	}
+	return x
+}
+
+// conflictDetail 把一次草稿冲突写成一句话，记进操作记录。
+func conflictDetail(page, now gwsync.Head) string {
+	switch {
+	case now.Version != page.Version:
+		return fmt.Sprintf("没有保存：打开页面时策略是版本 %d，提交时已是版本 %d", page.Version, now.Version)
+	case now.DraftID != 0:
+		return fmt.Sprintf("没有保存：打开页面之后，别人先提交了草稿 %d", now.DraftID)
+	}
+	return "没有保存：打开页面之后，待签署的草稿已经变了"
 }
 
 func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
@@ -484,32 +531,16 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	only := r.URL.Query().Get("result")
-	type row struct {
-		auth.Op
-		ActionText, Class string
-	}
-	rows := make([]row, 0, len(ops))
+	rows := make([]opRow, 0, len(ops))
 	for _, o := range ops {
 		if only != "" && o.Result != only {
 			continue
 		}
-		x := row{Op: o, ActionText: actionText[o.Action]}
-		if x.ActionText == "" {
-			x.ActionText = o.Action
-		}
-		switch o.Result {
-		case "ok":
-			x.Class = "ok"
-		case "denied":
-			x.Class = "bad"
-		default:
-			x.Class = "warn"
-		}
-		rows = append(rows, x)
+		rows = append(rows, newOpRow(o))
 	}
 	s.render(w, http.StatusOK, "audit", struct {
 		page
-		Rows []row
+		Rows []opRow
 		Only string
 	}{s.base(r, "审计", se, ""), rows, only})
 }

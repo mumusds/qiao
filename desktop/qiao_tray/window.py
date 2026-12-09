@@ -48,6 +48,33 @@ def box(vertical=False, spacing=8, margin=0, *classes):
     return w
 
 
+def on_key(widget, handler):
+    """给窗口挂键盘快捷键。handler(keyval, ctrl) 返回 True 表示已处理。"""
+    ctl = Gtk.EventControllerKey()
+    ctl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    ctl.connect("key-pressed", lambda _c, keyval, _code, state: bool(handler(keyval, bool(state & Gdk.ModifierType.CONTROL_MASK))))
+    widget.add_controller(ctl)
+
+
+def clear(container):
+    while (child := container.get_first_child()) is not None:
+        container.remove(child)
+
+
+def scrolled(child):
+    w = Gtk.ScrolledWindow()
+    w.set_vexpand(True)
+    w.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    w.set_child(child)
+    return w
+
+
+def empty(text):
+    w = label(text, "dim", "small", "empty", wrap=True)
+    w.set_max_width_chars(40)
+    return w
+
+
 def button(text, handler, *classes):
     b = Gtk.Button(label=text)
     for c in classes:
@@ -62,7 +89,7 @@ class Column:
     def __init__(self, title, subtitle, key, on_action):
         self.key, self.filter, self.query = key, "all", ""
         self._on_action = on_action
-        self._rows, self._can_operate = [], False
+        self._rows, self._can_operate, self._has_peers = [], False, False
         self.widget = box(True, 0, 0, "panel")
         self.widget.set_hexpand(True)
         head = box(False, 8, 14)
@@ -99,8 +126,8 @@ class Column:
             self.filter = fkey
             self._render()
 
-    def update(self, rows, can_operate):
-        self._rows, self._can_operate = rows or [], can_operate
+    def update(self, rows, can_operate, has_peers=False):
+        self._rows, self._can_operate, self._has_peers = rows or [], can_operate, has_peers
         self._render()
 
     def set_query(self, text):
@@ -115,7 +142,7 @@ class Column:
             self._list.remove(child)
         shown = [r for r in model.search(self._rows, self.query) if model.match(self.filter, r)]
         if not shown:
-            self._list.append(label("这里没有内容。" if not self.query else "没有符合“%s”的行。" % self.query, "dim", "small"))
+            self._list.append(empty(model.empty_text(self.key, self.filter, self.query, self._has_peers, self._can_operate)))
             return
         for r in shown:
             self._list.append(self._row(r))
@@ -135,9 +162,10 @@ class Column:
         if v["actions"]:
             acts = box(False, 6, 0)
             for akey, text in v["actions"]:
-                b = button(text, lambda akey=akey, r=r: self._on_action(akey, r), *(["danger"] if akey in ("withdraw", "cancel") else []))
+                b = button(text, lambda akey=akey, r=r: self._on_action(akey, r),
+                           *(["danger"] if akey in ("withdraw", "cancel") else ["primary"] if akey == "review" else ["quiet"] if akey == "detail" else []))
                 # 查看卡片不改变任何状态，只读账户也可以打开。
-                if akey != "review" and not self._can_operate:
+                if akey not in ("review", "detail") and not self._can_operate:
                     b.set_sensitive(False)
                     b.set_tooltip_text("当前账户只能查看：操作需属于 qiao-operator 组")
                 acts.append(b)
@@ -146,60 +174,142 @@ class Column:
 
 
 class MainWindow(Gtk.ApplicationWindow):
-    def __init__(self, app, on_action, on_request):
+    """管理窗：访问（两栏）、设备（本机身份与各设备的路径）、事件（收件箱）。
+
+    快捷键：Ctrl+F 查找，Ctrl+N 申请访问，Ctrl+1/2/3 切换页签，F5 刷新，Esc 清空查找或关闭提示。
+    """
+
+    VIEWS = [("grants", "访问"), ("devices", "设备"), ("events", "事件")]
+
+    def __init__(self, app, on_action, on_request, on_refresh=None, on_open=None):
         super().__init__(application=app, title="qiao")
         self.add_css_class("qiao")
-        self.set_default_size(980, 640)
-        self._on_request = on_request
+        self.set_default_size(1020, 680)
+        self._on_request, self._on_refresh, self._on_open = on_request, on_refresh, on_open
+        self._status, self._events, self._hide = None, [], 0
         bar = Gtk.HeaderBar()
         self._who = label("qiao", "title")
         self._conn = label("", "chip")
         left = box(False, 10, 0)
         left.append(self._who)
         left.append(self._conn)
-        bar.set_title_widget(Gtk.Label(label=""))
         bar.pack_start(left)
+        tabs = box(False, 2, 0, "tabs")
+        self._tabs = {}
+        group = None
+        for key, text in self.VIEWS:
+            b = Gtk.ToggleButton(label=text)
+            b.add_css_class("flat")
+            if group is None:
+                group = b
+                b.set_active(True)
+            else:
+                b.set_group(group)
+            b.connect("toggled", self._tabbed, key)
+            self._tabs[key] = b
+            tabs.append(b)
+        bar.set_title_widget(tabs)
         self._request = button("申请访问…", on_request, "primary")
         bar.pack_end(self._request)
         self._search = Gtk.SearchEntry()
-        self._search.set_placeholder_text("按名称、地址、端口或指纹查找")
+        self._search.set_placeholder_text("查找名称、地址、端口或指纹（Ctrl+F）")
+        self._search.set_width_chars(26)
         self._search.connect("search-changed", self._searched)
         bar.pack_end(self._search)
         self.set_titlebar(bar)
 
         root = box(True, 0, 0)
         self._banner = label("", "banner", wrap=True)
+        self._banner.set_max_width_chars(90)
         self._banner.set_margin_top(12)
         self._banner.set_margin_start(16)
         self._banner.set_margin_end(16)
         self._banner.set_visible(False)
         root.append(self._banner)
+        self._stack = Gtk.Stack()
+        self._stack.set_vexpand(True)
         cols = box(False, 14, 16)
-        cols.set_vexpand(True)
         cols.set_homogeneous(True)
-        self.out = Column("我访问别人", "出站", "outbound", on_action)
+        self.out = Column("我访问别人", "出站 · 等对方同意", "outbound", on_action)
         self.inn = Column("别人访问我", "入站 · 需要我同意", "inbound", on_action)
         cols.append(self.out.widget)
         cols.append(self.inn.widget)
-        root.append(cols)
+        self._stack.add_named(cols, "grants")
+        self._devices = box(True, 12, 16)
+        self._stack.add_named(scrolled(self._devices), "devices")
+        self._inbox = box(True, 0, 16)
+        self._stack.add_named(scrolled(self._inbox), "events")
+        root.append(self._stack)
         self._foot = box(False, 18, 0, "foot")
         root.append(self._foot)
         self.set_child(root)
+        on_key(self, self._key)
+
+    # ---- 键盘 ----
+
+    def _key(self, keyval, ctrl):
+        if ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F):
+            self._search.grab_focus()
+            return True
+        if ctrl and keyval in (Gdk.KEY_n, Gdk.KEY_N):
+            if self._request.get_sensitive():
+                self._on_request()
+            return True
+        if ctrl and keyval in (Gdk.KEY_1, Gdk.KEY_2, Gdk.KEY_3):
+            self.show_view(self.VIEWS[keyval - Gdk.KEY_1][0])
+            return True
+        if keyval == Gdk.KEY_F5:
+            if self._on_refresh:
+                self._on_refresh()
+            return True
+        if keyval == Gdk.KEY_Escape:
+            if self._search.get_text():
+                self._search.set_text("")
+                return True
+            if self._banner.get_visible():
+                self.message("")
+                return True
+        return False
+
+    def _tabbed(self, b, key):
+        if b.get_active():
+            self._stack.set_visible_child_name(key)
+            self.set_focus(b)  # 焦点留在页签上：不让页面里第一段可复制的指纹显示成选中
+
+    def show_view(self, key):
+        self._tabs[key].set_active(True)
+
+    @property
+    def view(self):
+        return self._stack.get_visible_child_name()
 
     def _searched(self, entry):
         for col in (self.out, self.inn):
             col.set_query(entry.get_text())
+        self._render_devices()
 
     def show_filter(self, column, flt):
+        self.show_view("grants")
         col = self.inn if column == "inbound" else self.out
         col._buttons[flt].set_active(True)
 
-    def message(self, text):
-        """窗口内的提示条：操作失败的原因显示在这里，不弹模态框。"""
+    def message(self, text, tone="bad"):
+        """窗口内的提示条：操作结果显示在这里，不弹模态框。成功的提示几秒后自己消失，失败的留着直到下一次操作。"""
+        self._hide += 1
         self._banner.set_label(text or "")
         self._banner.set_visible(bool(text))
+        for c in ("ok", "warn"):
+            self._banner.remove_css_class(c)
+        if tone in ("ok", "warn"):
+            self._banner.add_css_class(tone)
+        if text and tone == "ok":
+            token = self._hide
+            GLib.timeout_add(5000, lambda: (self.message("") if token == self._hide else None, False)[1])
+
+    # ---- 内容 ----
 
     def update(self, status, error=None):
+        self._status = status
         state, _tip = model.tray_state(status, error)
         self._conn.set_label(model.TRAY_TEXT[state])
         for c in ("ok", "warn", "bad"):
@@ -207,7 +317,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._conn.add_css_class({model.TRAY_OK: "ok", model.TRAY_DOWN: "bad"}.get(state, "warn"))
         can = bool(status) and status.get("caller") == "operate"
         self._request.set_sensitive(can)
-        self._request.set_tooltip_text(None if can else "当前账户只能查看：操作需属于 qiao-operator 组")
+        self._request.set_tooltip_text("选择设备与端口，向对方申请（Ctrl+N）" if can else "当前账户只能查看：操作需属于 qiao-operator 组")
         if status is None:
             self._who.set_label("qiao")
             self.message(error or "连不上本机服务 qiaod：服务没有运行时，本机不放行任何访问。")
@@ -216,10 +326,14 @@ class MainWindow(Gtk.ApplicationWindow):
         else:
             me = status.get("self", {})
             self._who.set_label("%s · %s" % (model.name_of(me.get("name"), "", me.get("device_id")), me.get("ip", "")))
-            self.out.update(status.get("outbound"), can)
-            self.inn.update(status.get("inbound"), can)
-        while (child := self._foot.get_first_child()) is not None:
-            self._foot.remove(child)
+            has_peers = any(p.get("related") for p in status.get("peers") or [])
+            self.out.update(status.get("outbound"), can, has_peers)
+            self.inn.update(status.get("inbound"), can, has_peers)
+        n = (status or {}).get("pending_in", 0)
+        self._tabs["grants"].set_label("访问 · 待我处理 %d" % n if n else "访问")
+        self._render_devices()
+        self._render_events()
+        clear(self._foot)
         for name, value, tone, src in model.footer(status):
             item = box(False, 6, 0)
             item.append(label(name, "dim", "small"))
@@ -233,18 +347,134 @@ class MainWindow(Gtk.ApplicationWindow):
             self._foot.append(spacer)
             self._foot.append(label("成员目录另有 %d 台（没有规则，不能申请）" % n if n else "只显示与本机有规则的设备", "dim", "small"))
 
+    def set_events(self, events):
+        self._events = events or []
+        self._render_events()
+
+    def _render_devices(self):
+        clear(self._devices)
+        if self._status is None:
+            self._devices.append(empty("连不上本机服务，看不到设备信息。"))
+            return
+        d = model.devices(self._status)
+        me = d["self"]
+        blk = box(True, 6, 0, "panel", "pad")
+        head = box(False, 10, 0)
+        head.append(label("本机", "dim", "small"))
+        head.append(label(me["name"], "title"))
+        head.append(label(me["ip"], "mono", "dim"))
+        blk.append(head)
+        for name, value in (("身份指纹", me["fingerprint"]), ("证书指纹", me["cert_fingerprint"])):
+            line = box(False, 10, 0)
+            k = label(name, "dim", "small")
+            k.set_valign(Gtk.Align.START)
+            line.append(k)
+            line.append(label(value or "—", "fp", wrap=True, selectable=True))
+            blk.append(line)
+        blk.append(label("别人核对你的设备时看身份指纹：它不随续证改变；证书指纹每次续证都会变。名称可以改，不是身份。", "small", "dim", wrap=True))
+        self._devices.append(blk)
+        peers = model.search_devices(d["peers"], self._search.get_text())
+        panel = box(True, 0, 0, "panel")
+        head = box(False, 8, 14)
+        head.append(label("本机看得到的设备", "title"))
+        head.append(label("%d 台" % len(peers), "dim", "small"))
+        panel.append(head)
+        lst = Gtk.ListBox()
+        lst.set_selection_mode(Gtk.SelectionMode.NONE)
+        if not peers:
+            lst.append(empty("没有符合“%s”的设备。" % self._search.get_text() if self._search.get_text() else "还没有与本机相关的设备。中央策略里有规则之后，它们会出现在这里。"))
+        for x in peers:
+            row = box(True, 4, 0)
+            top = box(False, 8, 0)
+            top.append(label(x["name"], "title"))
+            top.append(label(x["ip"], "mono", "dim"))
+            row.append(top)
+            line = box(False, 8, 0)
+            line.append(label(x["path"], "small", x["path_tone"]))
+            line.append(label(x["path_source"], "src"))
+            if x["related"]:
+                line.append(label(x["online"], "small", x["online_tone"]))
+                line.append(label(x["online_source"], "src"))
+            row.append(line)
+            row.append(label(x["fingerprint"], "fp", "dim", wrap=True, selectable=True))
+            lst.append(row)
+        panel.append(lst)
+        self._devices.append(panel)
+
+    def _render_events(self):
+        clear(self._inbox)
+        rows = model.inbox(self._events, self._status)
+        n = sum(1 for x in rows if not x["resolved"] and x["kind"] != "ipc_denied")
+        self._tabs["events"].set_label("事件 · %d" % n if n else "事件")
+        panel = box(True, 0, 0, "panel")
+        head = box(False, 8, 14)
+        head.append(label("事件", "title"))
+        head.append(label("新的申请、规则未生效、证明异常、同步失败、持续断线、越权尝试", "dim", "small"))
+        head.append(label("本机记录", "src"))
+        panel.append(head)
+        lst = Gtk.ListBox()
+        lst.set_selection_mode(Gtk.SelectionMode.NONE)
+        if not rows:
+            lst.append(empty("没有事件。出现需要你知道的情况时，这里会留下记录，托盘也会提示。"))
+        for x in rows:
+            row = box(False, 10, 0)
+            t = label(x["time"], "mono", "dim")
+            t.set_valign(Gtk.Align.START)
+            row.append(t)
+            body = box(True, 2, 0)
+            body.set_hexpand(True)
+            top = box(False, 8, 0)
+            top.append(label(x["title"], "title"))
+            top.append(label(x["state"], "chip", x["tone"]))
+            body.append(top)
+            if x["detail"]:
+                body.append(label(x["detail"], "small", "dim", wrap=True))
+            row.append(body)
+            if x["open"] and self._on_open:
+                b = button("查看并处理", lambda rid=x["open"]: self._on_open(rid), "primary")
+                b.set_valign(Gtk.Align.CENTER)
+                row.append(b)
+            lst.append(row)
+        panel.append(lst)
+        self._inbox.append(panel)
+
+
+class ConfirmWindow(Gtk.Window):
+    """放弃已有的东西之前问一句。默认焦点在“取消”上；Esc 关闭。"""
+
+    def __init__(self, parent, title, body, action, on_yes):
+        super().__init__(title=title, transient_for=parent, modal=True)
+        self.add_css_class("qiao")
+        self.set_default_size(420, -1)
+        self.set_resizable(False)
+        root = box(True, 12, 20)
+        root.append(label(title, "big"))
+        root.append(label(body, "small", "dim", wrap=True))
+        acts = box(False, 8, 0)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        acts.append(spacer)
+        cancel = button("取消", self.close)
+        acts.append(cancel)
+        acts.append(button(action, lambda: (self.close(), on_yes()), "danger"))
+        root.append(acts)
+        self.set_child(root)
+        self.set_focus(cancel)
+        on_key(self, lambda keyval, _ctrl: keyval == Gdk.KEY_Escape and (self.close() or True))
+
 
 class CardWindow(Gtk.Window):
     """批准卡片（UX-02）。批准针对的是打开卡片时那一份申请：修订号与摘要随操作一起送出。"""
 
     def __init__(self, parent, status, row, on_decide):
-        super().__init__(title="访问申请", transient_for=parent, modal=True)
+        c = model.card(status, row)
+        super().__init__(title=c["title"], transient_for=parent, modal=True)
         self.add_css_class("qiao")
         self.set_default_size(520, -1)
         self.set_resizable(False)
         self._row, self._on_decide = row, on_decide
         can_operate = status.get("caller") == "operate"
-        c = model.card(status, row)
+        on_key(self, lambda keyval, _ctrl: keyval == Gdk.KEY_Escape and (self.close() or True))
         root = box(True, 12, 20)
         head = box(False, 8, 0)
         head.append(label(c["title"], "dim", "small"))
@@ -351,17 +581,24 @@ class RequestWindow(Gtk.Window):
         root = box(True, 10, 20)
         root.append(label("申请访问另一台设备的端口", "big"))
         root.append(label("对方的所有者在自己的设备上同意后才会放行。", "small", "dim", wrap=True))
+        if not self._peers:
+            root.append(label("中央策略里还没有与本机相关的规则，所以没有可申请的设备。规则由管理员在后台网站提出、签署后生效。", "small", "warn", wrap=True))
         root.append(label("设备", "small", "dim"))
         self._peer = Gtk.DropDown.new_from_strings(["%s · %s" % (model.name_of(p.get("name"), "", p.get("device_id")), p.get("ip", "")) for p in self._peers] or ["没有可申请的设备"])
         root.append(self._peer)
-        self._fp = label("", "fp", wrap=True, selectable=True)
+        self._fp = label("", "fp", "dim", wrap=True, selectable=True)
         root.append(self._fp)
+        root.append(label("按指纹确认这是你要访问的那台设备；名称可以改。", "small", "dim", wrap=True))
         self._peer.connect("notify::selected", lambda *_: self._show_fp())
         line = box(False, 8, 0)
         self._proto = Gtk.DropDown.new_from_strings(["tcp", "udp"])
         self._port = Gtk.Entry()
         self._port.set_placeholder_text("端口，例如 22")
         self._port.set_hexpand(True)
+        self._port.set_max_length(5)
+        self._port.set_input_purpose(Gtk.InputPurpose.DIGITS)
+        self._port.connect("activate", lambda *_: self._submit(False))
+        self._port.connect("changed", lambda *_: self._err.set_label(""))
         line.append(self._proto)
         line.append(self._port)
         root.append(label("协议与端口", "small", "dim"))
@@ -386,6 +623,9 @@ class RequestWindow(Gtk.Window):
         root.append(acts)
         self.set_child(root)
         self._show_fp()
+        if self._peers:
+            self.set_focus(self._port)
+        on_key(self, lambda keyval, _ctrl: keyval == Gdk.KEY_Escape and (self.close() or True))
 
     def _show_fp(self):
         i = self._peer.get_selected()

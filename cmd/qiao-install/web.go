@@ -87,7 +87,7 @@ func installWeb(ctx context.Context, dir string, cfg *conf.Config, db *store.DB,
 		case err != nil:
 			return nil, err
 		default:
-			svc.Log(ctx, auth.Op{Actor: "console", Action: "account.add", Object: a.Email + " admin", Result: "ok", Detail: "安装器", Source: "local"})
+			svc.Log(ctx, auth.Op{Actor: "console", Action: "account.add", Object: a.Email + "（" + auth.RoleText[auth.RoleAdmin] + "）", Result: "ok", Detail: "安装器", Source: "local"})
 		}
 	}
 	accts, err := svc.Accounts(ctx)

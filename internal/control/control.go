@@ -154,11 +154,31 @@ type DraftFile struct {
 	Rules []DraftRule `json:"rules"`
 }
 
+// DurationText 把时长写成“8 小时”“1 小时 30 分钟”这样的中文；界面与差异文字都用它，
+// 不直接显示 Go 的 8h0m0s。
+func DurationText(d time.Duration) string {
+	if d <= 0 {
+		return "0 秒"
+	}
+	d = d.Round(time.Second)
+	var parts []string
+	if h := int(d / time.Hour); h > 0 {
+		parts = append(parts, fmt.Sprintf("%d 小时", h))
+	}
+	if m := int(d % time.Hour / time.Minute); m > 0 {
+		parts = append(parts, fmt.Sprintf("%d 分钟", m))
+	}
+	if s := int(d % time.Minute / time.Second); s > 0 {
+		parts = append(parts, fmt.Sprintf("%d 秒", s))
+	}
+	return strings.Join(parts, " ")
+}
+
 // RuleLine 把一条规则写成一行文字。网站、管理端比较差异时都用这同一种写法。
 func RuleLine(src, dst, proto string, port int, maxSeconds uint64) string {
 	max := "不限时长"
 	if maxSeconds > 0 {
-		max = "单次最长 " + (time.Duration(maxSeconds) * time.Second).String()
+		max = "单次最长 " + DurationText(time.Duration(maxSeconds)*time.Second)
 	}
 	return fmt.Sprintf("%s → %s  %s/%d  %s", src, dst, proto, port, max)
 }

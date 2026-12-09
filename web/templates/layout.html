@@ -13,7 +13,7 @@
 {{if .Sess}}<div class="app">
 <aside class="side">
 <div class="brand-row">{{template "logo"}}<span class="site">{{.Site}}</span></div>
-<nav>{{range .Nav}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>
+<nav>{{range .Nav}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="page"{{end}}>{{.Text}}{{if .Badge}}<span class="badge" title="{{.BadgeText}} {{.Badge}}"><span class="sr">{{.BadgeText}}</span>{{.Badge}}</span>{{end}}</a>{{end}}</nav>
 <div class="who"><span>{{.Sess.Email}}</span><span class="role">{{.RoleText}}</span>
 <form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" type="submit">退出</button></form></div>
 </aside>

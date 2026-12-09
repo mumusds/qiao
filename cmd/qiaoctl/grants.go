@@ -384,6 +384,19 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		return nil
 	}
+	// do 执行一次操作；在终端上成功后多说一句“接下来会发生什么”。管道与 --json 的输出不变。
+	do := func(op ipc.Op) error {
+		res, err := c.Do(ctx, op)
+		if err := done(res, err); err != nil {
+			return err
+		}
+		if sty := cli.StyleFor(os.Stdout); sty.On && !*asJSON {
+			if h := nextStep(op.Kind, res.RequestID); h != "" {
+				fmt.Println(sty.Dim("→ " + h))
+			}
+		}
+		return nil
+	}
 	need := func() error {
 		if *id == "" {
 			return usageErr("需要 --id")
@@ -394,17 +407,17 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 	case "request", "out":
 		switch {
 		case *subm != "":
-			return done(c.Do(ctx, ipc.Op{Kind: ipc.OpSubmit, ID: *subm}))
+			return do(ipc.Op{Kind: ipc.OpSubmit, ID: *subm})
 		case *cancel != "":
-			return done(c.Do(ctx, ipc.Op{Kind: ipc.OpCancel, ID: *cancel}))
+			return do(ipc.Op{Kind: ipc.OpCancel, ID: *cancel})
 		case *edit != "":
-			return done(c.Do(ctx, ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: *proto, Port: *port, Seconds: seconds}))
+			return do(ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: *proto, Port: *port, Seconds: seconds})
 		case *to != "":
 			kind := ipc.OpRequest
 			if *draft {
 				kind = ipc.OpDraft
 			}
-			return done(c.Do(ctx, ipc.Op{Kind: kind, Peer: *to, Proto: *proto, Port: *port, Seconds: seconds}))
+			return do(ipc.Op{Kind: kind, Peer: *to, Proto: *proto, Port: *port, Seconds: seconds})
 		}
 		st, err := c.Status(ctx)
 		if err != nil {
@@ -518,7 +531,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 				return errors.New("未批准")
 			}
 		}
-		return done(c.Do(ctx, ipc.Op{Kind: ipc.OpApprove, ID: *id, Seconds: seconds, ExpectRevision: r.Revision, ExpectDigest: r.Digest}))
+		return do(ipc.Op{Kind: ipc.OpApprove, ID: *id, Seconds: seconds, ExpectRevision: r.Revision, ExpectDigest: r.Digest})
 	case "deny", "withdraw":
 		if err := need(); err != nil {
 			return err
@@ -542,12 +555,18 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err == nil && *del {
 			_, err = c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: "in"})
 		}
-		return done(res, err)
+		if err := done(res, err); err != nil {
+			return err
+		}
+		if sty := cli.StyleFor(os.Stdout); sty.On && !*asJSON {
+			fmt.Println(sty.Dim("→ " + nextStep(cmd, *id)))
+		}
+		return nil
 	case "delete":
 		if err := need(); err != nil {
 			return err
 		}
-		return done(c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: *direction}))
+		return do(ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: *direction})
 	case "check":
 		if err := need(); err != nil {
 			return err
@@ -580,8 +599,10 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			}
 			for _, e := range evs {
 				after = max(after, e.Seq)
-				if *asJSON {
+				if sty := cli.StyleFor(os.Stdout); *asJSON {
 					json.NewEncoder(os.Stdout).Encode(e)
+				} else if sty.On {
+					eventTTY(os.Stdout, sty, e, time.Now())
 				} else {
 					fmt.Println(eventText(e))
 				}
@@ -589,6 +610,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			if !*follow {
 				if len(evs) == 0 {
 					fmt.Println("没有事件。")
+				} else if sty := cli.StyleFor(os.Stdout); sty.On && !*asJSON {
+					fmt.Println(sty.Dim("持续查看新事件：qiaoctl events --follow"))
 				}
 				return nil
 			}

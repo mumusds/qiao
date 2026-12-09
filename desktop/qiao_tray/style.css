@@ -33,3 +33,11 @@ window.qiao { background: #0a0e14; color: #e7edf5; }
 .qiao .banner { background: #2a1a17; border: 1px solid #5a2c25; border-radius: 10px; padding: 8px 12px; color: #ff9282; }
 .qiao .foot { border-top: 1px solid #1e2835; padding: 8px 16px; }
 .qiao .block { background: #0a0e14; border: 1px solid #1e2835; border-radius: 10px; padding: 10px 12px; }
+.qiao .banner.ok { background: #0f1c17; border-color: #1e4534; color: #5be3a4; }
+.qiao .banner.warn { background: #1d1810; border-color: #4a3a1c; color: #f5be6b; }
+.qiao .empty { padding: 22px 8px; }
+.qiao button.quiet { background: transparent; border-color: transparent; color: #93a1b5; }
+.qiao button.quiet:hover { color: #e7edf5; border-color: #2a3647; }
+.qiao .tabs button.flat { padding: 4px 14px; font-weight: 600; }
+.qiao .fp.dim { color: #93a1b5; }
+.qiao .pad { padding: 14px 16px; }

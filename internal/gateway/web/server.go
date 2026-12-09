@@ -109,14 +109,8 @@ var funcs = template.FuncMap{
 		}
 		return time.Unix(unix, 0).Format("2006-01-02 15:04:05")
 	},
-	"dur": func(sec uint64) string { return "最长 " + (time.Duration(sec) * time.Second).String() },
+	"dur": func(sec uint64) string { return "最长 " + control.DurationText(time.Duration(sec)*time.Second) },
 	"add": func(a, b int) int { return a + b },
-	"short": func(fp string) string {
-		if len(fp) > 16 {
-			return fp[:16] + "…"
-		}
-		return fp
-	},
 }
 
 // ServeHTTP 加上安全响应头后分发。
@@ -231,6 +225,8 @@ func (s *Server) pad(start time.Time) {
 type navItem struct {
 	Href, Text string
 	On         bool
+	Badge      int         // 这一页上等人处理的事项数；0 不显示
+	BadgeText  string      // 角标的含义，给读屏软件与悬停提示
 	roles      []auth.Role // 空：所有角色可见
 }
 
@@ -258,6 +254,17 @@ func (s *Server) base(r *http.Request, title string, se *auth.Session, csrf stri
 				continue
 			}
 			n.On = r.URL.Path == n.Href || (len(r.URL.Path) > len(n.Href) && r.URL.Path[:len(n.Href)+1] == n.Href+"/")
+			// 角标只是提示“这一页有事等人处理”，取不到就不显示，不影响页面。
+			switch n.Href {
+			case "/devices":
+				if es, err := s.cfg.Enroll.Pending(r.Context()); err == nil {
+					n.Badge, n.BadgeText = len(es), "待审批的入网申请"
+				}
+			case "/policy":
+				if ds, err := s.cfg.Net.Drafts(r.Context(), true, 200); err == nil {
+					n.Badge, n.BadgeText = len(ds), "待签署的策略草稿"
+				}
+			}
 			p.Nav = append(p.Nav, n)
 		}
 	}

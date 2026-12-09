@@ -125,6 +125,10 @@ func main() {
 			json.NewEncoder(os.Stdout).Encode(st)
 			return
 		}
+		if sty := cli.StyleFor(os.Stdout); sty.On {
+			peersTTY(os.Stdout, sty, st, time.Now())
+			return
+		}
 		fmt.Printf("本机：%s　指纹 %s\n", nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID), core.ShortFingerprint(st.Self.Fingerprint))
 		fmt.Printf("网关隧道：%s（本机观察）　策略版本：%d\n", map[string]string{"connected": "已连接", "unreachable": "不通"}[st.Gateway], st.PolicyVersion)
 		for _, p := range st.Peers {

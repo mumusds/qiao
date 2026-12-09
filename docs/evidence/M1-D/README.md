@@ -31,7 +31,7 @@
 | `test/integration/m1d/local_lab.sh` | [`lab/local_lab.txt`](lab/local_lab.txt) | 60 | T20 只用 CLI 全程；T24 / T14 业务账户与只读账户被拒并留痕；T22 并发与过期卡片；T23 / T27 许可、路径、服务可用性分别显示；X05；对外暴露诊断 |
 | `test/integration/m1d/web_lab.sh` | [`lab/web_lab.txt`](lab/web_lab.txt) | 62 | T16 邮件登录；WEB-01～04：SMTP 故障分类、统一响应、CSRF、TOTP 开启与重放、恢复码、注销、停用即时生效；邮件故障不影响组网 |
 | `test/integration/m1d/site_lab.sh` | [`lab/site_lab.txt`](lab/site_lab.txt) | 56 | T19 设备页；GW-03 / X03 三态与草稿冲突；T14 网站不能签署；成员目录与在线状态；入网限速；无头浏览器检查 |
-| `test/integration/m1d/tray_lab.sh` | [`lab/tray_lab.txt`](lab/tray_lab.txt) | 34，另有界面冒烟 27 项 | 托盘与 `qiaoctl` 同一份状态；T21 锁屏气泡脱敏；UX-02 卡片指纹与真实身份逐字相同；权限由 `qiaod` 判定；T22 旧卡片被拒；立即阻断；`--ui`；终端排版；界面冒烟 |
+| `test/integration/m1d/tray_lab.sh` | [`lab/tray_lab.txt`](lab/tray_lab.txt) | 34，另有界面冒烟 49 项 | 托盘与 `qiaoctl` 同一份状态；T21 锁屏气泡脱敏；UX-02 卡片指纹与真实身份逐字相同；权限由 `qiaod` 判定；T22 旧卡片被拒；立即阻断；`--ui`；终端排版；界面冒烟 |
 
 要点（都在上面的输出文件里逐项列出）：
 
@@ -41,11 +41,21 @@
 - **锁屏隐藏详情**（通过条件 2，逻辑层）：同一条事件，按锁屏生成的气泡只有“有待处理的组网事件”，不含对方名称、地址、端口、申请编号，也不带操作；判断不了是否锁屏时按已锁定处理。真实锁屏界面上的表现见第 5 节。
 - **网站不能代为同意**：没有批准、签署按钮；草稿只是意图，网站没有签名密钥；并发提交的两份草稿后签的一份因基于旧版本被标为过时并给出差异。
 - **浏览器检查**：7 个页面在无头 Chromium 里没有任何站外请求、没有脚本；400px 窄窗没有页面级横向溢出。截图在 [`lab/pages/`](lab/pages/)：每页三张——深色宽窗、深色窄窗（`-narrow`）、浅色对照（`-light`）。
-- **托盘界面冒烟**：在虚拟显示（xvfb + 独立会话总线）里用带 GTK 4 的系统 Python 建出管理窗、批准卡片（操作者与只读两种）、申请窗口、服务未运行状态并渲染成图，见 [`lab/tray/`](lab/tray/)（图中是示例数据）；经会话总线读回图标名、状态与菜单。
+- **托盘界面冒烟**：在虚拟显示（xvfb + 独立会话总线）里用带 GTK 4 的系统 Python 建出管理窗（访问、设备、事件三个页签与空状态）、批准卡片（操作者与只读两种）、只读详情卡、确认框、申请窗口、服务未运行状态并渲染成图，并检查快捷键、提示条与从事件打开申请，见 [`lab/tray/`](lab/tray/)（图中是示例数据）；经会话总线读回图标名、状态与菜单。
 
 ### 2.2 单元测试与静态检查
 
-`make all`（gofmt、`go vet`、全部 Go 单元测试、托盘单元测试、构建）、`make race`、`make docs-check`、`make upstream-check` 通过。本卡新增或扩充的测试：`internal/ipc`、`internal/gateway/auth`、`internal/gateway/mail`、`internal/gateway/web`、`internal/ratelimit`、`internal/doctor`、`internal/desktopui`、`cmd/qiaoctl`（终端排版）、`desktop/qiao_tray/tests`（17 项：托盘状态、筛选与查找、卡片、时长上限、批准带修订与摘要、收紧类操作不带、行上没有直达的批准、锁屏脱敏、接口错误码）。
+`make all`（gofmt、`go vet`、全部 Go 单元测试、托盘单元测试、构建）、`make race`、`make docs-check`、`make upstream-check` 通过。本卡新增或扩充的测试：`internal/ipc`、`internal/gateway/auth`、`internal/gateway/mail`、`internal/gateway/web`、`internal/ratelimit`、`internal/doctor`、`internal/desktopui`、`cmd/qiaoctl`（终端排版）、`desktop/qiao_tray/tests`（23 项：托盘状态、筛选与查找、卡片、时长上限、批准带修订与摘要、收紧类操作不带、行上没有直达的批准、锁屏脱敏、接口错误码、事件收件箱、设备页的来源标注、确认只用于放弃类操作、空状态文字）。
+
+### 2.4 界面审查与体验优化（完成后的一轮）
+
+按“界面与功能对齐、简洁、易用、细节”逐页看截图与代码后做的修改，全部只动表现层，没有改任何权限判定，也没有新增本机接口操作：
+
+- **网站**：时长写成“8 小时”（原来显示 `8h0m0s`；签署端 `qiao-admin` 的差异行同步变化）；审计与总览里的角色、动作、操作者写成中文，草稿冲突的记录改成一句话；导航加待办角标，总览加“最近的操作”；设备页查找框收成一行、设备编号不再截断、指纹在分组处折行；草稿编辑器默认折叠、出错时展开；账号页去掉与下拉重复的状态列、添加表单收成一行并标出“你”。
+- **托盘**：新增“设备”“事件”两个页签（此前本机指纹、各设备路径与事件只能用命令行看）；每行可开只读详情；操作成功有反馈；放弃类操作先确认；空状态有引导；快捷键。
+- **命令行**：`peers`、`events` 的终端排版与成功后的下一步提示；管道与 `--json` 输出不变（`local_lab.sh` 60 项照旧通过即为证）。
+
+复测：`site_lab.sh` 56、`web_lab.sh` 62、`tray_lab.sh` 34、`local_lab.sh` 60 项通过；`make all`、`make race`、`make docs-check` 通过。截图已更新。仍未做、留给后续的：策略的表单式编辑（仍是 JSON 文本框）、管理窗里改已批准的时长（本机接口没有这个操作）。
 
 ### 2.3 回归
 
@@ -83,6 +93,7 @@
 | 气泡的实际显示、点击“查看详情”进入卡片 | 没有通知服务；只验证了内容生成与发送失败不出错 |
 | 锁屏时气泡不露细节、锁屏状态判断（logind `LockedHint`、GNOME ScreenSaver） | 没有 logind 会话；只验证了脱敏逻辑与“问不到按已锁定” |
 | 托盘随图形会话启动、注销后停止、崩溃后重启；经 SSH 安装后下次登录出现托盘 | 没有 systemd 用户实例 |
+| 管理窗快捷键（Ctrl+F、Ctrl+N、Esc 等）在真实键盘与输入法下的表现 | 冒烟里是直接调用按键处理函数，没有经过真实的键盘事件与输入法 |
 | 管理窗与卡片在真实显示器上的观感：深色主题、中文字体回退、高分屏 | 虚拟显示用的是 cairo 软件渲染与容器里的字体 |
 | 网站在真实浏览器（Firefox、Chromium）里的字体回退与深浅色跟随系统 | 只用了无头 Chromium |
 | 真实 SMTP 服务器（STARTTLS、认证、退信）与真实收件 | 实验网里是本地模拟 SMTP |

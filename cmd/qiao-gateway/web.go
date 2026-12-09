@@ -290,7 +290,7 @@ func account(dir string, args []string) error {
 		if err != nil {
 			return err
 		}
-		note("account.add", a.Email+" "+string(a.Role))
+		note("account.add", a.Email+"（"+auth.RoleText[a.Role]+"）")
 		fmt.Printf("已添加 %s（%s）。\n", a.Email, auth.RoleText[a.Role])
 	case "list":
 		list, err := svc.Accounts(ctx)
@@ -324,7 +324,7 @@ func account(dir string, args []string) error {
 		if err := svc.SetAccount(ctx, a.ID, auth.Role(*role), a.Disabled); err != nil {
 			return err
 		}
-		note("account.role", a.Email+" "+*role)
+		note("account.role", a.Email+"（"+auth.RoleText[auth.Role(*role)]+"）")
 		fmt.Printf("%s 的角色改为 %s；它的现有会话已全部作废。\n", a.Email, auth.RoleText[auth.Role(*role)])
 	default:
 		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role> [选项]")
