@@ -32,7 +32,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, fixture.status())
         elif self.path.startswith("/v1/events"):
             _Handler.seen.append(self.path)
-            self._send(200, {"events": [{"seq": 8, "kind": "request_new", "subject": "req-5a1f"}]})
+            after = int(self.path.split("after=")[1].split("&")[0])
+            self._send(200, {"events": [{"seq": 8, "kind": "request_new", "subject": "req-5a1f"}] if after < 8 else []})
         else:
             self._send(404, {"code": "not_found", "message": "没有这个接口"})
 

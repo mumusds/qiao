@@ -61,11 +61,31 @@ class Tray:
         self._name = "org.kde.StatusNotifierItem-%d-1" % os.getpid()
         item = Gio.DBusNodeInfo.new_for_xml(_ITEM_XML).interfaces[0]
         menu = Gio.DBusNodeInfo.new_for_xml(_MENU_XML).interfaces[0]
-        self._bus.register_object(_ITEM_PATH, item, self._item_call, self._item_get, None)
-        self._bus.register_object(_MENU_PATH, menu, self._menu_call, self._menu_get, None)
-        Gio.bus_own_name_on_connection(self._bus, self._name, Gio.BusNameOwnerFlags.NONE, None, None)
+        self._ids = []
+        try:
+            self._ids.append(self._bus.register_object(_ITEM_PATH, item, self._item_call, self._item_get, None))
+            self._ids.append(self._bus.register_object(_MENU_PATH, menu, self._menu_call, self._menu_get, None))
+        except GLib.Error:
+            # 登记不上（总线异常、路径被占）就当没有托盘：应用照常运行，由管理窗承担全部功能。
+            self.close()
+            return
+        self._own = Gio.bus_own_name_on_connection(self._bus, self._name, Gio.BusNameOwnerFlags.NONE, None, None)
         # 宿主随时可能出现或消失（扩展被启用、桌面重启）：每次出现都重新登记。
-        Gio.bus_watch_name_on_connection(self._bus, _WATCHER, Gio.BusNameWatcherFlags.NONE, self._appeared, self._vanished)
+        self._watch = Gio.bus_watch_name_on_connection(self._bus, _WATCHER, Gio.BusNameWatcherFlags.NONE, self._appeared, self._vanished)
+
+    def close(self):
+        """撤下图标与菜单。"""
+        if self._bus is None:
+            return
+        for i in self._ids:
+            self._bus.unregister_object(i)
+        self._ids = []
+        for attr, undo in (("_watch", Gio.bus_unwatch_name), ("_own", Gio.bus_unown_name)):
+            if getattr(self, attr, None):
+                undo(getattr(self, attr))
+                setattr(self, attr, None)
+        self._bus = None
+        self.available = False
 
     def _appeared(self, *_):
         try:

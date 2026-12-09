@@ -166,6 +166,9 @@ def body(app):
     pump(100)
     check("点菜单项回到应用；说明行不可点", clicked == ["open"])
     check("这个环境没有托盘宿主：如实报告不可用", tr.available is False)
+    again = tray.Tray(clicked.append)
+    check("托盘登记不上（路径已被占用）时不抛错，退回没有托盘", again.available is False and again._bus is None)
+    tr.close()
     check("问不到锁屏状态时按已锁定处理", session.is_locked() is True)
     n = notify.Notifier(lambda *a: None)
     check("没有通知服务时发送失败但不抛错", n.show(model.notification({"kind": "request_new", "subject": "req-5a1f"}, st, True)) is False)
@@ -175,5 +178,64 @@ def body(app):
 app = Gtk.Application(application_id="io.qiao.TraySmoke", flags=Gio.ApplicationFlags.NON_UNIQUE)
 app.connect("activate", run)
 app.run([])
+
+
+def whole_app():
+    """整个应用对着一个假的本机服务跑几秒：轮询、更新窗口、执行一次操作、服务消失后的显示。"""
+    import tempfile
+    import threading
+
+    from qiao_tray import app as tray_app
+    from qiao_tray.tests import test_ipc
+
+    tmp = tempfile.TemporaryDirectory()
+    path = os.path.join(tmp.name, "qiaod.sock")
+    srv = test_ipc._Server(path, test_ipc._Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    test_ipc._Handler.seen.clear()
+    a = tray_app.App(path, show_window=True, use_tray=True)
+    a.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+    seen = {}
+
+    def step1():
+        seen["window"] = a._win is not None and "推理服务器" in " ".join(texts(a._win))
+        seen["tray"] = a._tray is not None and a._tray._state == model.TRAY_ATTENTION
+        a._decide("approve", a._status["inbound"][0], "1h")
+        return False
+
+    def step2():
+        ops = [x for x in test_ipc._Handler.seen if isinstance(x, dict)]
+        seen["ops"] = ops
+        seen["op"] = ops == [{"kind": "approve", "id": "req-5a1f", "seconds": 3600, "expect_revision": 2, "expect_digest": fixture.DIGEST}]
+        srv.shutdown()
+        srv.server_close()
+        os.unlink(path)
+        a._refresh()
+        return False
+
+    def step3():
+        seen["down"] = a._status is None and a._win is not None and "不放行" in " ".join(texts(a._win)) and a._tray._state == model.TRAY_DOWN
+        a.quit()
+        return False
+
+    GLib.timeout_add(1200, step1)
+    GLib.timeout_add(2000, step2)
+    GLib.timeout_add(3000, step3)
+    GLib.timeout_add(8000, lambda: (a.quit(), False)[1])
+    a.run([])
+    check("整个应用：启动后轮询到状态，窗口与托盘图标随之更新", seen.get("window") and seen.get("tray"))
+    check("整个应用：批准经工作线程发到本机服务，带修订与摘要", seen.get("op"))
+    if not seen.get("op"):
+        print("    实际发出：%r" % seen.get("ops"))
+    check("整个应用：服务消失后窗口与图标转为未连接", seen.get("down"))
+    tmp.cleanup()
+
+
+try:
+    whole_app()
+except Exception as e:  # noqa: BLE001
+    import traceback
+    traceback.print_exc()
+    failed.append("异常：%r" % e)
 print("未通过 %d 项" % len(failed) if failed else "全部通过")
 sys.exit(1 if failed else 0)

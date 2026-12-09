@@ -70,6 +70,8 @@ class App(Gtk.Application):
 
     def do_shutdown(self):
         self._stop.set()
+        if self._tray is not None:
+            self._tray.close()
         Gtk.Application.do_shutdown(self)
 
     # ---- 轮询（工作线程） ----
@@ -92,8 +94,10 @@ class App(Gtk.Application):
             except ipc.IPCError:
                 self._stop.wait(3)
                 continue
+            # 服务端的长轮询在没有事件时会等待；这里再留一个下限，应答异常地快时也不空转。
+            self._stop.wait(0.2)
             if events:
-                self._after = max(e.get("seq", 0) for e in events)
+                self._after = max([self._after] + [e.get("seq", 0) for e in events])
                 try:
                     status = self._client.status()
                 except ipc.IPCError:

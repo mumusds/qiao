@@ -9,12 +9,14 @@
 - `docs/reference/`：文档包 01～04 原文，是建议，不改动；有不同结论写 ADR
 - `docs/dev/07-里程碑与任务卡.md`：一轮只做一张卡
 - `docs/dev/09-安全开发要点.md`：写数据面、授权、持久化代码前必读
+- `docs/dev/12-界面设计规范.md`：改网站、托盘、命令行输出前必读
 
 ## 命令
 
 - `make all`：lint + test + build
 - `make race`：带竞争检测的测试
 - `make docs-check`：基线摘要与文档链接
+- `make tray-test`：托盘的单元测试（已并入 `make all`）；`make tray-gui-test`：虚拟显示里的界面冒烟，需 GTK 4、xvfb、dbus
 - `make upstream-check` / `upstream-test`：校验 `third_party/nebula` 与上游的关系 / 跑上游自带测试
 - `make lab-up` / `lab-down`：netns 五节点实验网（G、S、A、B、C），需 root；容器里先 `apt-get install -y iproute2 iputils-ping`
 
