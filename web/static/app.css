@@ -146,7 +146,12 @@ ul{padding-left:1.2rem;margin:.4rem 0}
 li{margin:.3rem 0}
 
 @media (max-width:760px){
-.side{flex-basis:100%;max-width:none;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border-right:0;border-bottom:1px solid var(--line)}
+/* 纵向排列：内容不满一屏时多余的高度留给正文，不把顶栏撑高 */
+.app,.gate{flex-direction:column;flex-wrap:nowrap}
+.side,.brand{flex:none}
+.content,.gate .content{flex:1 1 auto}
+.gate .content{justify-content:flex-start}
+.side{max-width:none;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 16px;border-right:0;border-bottom:1px solid var(--line)}
 .side nav{order:3;flex-basis:100%;flex-direction:row;flex-wrap:wrap;gap:4px}
 .side nav a{padding:6px 12px;min-height:36px}
 .badge{margin-left:2px}
@@ -159,5 +164,7 @@ footer{padding:12px 16px 24px}
 .brand .lead{font-size:1.5rem}
 .tablewrap{margin-left:-22px;margin-right:-22px}
 .tablewrap table{min-width:780px}
+/* 只有一行提示的空表不撑宽，提示文字换行 */
+.tablewrap table:has(td[colspan]){min-width:0}
 h1{font-size:1.5rem}
 }
