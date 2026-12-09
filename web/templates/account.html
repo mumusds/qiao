@@ -1,6 +1,7 @@
 {{define "account"}}{{template "head" .}}
 <main>
 <h1>账号安全</h1>
+<p class="sub">你自己的登录方式。</p>
 <div class="card">
 <h2>登录方式</h2>
 <p>邮箱 <b>{{.Sess.Email}}</b>，角色 {{.RoleText}}。每次登录都要邮件验证码。</p>

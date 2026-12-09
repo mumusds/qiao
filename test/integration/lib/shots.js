@@ -8,8 +8,9 @@ const { chromium } = require('playwright');
   const origin = new URL(base).origin;
   const browser = await chromium.launch();
   let bad = 0;
-  for (const [tag, width] of [['wide', 1280], ['narrow', 400]]) {
-    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height: 900 }, deviceScaleFactor: 2, locale: 'zh-CN' });
+  // 深色是设计的主配色；浅色跟随系统设置，各页也截一张宽窗对照。
+  for (const [tag, width, scheme] of [['wide', 1280, 'dark'], ['narrow', 400, 'dark'], ['light', 1280, 'light']]) {
+    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height: 900 }, deviceScaleFactor: 2, locale: 'zh-CN', colorScheme: scheme });
     if (session) await ctx.addCookies([{ name: '__Host-qiao_s', value: session, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
     const page = await ctx.newPage();
     for (const p of paths) {
@@ -22,9 +23,9 @@ const { chromium } = require('playwright');
       const scripts = await page.locator('script').count();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       if (tag === 'wide') console.log(`${p} ${resp.status()} requests=${seen.length} foreign=${foreign.length} scripts=${scripts}`);
-      else console.log(`${p} narrow overflow=${overflow}`);
+      else if (tag === 'narrow') console.log(`${p} narrow overflow=${overflow}`);
       if (foreign.length || scripts) { bad = 1; foreign.forEach((u) => console.log('  站外请求: ' + u)); }
-      const name = (p.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'root') + (tag === 'narrow' ? '-narrow' : '');
+      const name = (p.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'root') + (tag === 'wide' ? '' : '-' + tag);
       await page.screenshot({ path: `${out}/${name}.png`, fullPage: true });
     }
     await ctx.close();

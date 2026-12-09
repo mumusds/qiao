@@ -1,14 +1,15 @@
 {{define "devices"}}{{template "head" .}}
 <main>
 <h1>设备</h1>
+<p class="sub">已入网 {{.Total}} 台{{if .Q}} · 符合“{{.Q}}”的 {{len .Rows}} 台{{end}}</p>
 <form class="card search" method="get" action="/devices">
 <label for="q">按名称、组网地址或指纹开头查找</label>
-<div class="row tight"><input id="q" name="q" type="text" value="{{.Q}}" maxlength="100" autocomplete="off"><button type="submit">查找</button>{{if .Q}}<a href="/devices">清除</a>{{end}}</div>
+<div class="row tight"><input id="q" name="q" type="text" value="{{.Q}}" maxlength="100" autocomplete="off"><button class="plain" type="submit">查找</button>{{if .Q}}<a href="/devices">清除</a>{{end}}</div>
 </form>
 <div class="note">名称可以改，也可能重名；<b>身份指纹</b>才代表一台设备，续发证书不会改变它。<b>证书指纹</b>随每次续证变化。“最近同步”与在线状态是网关的记录（阈值 {{.StaleAfter}}），不是设备的声明。</div>
 <div class="card"><div class="tablewrap">
 <table>
-<thead><tr><th>名称</th><th>组网地址</th><th>身份指纹</th><th>证书指纹</th><th>证书到期</th><th>在线状态<br><span class="mute">网关记录</span></th></tr></thead>
+<thead><tr><th>名称</th><th>组网地址</th><th>身份指纹</th><th>证书指纹</th><th>证书到期</th><th>在线状态 <span class="src">网关记录</span></th></tr></thead>
 <tbody>
 {{range .Rows}}<tr>
 <td><b>{{.Name}}</b><br><span class="mute mono">{{short .DeviceID}}</span></td>

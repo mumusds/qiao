@@ -110,6 +110,7 @@ var funcs = template.FuncMap{
 		return time.Unix(unix, 0).Format("2006-01-02 15:04:05")
 	},
 	"dur": func(sec uint64) string { return "最长 " + (time.Duration(sec) * time.Second).String() },
+	"add": func(a, b int) int { return a + b },
 	"short": func(fp string) string {
 		if len(fp) > 16 {
 			return fp[:16] + "…"

@@ -1,9 +1,9 @@
 草稿 #1　待处理
-  提交人：op@corp.test　提交于 2026-12-09 04:04:26
+  提交人：admin@corp.test　提交于 2026-12-09 04:17:56
   基线：策略第 4 版（本地当前为第 4 版）
-  说明：B 要向 A 发 5353
+  说明：开发机要用 9001
   草稿的全部规则（2 条）：
     node-a → node-b  tcp/9000  单次最长 8h0m0s
-    node-b → node-a  udp/5353  不限时长
+    node-a → node-b  tcp/9001  单次最长 1h0m0s
   与本地当前策略相比：
-    + node-b → node-a  udp/5353  不限时长
+    + node-a → node-b  tcp/9001  单次最长 1h0m0s

@@ -1,6 +1,7 @@
 {{define "accounts"}}{{template "head" .}}
 <main>
 <h1>账号管理</h1>
+<p class="sub">谁能登录后台。三种角色都不能在网站上签署策略、批准入网或代人同意访问。</p>
 {{if .Flash}}<div class="note {{if .Err}}bad{{else}}ok{{end}}">{{.Flash}}</div>{{end}}
 <div class="card"><div class="tablewrap"><table>
 <thead><tr><th>邮箱</th><th>动态码</th><th>状态</th><th>角色与状态</th></tr></thead>

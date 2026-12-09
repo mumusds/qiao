@@ -1,6 +1,7 @@
 {{define "policy"}}{{template "head" .}}
 <main>
 <h1>访问策略</h1>
+<p class="sub">规则是访问上限；每台设备是否拿到并执行了它，分三列说明。</p>
 {{if .Submitted}}<div class="note ok">草稿 {{.Submitted}} 已提交。它还没有生效：需要持签名密钥的管理员运行 <code>qiao-admin policy sign --id {{.Submitted}}</code> 核对差异并签署。</div>{{end}}
 <div class="card">
 <h2>当前发布的策略{{if .Policy.Version}}：版本 {{.Policy.Version}}<span class="mute">（签署于 {{ts .Policy.IssuedAt}}）</span>{{end}}</h2>
@@ -20,7 +21,7 @@
 
 <h2>各设备的状态</h2>
 <div class="card"><div class="tablewrap"><table>
-<thead><tr><th>设备</th><th>已发布</th><th>已送达<br><span class="mute">网关记录</span></th><th>已生效<br><span class="mute">设备签名确认</span></th></tr></thead>
+<thead><tr><th>设备</th><th>已发布</th><th>已送达 <span class="src">网关记录</span></th><th>已生效 <span class="src">设备签名确认</span></th></tr></thead>
 <tbody>{{range .States}}<tr>
 <td><b>{{.Name}}</b><br><span class="mono mute">{{.IP}}</span></td>
 <td>{{if $.Policy.Version}}版本 {{$.Policy.Version}}{{else}}—{{end}}</td>
