@@ -1,7 +1,7 @@
 {
   "ok": false,
   "phase": "enrolled",
-  "network_id": "net-a4087aa18b634e8a",
+  "network_id": "net-d3983bcb490d6af1",
   "name": "node-b",
   "virtual_ip": "10.77.0.3",
   "overlay": "10.77.0.0/24",
@@ -46,7 +46,7 @@
     {
       "id": "data-path",
       "status": "pass",
-      "detail": "到网关隧道的会话正常。对端 2 个：直连 2，经自有网关中继 0，无可用路径 0"
+      "detail": "到网关隧道的会话正常。有规则的对端 2 个：直连 2，经自有网关中继 0，无可用路径 0"
     },
     {
       "id": "state-proof",

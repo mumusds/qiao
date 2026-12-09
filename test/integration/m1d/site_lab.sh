@@ -118,7 +118,8 @@ r="$(post ro /account /policy/drafts/1/withdraw)"
 [ "${r%% *}" = 403 ] && ok "只读审计员撤回草稿被拒（403）" || bad "只读审计员撤回：$r"
 [ "$(where ro /accounts | cut -d' ' -f1)" = 403 ] && [ "$(where op /accounts | cut -d' ' -f1)" = 403 ] && [ "$(where adm /accounts | cut -d' ' -f1)" = 200 ] && ok "账号管理只有管理员能进" || bad "账号管理的角色限制"
 state a | grep -q "已生效" || bad "提交草稿改变了 node-a 的状态"
-page adm /policy | grep -q "当前发布的策略：版本 $V1<" && ! page adm /policy | grep -q "tcp/9001</td>\|udp/5353</td>" && ok "草稿不改变已发布的策略：仍是版本 $V1，规则未变" || bad "草稿影响了已发布策略"
+for _ in 1 2 3; do page adm /policy >"$W/p-now.html" && [ -s "$W/p-now.html" ] && break; sleep 0.5; done
+grep -q "当前发布的策略：版本 $V1<" "$W/p-now.html" && ! grep -q "tcp/9001</td>\|udp/5353</td>" "$W/p-now.html" && ok "草稿不改变已发布的策略：仍是版本 $V1，规则未变" || bad "草稿影响了已发布策略"
 
 "${ADM[@]}" policy drafts "${AF[@]}" --bootstrap "$W/g/bootstrap.json" | tee -a "$LOG" | grep -q "待处理" && ok "qiao-admin policy drafts 列出待签署的草稿" || bad "policy drafts"
 "${ADM[@]}" policy show "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id 1 | tee "$OUT/draft-show.txt" >>"$LOG"
