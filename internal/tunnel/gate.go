@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"sync/atomic"
+	"time"
 )
 
 // gate 是隧道接口与上游数据面之间的闸门。
@@ -15,6 +16,11 @@ import (
 //     闸门在包交给上游之前拦下不该发的，上游根本看不到它。
 //  2. 即时阻断（POL-04、NFR-03，差距 G5）。闸门按（对端、协议、端口、方向）判断，整张表原子替换。
 //     收紧时先换闸门——此后新旧流的包在进出接口时即被丢弃——再去重载上游规则；放宽时反过来。
+//
+// 业务规则各带一个绝对截止（Unix 秒，墙上时钟）：授权截止、中央状态证明截止、双方证书截止中最早的一个。
+// 每个包都比对它，所以即使守护进程的循环停顿（例如系统刚从休眠中醒来），过了截止的包也一个都不交付
+// （POL-05“唤醒后先检查截止时间”）。截止为 0 的规则不放行。对端控制端口单独判断，不受截止约束：
+// 证明过期后仍要能送达拒绝与撤回通知（规格 L387）。
 //
 // 闸门与上游防火墙是两层，任何一层拒绝即拒绝。闸门是无状态的：
 // “回程包”按“对端端口等于已放行的服务端口”认定，TCP 回程方向上不接受新建连接的 SYN；
@@ -46,19 +52,30 @@ func keyOf(r Rule) (flowKey, bool) {
 	return flowKey{r.Peer, pn, r.Port}, pn != 0 && r.Port != 0
 }
 
-func hit(m map[flowKey]struct{}, peer netip.Addr, proto uint8, port uint16) bool {
-	if _, ok := m[flowKey{peer, proto, port}]; ok {
+// hit 判断（对端、协议、端口）在 now（Unix 秒）是否放行：先查具体端口，再查“全部端口”。
+func hit(m map[flowKey]int64, peer netip.Addr, proto uint8, port uint16, now int64) bool {
+	if u, ok := m[flowKey{peer, proto, port}]; ok && now < u {
 		return true
 	}
-	_, ok := m[allKey(peer)]
-	return ok
+	u, ok := m[allKey(peer)]
+	return ok && now < u
 }
 
 type gateState struct {
 	self  netip.Addr
 	peers map[netip.Addr]struct{} // 与本机有中央规则的对端：可以探测与建连
-	in    map[flowKey]struct{}    // 对端 → 本机的服务端口
-	out   map[flowKey]struct{}    // 本机 → 对端的服务端口
+	ctl   uint16                  // 对端控制端口（TCP），对 peers 双向放行，不受截止约束；0 = 无
+	in    map[flowKey]int64       // 对端 → 本机的服务端口 → 截止
+	out   map[flowKey]int64       // 本机 → 对端的服务端口 → 截止
+}
+
+// control 判断这是不是发往（或来自）某个许可对端控制端口的 TCP 包。
+func (st *gateState) control(peer netip.Addr, proto uint8, port uint16) bool {
+	if st.ctl == 0 || proto != protoTCP || port != st.ctl {
+		return false
+	}
+	_, ok := st.peers[peer]
+	return ok
 }
 
 const (
@@ -78,27 +95,29 @@ func protoNum(s string) uint8 {
 	return 0
 }
 
-func newGate(self netip.Addr) *gate {
+func newGate(self netip.Addr, ctl uint16) *gate {
 	g := &gate{}
-	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{}, in: map[flowKey]struct{}{}, out: map[flowKey]struct{}{}})
+	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{}, ctl: ctl, in: map[flowKey]int64{}, out: map[flowKey]int64{}})
 	return g
 }
 
-func ruleKeys(self netip.Addr, rules []Rule) map[flowKey]struct{} {
-	m := make(map[flowKey]struct{}, len(rules))
+// ruleKeys 把规则换成表。截止不大于 0 的规则不进表（等于拒绝）；同一个键取最晚的截止。
+func ruleKeys(self netip.Addr, rules []Rule) map[flowKey]int64 {
+	m := make(map[flowKey]int64, len(rules))
 	for _, r := range rules {
-		if k, ok := keyOf(r); ok && r.Peer.Is4() && r.Peer != self {
-			m[k] = struct{}{}
+		if k, ok := keyOf(r); ok && r.Peer.Is4() && r.Peer != self && r.Until > 0 && r.Until > m[k] {
+			m[k] = r.Until
 		}
 	}
 	return m
 }
 
-func intersect(a, b map[flowKey]struct{}) map[flowKey]struct{} {
-	m := map[flowKey]struct{}{}
-	for k := range a {
-		if _, ok := b[k]; ok {
-			m[k] = struct{}{}
+// intersect 取两张表都有的键，截止取较早的一个：收紧这一步不会让任何范围开得更久。
+func intersect(a, b map[flowKey]int64) map[flowKey]int64 {
+	m := map[flowKey]int64{}
+	for k, ua := range a {
+		if ub, ok := b[k]; ok {
+			m[k] = min(ua, ub)
 		}
 	}
 	return m
@@ -158,10 +177,11 @@ func (g *gate) allowOut(p []byte) bool {
 	}
 	_, _, proto, sport, dport, syn, ok := packetInfo(p)
 	if ok {
-		if hit(st.out, dst, proto, dport) { // 本机发起，去对端的服务端口
+		now := time.Now().Unix()
+		if hit(st.out, dst, proto, dport, now) || st.control(dst, proto, dport) { // 本机发起，去对端的服务端口
 			return true
 		}
-		if !syn && hit(st.in, dst, proto, sport) { // 本机服务的回程
+		if !syn && (hit(st.in, dst, proto, sport, now) || st.control(dst, proto, sport)) { // 本机服务的回程
 			return true
 		}
 	}
@@ -183,10 +203,11 @@ func (g *gate) allowIn(p []byte) bool {
 	}
 	_, _, proto, sport, dport, syn, ok := packetInfo(p)
 	if ok {
-		if hit(st.in, src, proto, dport) { // 对端发起，到本机的服务端口
+		now := time.Now().Unix()
+		if hit(st.in, src, proto, dport, now) || st.control(src, proto, dport) { // 对端发起，到本机的服务端口
 			return true
 		}
-		if !syn && hit(st.out, src, proto, sport) { // 本机发起的连接的回程
+		if !syn && (hit(st.out, src, proto, sport, now) || st.control(src, proto, sport)) { // 本机发起的连接的回程
 			return true
 		}
 	}

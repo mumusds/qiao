@@ -155,6 +155,9 @@ func main() {
 		if st.ProofValidUntil == 0 || st.ProofProblem != "" {
 			fmt.Printf("中央状态证明不可用：%s。业务访问全部暂停。\n", dash(st.ProofProblem))
 		}
+		if st.Halt != "" {
+			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)
+		}
 		if st.PendingIn > 0 {
 			fmt.Printf("有 %d 条访问申请待本机处理（qiaoctl in --filter pending）\n", st.PendingIn)
 		}

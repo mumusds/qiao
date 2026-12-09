@@ -3,6 +3,8 @@
 
   modelapi.py api  <地址> <端口> <证书目录> <令牌文件> <访问记录>   HTTPS；须带 Authorization: Bearer <令牌>
   modelapi.py page <地址> <端口>                                     HTTP；一个固定页面，代表“C 的管理页”
+  modelapi.py client <地址> <端口> <CA 证书> <令牌文件> <间隔秒> <记录文件>
+      持续调用 POST /v1/completions（单次超时 1 秒），每次追加一行“毫秒 结果码”（连不上记 0）。令牌只从文件读。
 
 api 首次运行时在证书目录生成自签证书（openssl）。访问记录每行一条：时间、对端地址、路径、结果码；
 不记令牌、不记请求正文。
@@ -78,8 +80,32 @@ def serve_page(addr, port):
     http.server.ThreadingHTTPServer((addr, port), H).serve_forever()
 
 
+def client(addr, port, cafile, token_file, interval, log_path):
+    import http.client
+
+    token = open(token_file).read().strip()
+    ctx = ssl.create_default_context(cafile=cafile)
+    body = json.dumps({"prompt": "ping", "max_tokens": 1})
+    with open(log_path, "a", buffering=1) as f:
+        while True:
+            code = 0
+            try:
+                c = http.client.HTTPSConnection(addr, port, timeout=1, context=ctx)
+                c.request("POST", "/v1/completions", body, {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                r = c.getresponse()
+                r.read()
+                code = r.status
+                c.close()
+            except (OSError, http.client.HTTPException):
+                pass
+            f.write("%d %d\n" % (time.time() * 1000, code))
+            time.sleep(interval)
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "api":
+    if sys.argv[1] == "client":
+        client(sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], float(sys.argv[6]), sys.argv[7])
+    elif sys.argv[1] == "api":
         serve_api(sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6])
     else:
         serve_page(sys.argv[2], int(sys.argv[3]))

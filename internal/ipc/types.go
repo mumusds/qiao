@@ -122,7 +122,10 @@ type Status struct {
 	PendingOut int `json:"pending_out"`
 	// Unfinished 非空：最近一次下发规则失败，相关范围保持阻断（POL-04）。
 	Unfinished string `json:"unfinished,omitempty"`
-	EventSeq   int64  `json:"event_seq"` // 最新事件序号
+	// Halt 非空：本机此刻暂停全部业务访问的原因——时钟失信（POL-05）或启动时本机库写不进（规格 L279）。
+	// 与 ProofProblem 分开：证明可能仍然有效，暂停的是本机这一端。
+	Halt     string `json:"halt,omitempty"`
+	EventSeq int64  `json:"event_seq"` // 最新事件序号
 	// Audit 是本机审计队列的概况（AUD-04）：未传到网关的批数、用量、是否已满。
 	Audit grants.AuditStatus `json:"audit"`
 	// 闸门丢弃计数：发往未获准地址的出站包、源地址不是本机的出站包、来自未获准来源的入站包。
@@ -227,7 +230,20 @@ var endedText = map[string]string{grants.StDenied: "已拒绝", grants.StWithdra
 func Classify(inbound bool, r *grants.Row, effective, queued bool) (stage, text string) {
 	switch {
 	case grants.Ended(r.State):
-		return StageEnded, endedText[r.State]
+		text = endedText[r.State]
+		// 本机拒绝或撤回的入口：另列通知进度（规格 L277）。阻断自本机执行时已生效，进度只说明对端是否已获知。
+		if inbound && (r.State == grants.StDenied || r.State == grants.StWithdrawn) {
+			if r.State == grants.StWithdrawn {
+				text = "本机已阻断"
+			}
+			switch {
+			case queued:
+				text += " · 通知待发送"
+			case r.NoticeAt > 0:
+				text += " · 通知已送达"
+			}
+		}
+		return StageEnded, text
 	case r.State == grants.StDraft:
 		stage = StageDraft
 	case r.State == grants.StRequested && queued:

@@ -19,6 +19,7 @@ const (
 	EvSyncFailed  = "sync_failed"  // 与网关同步持续失败
 	EvPathDown    = "path_down"    // 到某对端持续没有可用数据路径
 	EvIPCDenied   = "ipc_denied"   // 本机接口上的越权尝试
+	EvHalt        = "halt"         // 本机暂停全部业务：时钟失信或启动时本机库写不进
 )
 
 // Event 是一条本机事件。

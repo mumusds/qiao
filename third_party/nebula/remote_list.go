@@ -685,7 +685,7 @@ func (r *RemoteList) unlockedGetOrMakeV6(ownerVpnIp netip.Addr) *cacheV6 {
 // The result of this function can contain duplicates. unlockedSort handles cleaning it.
 func (r *RemoteList) unlockedCollect() {
 	addrs := r.addrs[:0]
-	relays := r.relays[:0]
+	relays := make([]netip.Addr, 0, len(r.relays)) // qiao：新切片，不原地改已发布的 relays（qiao_relays.go）
 
 	for _, c := range r.cache {
 		if c.v4 != nil {
@@ -746,25 +746,27 @@ func (r *RemoteList) unlockedCollect() {
 	}
 
 	r.addrs = addrs
-	r.relays = relays
+	r.qiaoSetRelays(relays) // qiao：集合变了才写（qiao_relays.go）
 
 }
 
 // unlockedSort assumes you have the write lock and performs the deduping and sorting of the address list
 func (r *RemoteList) unlockedSort(preferredRanges []netip.Prefix) {
-	// Use a map to deduplicate any relay addresses
-	dedupedRelays := map[netip.Addr]struct{}{}
-	for _, relay := range r.relays {
-		dedupedRelays[relay] = struct{}{}
+	if !qiaoSortedUnique(r.relays) { // qiao：已去重并排好序就不重写（qiao_relays.go）
+		// Use a map to deduplicate any relay addresses
+		dedupedRelays := map[netip.Addr]struct{}{}
+		for _, relay := range r.relays {
+			dedupedRelays[relay] = struct{}{}
+		}
+		r.relays = r.relays[:0]
+		for relay := range dedupedRelays {
+			r.relays = append(r.relays, relay)
+		}
+		// Put them in a somewhat consistent order after de-duplication
+		slices.SortFunc(r.relays, func(a, b netip.Addr) int {
+			return a.Compare(b)
+		})
 	}
-	r.relays = r.relays[:0]
-	for relay := range dedupedRelays {
-		r.relays = append(r.relays, relay)
-	}
-	// Put them in a somewhat consistent order after de-duplication
-	slices.SortFunc(r.relays, func(a, b netip.Addr) int {
-		return a.Compare(b)
-	})
 
 	// Now the addrs
 	n := len(r.addrs)

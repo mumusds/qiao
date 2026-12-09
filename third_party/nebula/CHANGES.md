@@ -75,10 +75,15 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_lhfilter.go`（新） | `LighthouseQueryFilter` 类型、`Control.SetLighthouseQueryFilter`、`LightHouse.qiaoQueryAllowed` | 上一行的设置入口与判定 |
 | `qiao_lhfilter_test.go`（新） | 拒绝时不应答、不发打洞通知；允许时照常应答；未设置时与上游相同 | 回归 |
 | `qiao_probe.go`（新） | `Control.QiaoRequestLivenessCheck`：把一条已有会话标记为“有发出”，让上游自己的失效检测在下一个周期核对它 | 上游不检查空闲会话，路径断了要等下一次业务流量才发现；显示当前路径与“无可用路径”诊断需要它（NET-01、T32）。它不发包、不建会话、不改判定条件 |
+| `remote_list.go`（M2-B） | `unlockedCollect` 把中继地址收进一个新切片，交给 `qiaoSetRelays`；`unlockedSort` 在去重排序 `relays` 之前加一道检查：已去重并排好序就不重写 | 上游数据竞争：`relay_manager.go` 的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`，而每次探测更好路径都会经 `Rebuild` 原地重写它；`make race` 在 `internal/tunnel` 的 `TestSetCertRenewal` 里抓到过（40 次里 2 次）。中继集合不变时不再写，竞争消失；集合、顺序与上游相同 |
+| `qiao_relays.go`（新） | `qiaoSortedUnique`、`RemoteList.qiaoSetRelays`：集合变了才换成新切片，不原地改已发布的切片 | 上一行 |
+| `qiao_relays_test.go`（新） | 不加锁的读与反复 `Rebuild` 并发，竞争检测不报（改动前必报）；集合真变了时换成去重排好序的新切片 | 回归 |
 
 验证：`make upstream-check`（32 个受保护文件与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。
 
 ## 8. 尚未处理
+
+- `relay_manager.go`（受保护文件）的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`。第 7 节的检查让中继集合不变时不再写；集合真变了（灯塔送来不同的中继）时，仍有一次切片头的替换与这次读竞争。qiao 只有自己的网关一个中继，集合只在第一次拿到中继信息时变一次。彻底消除要在这个受保护文件里加锁，按约定交项目负责人决定。
 
 - 中继的建立（`relay_manager.go`，受保护文件）仍然对任何两个已入网成员开放。它不透露地址，没有规则的对端也收不到业务数据，但按“许可关系”拒绝建立中继需要在这个受保护文件里加检查。是否放开由项目负责人决定，见 [ADR 0010](../../docs/adr/0010-受控灯塔发现与中继.md)。
 - 灯塔（`lighthouse.go`）整体保留并已加查询过滤。“端点不用灯塔、只靠静态主机表加中继”经 M1-B 核实做不到：中继信息只能经灯塔消息到达（`RemoteList.unlockedSetRelay` 只在灯塔应答与更新通知的处理里被调用）。

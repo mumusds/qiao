@@ -22,6 +22,8 @@ build: ## 构建全部二进制到 bin/
 		echo "build $$c"; \
 		go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$$c ./cmd/$$c || exit 1; \
 	done
+	@# 中断注入（-tags qiaofault）只用于实验网，正式构建不得带上
+	@if go version -m bin/qiaod | grep -q 'tags=.*qiaofault'; then echo "bin/qiaod 带了故障注入标签 qiaofault"; exit 1; fi
 
 test: ## 单元测试（本项目的包）
 	go test $(OWN)
@@ -39,6 +41,7 @@ race: ## 带竞争检测的测试（需要 cgo 与 C 编译器）
 lint: ## gofmt 与 go vet
 	@out=$$(gofmt -l cmd internal test desktop deploy); if [ -n "$$out" ]; then echo "需要 gofmt:"; echo "$$out"; exit 1; fi
 	go vet ./...
+	go vet -tags qiaofault ./cmd/qiaod
 
 fmt:
 	gofmt -w cmd internal test

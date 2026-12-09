@@ -60,7 +60,7 @@ CREATE TABLE audit_batches (
 CREATE TABLE audit_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `}
 
-func init() { Migrations = append(Migrations, migrationAudit, migrationLinks) }
+func init() { Migrations = append(Migrations, migrationAudit, migrationLinks, migrationNotice) }
 
 // SetAuditLimit 设定审计队列的字节上限；0 表示不限。
 func (b *Book) SetAuditLimit(max int64) {

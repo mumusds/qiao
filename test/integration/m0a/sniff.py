@@ -2,9 +2,10 @@
 """在指定接口上抓取一段时间的原始帧，统计 UDP 包数并检查是否出现明文标记。
 
 用法：sniff.py <接口> <秒数> <标记> <输出文件>
-输出一行 JSON：frames、udp_frames、marker_hits。只用标准库，需 root。
+输出一行 JSON：frames、udp_frames、marker_hits。只用标准库，需 root。收到 SIGTERM 时提前结束并照常输出。
 """
 import json
+import signal
 import socket
 import sys
 import time
@@ -18,8 +19,9 @@ def main() -> int:
     sock.bind((iface, 0))
     sock.settimeout(0.2)
     frames = udp_frames = marker_hits = 0
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    deadline = [time.monotonic() + seconds]
+    signal.signal(signal.SIGTERM, lambda *_: deadline.__setitem__(0, 0))
+    while time.monotonic() < deadline[0]:
         try:
             data = sock.recv(65535)
         except socket.timeout:

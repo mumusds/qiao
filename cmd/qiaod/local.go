@@ -71,7 +71,7 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 	st.Self = ipc.Self{DeviceID: d.en.Binding.DeviceID, Name: selfName, IP: d.en.Binding.VirtualIP,
 		Fingerprint: core.KeyFingerprint(d.en.Binding.AuthPublicKey), CertFingerprint: d.en.Binding.CertFingerprint,
 		CertNotAfter: d.en.Binding.NotAfter, CertWarn: time.Unix(d.en.Binding.NotAfter, 0).Sub(now) <= d.o.certWarn}
-	st.ProofSequence, st.ProofProblem, st.Unfinished = d.loaded.ProofSequence, d.loaded.ProofProblem, d.unfinished
+	st.ProofSequence, st.ProofProblem, st.Unfinished, st.Halt = d.loaded.ProofSequence, d.loaded.ProofProblem, d.unfinished, d.halt()
 	st.ProofValidUntil = 0
 	if !w.ValidUntil.IsZero() {
 		st.ProofValidUntil = w.ValidUntil.Unix()
@@ -108,6 +108,9 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 			row.Digest = cardDigest(r, row.PeerName)
 			row.CapSeconds, row.HasRule = w.Cap(src, dst, r.Proto, r.Port)
 			row.Stage, row.StageText = ipc.Classify(inbound, r, row.Effective, queued[r.RequestID])
+			if d.book.IsHeld(!inbound, r.RequestID) {
+				row.Stage, row.StageText = ipc.StageApplyFailed, "本机已阻断 · 未写入本机库（未完成）"
+			}
 			if row.Stage == ipc.StageApplyFailed && d.unfinished != "" {
 				row.Reason = d.unfinished
 			}
@@ -188,6 +191,9 @@ func (d *daemon) Do(ctx context.Context, c ipc.Caller, op ipc.Op) (res *ipc.OpRe
 		var id string
 		if id, err = d.doOp(ctx, op); err == nil {
 			res = &ipc.OpResult{RequestID: id}
+		}
+		if op.Kind == ipc.OpDeny || op.Kind == ipc.OpWithdraw {
+			faultPoint("deny-applied") // 已封住、已落盘、已下发并读回；通知还没发
 		}
 		d.kickSend(ctx)
 	}); cerr != nil {
@@ -319,7 +325,12 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		}
 		err = d.book.Cancel(ctx, w, op.ID)
 		delete(d.checks, op.ID)
-		d.recompute(ctx)
+		d.recompute(ctx) // 写库失败时这条记录仍判为不放行（held），闸门不会重开
+		if grants.Unwritten(err) {
+			d.log.Error("取消没能写进本机库，维持停用并自动重试", "request", op.ID, "error", err)
+			return "", ipc.Errf(ipc.CodeFailed, "本机已停用这条访问，但没能写入本机库（%v）。重写成功前一直停用；若服务在此之前重启，请再操作一次", err)
+		}
+		faultPoint("cancel-written")
 		return op.ID, err
 	case ipc.OpApprove:
 		r, err := d.book.InRow(ctx, op.ID)
@@ -332,6 +343,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if err := d.book.Approve(ctx, w, op.ID, op.Seconds); err != nil {
 			return "", err
 		}
+		faultPoint("approve-written")
 		d.recompute(ctx)
 		if r, err = d.book.InRow(ctx, op.ID); err != nil {
 			return "", err
@@ -354,10 +366,18 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if ok {
 			d.block(true, tr)
 		}
-		if err := d.book.Refuse(ctx, w, op.ID); err != nil {
-			d.recompute(ctx) // 没改成：按库里的实际状态恢复
+		faultPoint("deny-blocked")
+		if err := d.book.Refuse(ctx, w, op.ID, r.Revision); err != nil {
+			if grants.Unwritten(err) {
+				// 写库失败（磁盘满等）：闸门维持封住，判定一律不放行，每秒自动重写（规格 L279）。
+				// 不按库里的旧状态重开；也不记进 d.unfinished——那个字段会随应用回执交给网关，这是本机的决定。
+				d.log.Error("拒绝或撤回没能写进本机库，维持阻断并自动重试", "request", op.ID, "error", err)
+				return "", ipc.Errf(ipc.CodeFailed, "阻断已在本机生效，但没能写入本机库（%v）。重写成功前一直封住；若服务在此之前重启，请再操作一次", err)
+			}
+			d.recompute(ctx) // 申请已变或状态不允许：没有新决定，按库里的状态重算
 			return "", err
 		}
+		faultPoint("deny-written")
 		d.recompute(ctx)
 		if ok && d.tn.IsOpen(true, tr) {
 			if other := d.otherApproved(ctx, r); other != "" {
@@ -477,6 +497,8 @@ func (d *daemon) conditions(ctx context.Context) {
 	proofBad := d.loaded.ProofProblem != "" || d.world().ValidUntil.IsZero() || !now.Before(d.world().ValidUntil)
 	set(proofBad && d.loaded.PolicyVersion > 0, grants.EvProof, "proof", "", "没有有效的中央状态证明，业务访问全部暂停")
 	set(d.unfinished != "", grants.EvApplyFailed, "apply", "", "规则下发未完成，相关范围保持阻断")
+	set(d.book.Held() > 0, grants.EvApplyFailed, "held", "", "拒绝、撤回或取消还没写进本机库，相关范围保持阻断并自动重写")
+	set(d.halt() != "", grants.EvHalt, "halt", "", "业务访问全部暂停："+d.halt())
 	set(d.syncFails >= 3, grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
 	for _, p := range d.st.Peers {
 		down := p.Path == string(tunnel.PathNone) && now.Sub(time.Unix(p.Since, 0)) >= d.o.alertAfter

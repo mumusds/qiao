@@ -38,6 +38,7 @@ EVENT_TEXT = {
     "sync_failed": "同步失败",
     "path_down": "持续断线",
     "ipc_denied": "越权尝试",
+    "halt": "全部暂停",
 }
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
@@ -372,7 +373,7 @@ def inbox(events, status=None, now=None):
     for e in events:
         kind = e.get("kind", "")
         resolved = bool(e.get("resolved"))
-        tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad"}.get(kind, "warn")
+        tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad"}.get(kind, "warn")
         detail = e.get("detail", "")
         subject = e.get("subject", "")
         open_id = ""
@@ -386,7 +387,7 @@ def inbox(events, status=None, now=None):
                     resolved, tone = True, "off"
         elif subject in names and names[subject] not in detail:
             detail = (names[subject] + "：" + detail) if detail else names[subject]
-        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down") else "已记录")
+        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down", "halt") else "已记录")
         if e.get("count", 1) > 1:
             detail += "（共 %d 次）" % e["count"]
         out.append({"id": e.get("id", 0), "kind": kind, "title": EVENT_TEXT.get(kind, kind), "detail": detail, "tone": tone, "state": state,
@@ -499,6 +500,8 @@ def tray_state(status, error=None):
         return TRAY_DOWN, "qiao · 未连接：" + (error or "本机服务没有运行，本机不放行任何访问")
     me = status.get("self", {})
     head = "qiao · %s · 策略 v%s" % (name_of(me.get("name"), me.get("ip"), me.get("device_id")), status.get("policy_version", 0))
+    if status.get("halt"):
+        return TRAY_LIMITED, head + " · 业务访问全部暂停：" + status["halt"]
     if not status.get("proof_valid_until") or status.get("proof_problem"):
         return TRAY_LIMITED, head + " · 中央状态证明不可用，业务访问全部暂停"
     if status.get("unfinished"):
@@ -540,6 +543,8 @@ def footer(status, now=None):
         out.append(("状态证明有效至", time.strftime("%H:%M:%S", time.localtime(status["proof_valid_until"])), "ok", "签名器签署"))
     else:
         out.append(("状态证明", "不可用：" + (status.get("proof_problem") or "尚未取得"), "bad", "本机观察"))
+    if status.get("halt"):
+        out.append(("业务访问", "全部暂停：" + status["halt"], "bad", "本机观察"))
     if status.get("unfinished"):
         out.append(("规则下发", "未完成，相关范围保持阻断", "bad", "本机观察"))
     me = status.get("self", {})
@@ -555,7 +560,7 @@ def notification(event, status, locked):
     屏幕锁定时（或判断不了是否锁定时）只说“有待处理的组网事件”，不带对方、端口，也不带操作（OPS-04、T21）。
     """
     kind = event.get("kind")
-    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed") or event.get("resolved"):
+    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed", "halt") or event.get("resolved"):
         return None
     if locked:
         return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}
@@ -569,7 +574,7 @@ def notification(event, status, locked):
         return {"title": "%s 申请访问 %s" % (name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")), scope_text(row.get("proto"), row.get("port"))),
                 "body": "申请 %s。点击查看完整指纹后再决定。" % for_text(row.get("seconds", 0)),
                 "action": ("review", event.get("subject")), "urgent": False}
-    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof")}
+    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof", "halt")}
 
 
 def dump(status, error=None, locked=True, events=()):

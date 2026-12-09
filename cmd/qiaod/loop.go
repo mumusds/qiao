@@ -50,7 +50,8 @@ type daemon struct {
 	names      map[string]string // 对端设备编号 → 已验签的显示名
 	alerts     map[string]bool   // 持续性异常事件的当前状态
 	alertSeen  map[string]bool
-	lastKey    string // 最近一次成功下发的规则集
+	lastKey    string // 最近一次成功下发的规则集（含截止）
+	lastSet    string // 同上，不含截止：只在它变了时写“规则已更新”
 	unfinished string // 非空：最近一次下发失败，相关范围保持阻断
 	ack        []byte // 待随下次同步上交的策略应用确认
 	ackFor     string // ack 对应的“版本/结果”，避免重复签
@@ -60,6 +61,23 @@ type daemon struct {
 	overlap  map[string]certSeen
 	// renewSyncs：本机已领到续证后的新证书、尚未换上时，此后成功同步的轮数（满 renewWait 轮才换，等对端得知新指纹）。
 	renewSyncs int
+
+	// 时钟可信（POL-05）：clockBad 非空时业务全部暂停；clockGen 每判一次失信加一，syncGen 是在途同步开始时的 clockGen，
+	// 只有失信之后才开始的同步取得了有效证明，才算重新取得可信状态。
+	clock    clockWatch
+	clockBad string
+	clockGen int
+	syncGen  int
+	wallHigh time.Time // 上次把墙上时钟高水位写进本机库的时刻
+	// clockReset：刚在当前时钟下重新取得可信状态，下一次把高水位直接写成此刻（不取较大值）。
+	clockReset bool
+	// storageBad 非空：启动时本机库写不进，无法保证此前的拒绝已落盘，业务全部暂停，恢复可写后自动放开（规格 L279）。
+	storageBad string
+	// linksClosed：上次运行留下的未结束连接记录已标为未知（见 noteLinks）。
+	linksClosed bool
+
+	// run 是主循环的上下文（服务停止时取消）。后台协程用它；本机接口请求的上下文在请求返回时就取消了。
+	run context.Context
 
 	msgs     chan peerMsg
 	synced   chan error
@@ -159,12 +177,32 @@ func (d *daemon) peerID(ip netip.Addr) (string, bool) {
 	return "", false
 }
 
-func conv(es []grants.Effective) []tunnel.Rule {
+// conv 把判定结果交给数据面。每条带上闸门的绝对截止：授权、对端证书与 World.ValidUntil（状态证明与本机证书）中最早的，
+// 闸门按包比对，不等下一秒的重算（POL-05“唤醒后先检查截止时间”）。
+func conv(es []grants.Effective, w *grants.World) []tunnel.Rule {
 	out := make([]tunnel.Rule, 0, len(es))
 	for _, e := range es {
-		out = append(out, tunnel.Rule{Peer: e.PeerIP, Proto: e.Proto, Port: e.Port})
+		until := w.ValidUntil.Unix()
+		if e.Until > 0 {
+			until = min(until, e.Until)
+		}
+		if p, ok := w.Peers[e.Peer]; ok && p.NotAfter > 0 {
+			until = min(until, p.NotAfter)
+		}
+		out = append(out, tunnel.Rule{Peer: e.PeerIP, Proto: e.Proto, Port: e.Port, Until: until})
 	}
 	return out
+}
+
+// halt 返回本机此刻暂停全部业务的原因；空串表示没有。
+func (d *daemon) halt() string {
+	switch {
+	case d.clockBad != "":
+		return d.clockBad
+	case d.storageBad != "":
+		return d.storageBad
+	}
+	return ""
 }
 
 // recompute 按六项判定算出此刻应放行的规则并交给数据面（POL-01、POL-04）。
@@ -186,6 +224,11 @@ func (d *daemon) recompute(ctx context.Context) {
 		in, out = nil, nil // 读不了授权库：全部阻断
 		d.unfinished = "读取授权库失败：" + err.Error()
 	}
+	halt := d.halt()
+	if halt != "" {
+		in, out = nil, nil // 时钟失信或本机库写不进：全部阻断，也不签新的生效回执
+	}
+	rin, rout := conv(in, w), conv(out, w)
 	var kb strings.Builder
 	peers := make([]netip.Addr, 0, len(d.loaded.Peers))
 	certs := map[netip.Addr][]string{}
@@ -210,11 +253,19 @@ func (d *daemon) recompute(ctx context.Context) {
 		}
 		fmt.Fprintf(&kb, "p %s %s\n", p.IP, strings.Join(certs[p.IP], ","))
 	}
-	for _, e := range in {
-		fmt.Fprintf(&kb, "i %s %s %d\n", e.PeerIP, e.Proto, e.Port)
+	// 规则集（不含截止）决定要不要写日志；截止变了（证明续签）也要重新下发，闸门才用新的截止。
+	for _, e := range rin {
+		fmt.Fprintf(&kb, "i %s %s %d\n", e.Peer, e.Proto, e.Port)
 	}
-	for _, e := range out {
-		fmt.Fprintf(&kb, "o %s %s %d\n", e.PeerIP, e.Proto, e.Port)
+	for _, e := range rout {
+		fmt.Fprintf(&kb, "o %s %s %d\n", e.Peer, e.Proto, e.Port)
+	}
+	set := kb.String()
+	for _, e := range rin {
+		fmt.Fprintf(&kb, "u i %s %s %d %d\n", e.Peer, e.Proto, e.Port, e.Until)
+	}
+	for _, e := range rout {
+		fmt.Fprintf(&kb, "u o %s %s %d %d\n", e.Peer, e.Proto, e.Port, e.Until)
 	}
 	drill := false
 	if d.o.drillFailFile != "" {
@@ -230,7 +281,7 @@ func (d *daemon) recompute(ctx context.Context) {
 				serr = errors.New("演练注入的失败（--drill-fail-file）")
 			}
 		} else {
-			serr = d.tn.SetRules(peers, conv(in), conv(out))
+			serr = d.tn.SetRules(peers, rin, rout)
 		}
 		if serr != nil {
 			d.lastKey = "" // 闸门停在新旧交集上；下一轮重试
@@ -241,12 +292,12 @@ func (d *daemon) recompute(ctx context.Context) {
 		if err == nil {
 			d.unfinished = ""
 		}
-		if key != d.lastKey {
+		if set != d.lastSet {
 			d.log.Info("规则已更新", "peers", len(peers), "in", len(in), "out", len(out))
 		}
-		d.lastKey = key
+		d.lastKey, d.lastSet = key, set
 	}
-	if err != nil {
+	if err != nil || halt != "" {
 		return
 	}
 	// 新批准的入口：规则确已在闸门上放行，才签回执并通知来源端。
@@ -264,12 +315,14 @@ func (d *daemon) recompute(ctx context.Context) {
 			d.unfinished = "批准已记录但规则未能生效：" + id
 			continue
 		}
+		faultPoint("approve-applied")
 		if err := d.book.MarkApplied(ctx, w, id); err != nil {
 			d.unfinished = "签发生效回执失败：" + err.Error()
 			d.log.Error("签发生效回执失败", "request", id, "error", err)
 			continue
 		}
 		d.log.Info("入站授权已生效并签发回执", "request", id, "peer", r.Peer, "proto", r.Proto, "port", r.Port)
+		faultPoint("approve-receipt")
 	}
 	if len(ids) > 0 {
 		d.kickSend(ctx)
@@ -292,6 +345,7 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 	}
 	if changed {
 		d.recompute(ctx) // 先让本机数据面跟上，再应答
+		d.log.Info("已采用对端送来的对象，本机数据面已跟上", "peer", id, "kind", kindText[m.kind])
 	}
 	m.resp <- peerResp{status: peerctl.StatusOK, reply: reply, replyKind: rk}
 	d.kickSend(ctx)
@@ -299,6 +353,8 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 		d.noteRequests(ctx) // 新申请不改变数据面（changed 为假），但要让操作者知道
 	}
 }
+
+var kindText = map[int]string{grants.KindRequest: "申请", grants.KindDecision: "拒绝或撤回", grants.KindReceipt: "生效回执"}
 
 func rejectStatus(err error) int {
 	if errors.Is(err, grants.ErrStale) || errors.Is(err, grants.ErrMismatch) || errors.Is(err, grants.ErrNotForMe) {
@@ -309,6 +365,10 @@ func rejectStatus(err error) int {
 
 // kickSend 把待发队列里的对象送给各自的对端。发送在协程里做，结果交回主循环；
 // 送不到的留在队列里，下一轮再送（对端离线期间的拒绝与撤回通知因此不会丢）。
+//
+// 发送协程用主循环的上下文（d.run），不用调用方的：本机接口的请求一返回它的上下文就取消，
+// 拿它拨号会立即失败，通知要等到下一次路径探测才发出（M2-B 实测：撤回后约 0.4～1 秒，探测周期为 5 秒时最长 5 秒；
+// 规格 L277“在同一次阻断操作中立即触发推送”）。
 func (d *daemon) kickSend(ctx context.Context) {
 	if d.sendBusy {
 		d.sendMore = true
@@ -332,6 +392,10 @@ func (d *daemon) kickSend(ctx context.Context) {
 		return
 	}
 	d.sendBusy = true
+	run := d.run
+	if run == nil {
+		run = ctx
+	}
 	go func() {
 		var mu sync.Mutex
 		var wg sync.WaitGroup
@@ -343,7 +407,7 @@ func (d *daemon) kickSend(ctx context.Context) {
 				to := netip.AddrPortFrom(addr[peer], uint16(d.o.controlPort))
 				for _, o := range list {
 					r := sendResult{o: o}
-					c, err := hostnet.DialTCPOnDevice(ctx, d.o.tun, d.self, to, 2*time.Second)
+					c, err := hostnet.DialTCPOnDevice(run, d.o.tun, d.self, to, 2*time.Second)
 					if err == nil {
 						r.status, r.reply, r.replyKind, err = peerctl.Send(c, o.Kind, o.Raw)
 					}
@@ -368,6 +432,9 @@ func (d *daemon) onSent(ctx context.Context, results []sendResult) {
 	for _, r := range results {
 		if r.err != nil || r.status == peerctl.StatusRetry {
 			continue
+		}
+		if r.o.Kind == grants.KindDecision {
+			faultPoint("notice-sent") // 对端已收下、本机尚未出队：重启后会再送一次（重复件）
 		}
 		if err := d.book.Delivered(ctx, r.o); err != nil {
 			d.log.Warn("出队失败", "error", err)
@@ -400,6 +467,7 @@ func (d *daemon) startSync(ctx context.Context) {
 		return
 	}
 	d.syncBusy = true
+	d.syncGen = d.clockGen
 	ack, ackFor := d.ack, d.ackFor
 	go func() {
 		sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -445,6 +513,17 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 		d.renewCert()
 	}
 	d.reload()
+	if d.clockBad != "" {
+		// 失信之后才开始的一次同步取得了在当前时钟下有效的证明，才算重新取得可信状态（POL-05）。
+		// 往回拨得多的，新证明的签发时间落在“未来”被拒收，这里就一直不满足。
+		w := d.world()
+		if err == nil && d.syncGen == d.clockGen && d.loaded.ProofProblem == "" && !w.ValidUntil.IsZero() && time.Now().Before(w.ValidUntil) {
+			d.log.Info("已在当前时钟下取得有效的状态证明，恢复业务")
+			d.clockBad, d.clockReset, d.wallHigh = "", true, time.Time{} // 下一秒按此刻重写高水位
+		} else if d.syncGen != d.clockGen {
+			defer d.startSync(ctx) // 这一轮开始于失信之前，不算数：马上再同步一次
+		}
+	}
 	d.recompute(ctx)
 	d.makeAck()
 	if err == nil && d.ackFor != d.ackSent {
@@ -620,6 +699,15 @@ func (d *daemon) probe(ctx context.Context) {
 // noteLinks 把各对端隧道的建立、断开与路径切换记进本机连接日志（勘误 D1、D2）。
 // 只在本机；写不进去只告警，不影响业务。
 func (d *daemon) noteLinks(ctx context.Context) {
+	// 上次运行留下的未结束记录，结束时间无从得知，照实标为未知；做完这一步才记本次的。
+	// 不在启动时做：本机库写不进时启动要进入“业务全部暂停”，不能因为这条记账退出（规格 L279）。
+	if !d.linksClosed {
+		if err := d.book.LinksCloseUnknown(ctx); err != nil {
+			d.log.Warn("写本机连接日志失败", "error", err)
+			return
+		}
+		d.linksClosed = true
+	}
 	cur := map[string]string{}
 	for _, p := range d.st.Peers {
 		if p.Path == string(tunnel.PathDirect) || p.Path == string(tunnel.PathRelay) {
@@ -648,13 +736,80 @@ func (d *daemon) noteLinks(ctx context.Context) {
 	}
 }
 
+// startupChecks 在第一次下发规则之前做两件事：
+//   - 试写本机库（规格 L279）。写不进就无法保证此前的拒绝与撤回已经落盘，业务全部暂停，可写后自动放开；
+//   - 对照库里的墙上时钟高水位（POL-05、T07）。时钟早于上次运行时记下的时刻，说明被往回拨过：先隔离，重新取得可信状态。
+func (d *daemon) startupChecks(ctx context.Context) {
+	if faultBuild {
+		d.log.Warn("这是故障注入构建（-tags qiaofault），只用于实验网")
+	}
+	now := time.Now()
+	d.clock.step(now.UnixNano(), bootNanos())
+	if high, err := d.book.WallHigh(ctx); err == nil && high > 0 && now.Unix() < high-int64(clockJumpTolerance/time.Second) {
+		d.clockLost(ctx, fmt.Sprintf("本机时钟早于上次运行时记下的时刻 %s", time.Unix(high, 0).Format(time.RFC3339)))
+	}
+	if err := d.book.ProbeWrite(ctx, false); err != nil {
+		d.storageBad = "本机库写不进（" + err.Error() + "），无法确认此前的拒绝与撤回都已落盘"
+		d.log.Error("本机库写不进，业务全部暂停，恢复可写后自动放开", "error", err)
+		return
+	}
+	d.wallHigh = now
+}
+
+// clockLost 记一次时钟失信：业务全部暂停，并马上开始一次新的同步。
+func (d *daemon) clockLost(ctx context.Context, why string) {
+	d.clockGen++
+	d.clockBad = why
+	d.log.Error("本机时钟不可信，业务全部暂停，在当前时钟下取得新的状态证明后恢复", "detail", why)
+	d.startSync(ctx)
+}
+
+// tick 是每秒的检查：墙上时钟有没有跳变，暂停中的本机库是否已可写，没写进库的拒绝、撤回与取消重写一次，
+// 每分钟记一次墙上时钟高水位。
+func (d *daemon) tick(ctx context.Context) {
+	now := time.Now()
+	if jump, ok := d.clock.step(now.UnixNano(), bootNanos()); !ok {
+		dir := "往前"
+		if jump < 0 {
+			dir, jump = "往回", -jump
+		}
+		d.clockLost(ctx, fmt.Sprintf("本机墙上时钟%s跳了 %s", dir, jump.Round(time.Second)))
+	}
+	if d.storageBad != "" {
+		if err := d.book.ProbeWrite(ctx, false); err == nil {
+			d.log.Info("本机库已可写，恢复业务")
+			d.storageBad, d.wallHigh = "", now
+		}
+	}
+	if d.book.Held() > 0 {
+		n, err := d.book.RetryHeld(ctx, d.world())
+		if n > 0 {
+			d.log.Info("此前没写进本机库的拒绝、撤回或取消已写入", "count", n)
+			d.kickSend(ctx)
+		}
+		if err != nil && n == 0 && now.Unix()%60 == 0 {
+			d.log.Warn("拒绝、撤回或取消仍没能写进本机库，维持阻断", "pending", d.book.Held(), "error", err)
+		}
+	}
+	if d.clockBad == "" && d.storageBad == "" && now.Sub(d.wallHigh) >= wallHighEvery {
+		reset := d.clockReset
+		if err := d.book.ProbeWrite(ctx, reset); err != nil {
+			d.log.Warn("记录墙上时钟高水位失败", "error", err)
+		} else {
+			d.wallHigh, d.clockReset = now, false
+		}
+	}
+}
+
 // jitter 给周期加上 ±10% 的抖动，避免全网设备同一时刻同步（POL-05）。
 func jitter(base time.Duration) time.Duration {
 	return base - base/10 + time.Duration(rand.Int64N(int64(base)/5+1))
 }
 
 func (d *daemon) loop(ctx context.Context) error {
+	d.run = ctx
 	d.reload()
+	d.startupChecks(ctx)
 	d.recompute(ctx) // 用本机已有的、重新验证过的状态起来：网关不可达时，仍在截止时间内的授权可以恢复
 	d.makeAck()
 	d.probe(ctx)
@@ -685,6 +840,8 @@ func (d *daemon) loop(ctx context.Context) error {
 			d.probe(ctx)
 		case <-tick.C:
 			// 截止时间到点即停：授权、证书、状态证明任何一个到期，下一秒规则就收回（POL-05、UX-06）。
+			// 闸门本身也按包比对截止；这里是把规则收回、把状态与界面跟上。
+			d.tick(ctx)
 			d.recompute(ctx)
 			if time.Since(lastSweep) > time.Minute {
 				lastSweep = time.Now()

@@ -80,7 +80,7 @@ func Start(cfg Config) (*Tunnel, error) {
 	if cfg.Gateway != (cfg.Self == gwVIP) {
 		return nil, fmt.Errorf("tunnel: 网关地址只能由网关使用（本机 %s，网关 %s）", cfg.Self, gwVIP)
 	}
-	t := &Tunnel{cfg: cfg, gate: newGate(cfg.Self)}
+	t := &Tunnel{cfg: cfg, gate: newGate(cfg.Self, cfg.ControlPort)}
 	t.base = renderInput{
 		gateway: cfg.Gateway,
 		ca:      string(cfg.CAPEM), cert: string(cfg.CertPEM),
@@ -132,7 +132,7 @@ func Start(cfg Config) (*Tunnel, error) {
 //
 // peers 是与本机有中央规则的对端地址：只有它们可以被探测与建连（差距 G1），
 // 并自动获得双向的控制端口（Config.ControlPort）；in 是放行的入站（对端 → 本机端口），
-// out 是放行的出站（本机 → 对端端口）。
+// out 是放行的出站（本机 → 对端端口）。每条规则的 Until 是它在闸门上的截止；只有截止变化时不重载上游配置。
 //
 // 顺序（POL-04、差距 G5）：先把闸门收到“旧规则 ∩ 新规则”——被移除的范围立即停止交付，
 // 包括已建立的流；再重载上游规则；成功后才把闸门换成新规则，新增的范围此时才开放。
@@ -144,21 +144,21 @@ func (t *Tunnel) SetRules(peers []netip.Addr, in, out []Rule) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	self := t.cfg.Self
-	if t.cfg.ControlPort != 0 {
+	want := &gateState{self: self, peers: map[netip.Addr]struct{}{}, ctl: t.cfg.ControlPort, in: ruleKeys(self, in), out: ruleKeys(self, out)}
+	for _, p := range peers {
+		if p.Is4() && p != self {
+			want.peers[p] = struct{}{}
+		}
+	}
+	if t.cfg.ControlPort != 0 { // 上游防火墙也要放行控制端口；闸门上它单独判断（gateState.ctl）
 		in, out = append([]Rule(nil), in...), append([]Rule(nil), out...)
 		for _, p := range peers {
 			c := Rule{Peer: p, Proto: "tcp", Port: t.cfg.ControlPort}
 			in, out = append(in, c), append(out, c)
 		}
 	}
-	want := &gateState{self: self, peers: map[netip.Addr]struct{}{}, in: ruleKeys(self, in), out: ruleKeys(self, out)}
-	for _, p := range peers {
-		if p.Is4() && p != self {
-			want.peers[p] = struct{}{}
-		}
-	}
 	old := t.gate.state.Load()
-	tight := &gateState{self: self, peers: map[netip.Addr]struct{}{}, in: intersect(old.in, want.in), out: intersect(old.out, want.out)}
+	tight := &gateState{self: self, peers: map[netip.Addr]struct{}{}, ctl: want.ctl, in: intersect(old.in, want.in), out: intersect(old.out, want.out)}
 	for p := range old.peers {
 		if _, ok := want.peers[p]; ok {
 			tight.peers[p] = struct{}{}
@@ -195,15 +195,16 @@ func (t *Tunnel) Block(inbound bool, r Rule) {
 	defer t.mu.Unlock()
 	old := t.gate.state.Load()
 	k, _ := keyOf(r)
-	nw := &gateState{self: old.self, peers: old.peers, in: old.in, out: old.out}
+	cp := *old // 整体复制：以后加的字段不会被漏掉
+	nw := &cp
 	src := old.out
 	if inbound {
 		src = old.in
 	}
-	m := make(map[flowKey]struct{}, len(src))
-	for key := range src {
+	m := make(map[flowKey]int64, len(src))
+	for key, u := range src {
 		if key != k {
-			m[key] = struct{}{}
+			m[key] = u
 		}
 	}
 	if inbound {
@@ -226,8 +227,8 @@ func (t *Tunnel) IsOpen(inbound bool, r Rule) bool {
 	if inbound {
 		m = st.in
 	}
-	_, ok := m[k]
-	return ok
+	u, ok := m[k]
+	return ok && time.Now().Unix() < u
 }
 
 // SetPeerCerts 给出每个对端此刻接受的隧道证书指纹（来自已验证的设备绑定；续证的重叠窗口内是新旧两张）。

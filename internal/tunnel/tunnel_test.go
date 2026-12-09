@@ -175,10 +175,10 @@ func TestEndpointsThroughGateway(t *testing.T) {
 
 	// 2. 网关默认拒绝一切查询：即使端点两侧都有规则，也拿不到对方地址，建不了会话。
 	pair := func(x, y netip.Addr) {
-		if err := a.tun.SetRules([]netip.Addr{b.ip}, nil, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}}); err != nil {
+		if err := a.tun.SetRules([]netip.Addr{b.ip}, nil, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000, Until: far}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.tun.SetRules([]netip.Addr{a.ip}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000}}, nil); err != nil {
+		if err := b.tun.SetRules([]netip.Addr{a.ip}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000, Until: far}}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,7 +227,7 @@ func TestEndpointsThroughGateway(t *testing.T) {
 	}
 	// 模拟被攻破的 C 去掉了自己的闸门
 	c.tun.gate.state.Store(&gateState{self: c.ip, peers: map[netip.Addr]struct{}{b.ip: {}},
-		in: map[flowKey]struct{}{}, out: ruleKeys(c.ip, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}})})
+		in: map[flowKey]int64{}, out: ruleKeys(c.ip, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000, Until: far}})})
 	c.tun.ctrl.CreateTunnel(b.ip)
 	time.Sleep(2 * time.Second)
 	if c.tun.ctrl.GetHostInfoByVpnAddr(b.ip, false) != nil {
@@ -261,8 +261,8 @@ func TestEndpointsThroughGateway(t *testing.T) {
 func TestRenderIsFixedAndMinimal(t *testing.T) {
 	in := renderInput{ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"),
 		gwVIP: netip.MustParseAddr("10.77.0.1"), gwUnderlay: "192.0.2.1:4242", mtu: 1300,
-		in: []Rule{{Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 22}, {Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 22},
-			{Peer: netip.MustParseAddr("10.77.0.3"), Proto: "icmp", Port: 1}, {Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 0}}}
+		in: []Rule{{Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 22, Until: far}, {Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 22, Until: far},
+			{Peer: netip.MustParseAddr("10.77.0.3"), Proto: "icmp", Port: 1, Until: far}, {Peer: netip.MustParseAddr("10.77.0.3"), Proto: "tcp", Port: 0, Until: far}}}
 	a, err := render(in)
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 // 它与具体端口的键各自增删，读回按规则自己的键。
 func TestGateAllPorts(t *testing.T) {
 	self, peer, other := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3"), netip.MustParseAddr("10.77.0.9")
-	all := Rule{Peer: peer, Proto: "any"}
+	all := Rule{Peer: peer, Proto: "any", Until: far}
 	const syn, ack = 0x02, 0x10
 	udpFrom := func(src, dst netip.Addr, sport, dport uint16) []byte {
 		p := udpPacket(src, dst, dport, "")
@@ -312,8 +312,8 @@ func TestGateAllPorts(t *testing.T) {
 	frag[6] = 0x20
 
 	// 入站全部端口：对端可以连本机任意端口；本机不能借此向对端新建连接。
-	g := newGate(self)
-	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}}, in: ruleKeys(self, []Rule{all}), out: map[flowKey]struct{}{}})
+	g := newGate(self, 0)
+	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}}, in: ruleKeys(self, []Rule{all}), out: map[flowKey]int64{}})
 	for _, c := range []struct {
 		name string
 		out  bool
@@ -339,12 +339,12 @@ func TestGateAllPorts(t *testing.T) {
 	}
 
 	// 不合规的写法不进表。
-	if m := ruleKeys(self, []Rule{{Peer: peer, Proto: "any", Port: 22}, {Peer: peer, Proto: "tcp", Port: 0}, {Peer: peer, Proto: "icmp"}}); len(m) != 0 {
+	if m := ruleKeys(self, []Rule{{Peer: peer, Proto: "any", Port: 22, Until: far}, {Peer: peer, Proto: "tcp", Port: 0, Until: far}, {Peer: peer, Proto: "icmp", Until: far}}); len(m) != 0 {
 		t.Errorf("不合规的规则进了闸门: %v", m)
 	}
 	// 生成给上游的规则：拆成 tcp、udp 两条任意端口，不出现 proto any。
 	raw, err := render(renderInput{ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"),
-		gwVIP: netip.MustParseAddr("10.77.0.1"), gwUnderlay: "192.0.2.1:4242", mtu: 1300, in: []Rule{all, all, {Peer: peer, Proto: "any", Port: 22}}})
+		gwVIP: netip.MustParseAddr("10.77.0.1"), gwUnderlay: "192.0.2.1:4242", mtu: 1300, in: []Rule{all, all, {Peer: peer, Proto: "any", Port: 22, Until: far}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,14 +369,14 @@ func tcpPacket(src, dst netip.Addr, sport, dport uint16, flags byte) []byte {
 
 func TestGate(t *testing.T) {
 	self, peer, other := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3"), netip.MustParseAddr("10.77.0.9")
-	g := newGate(self)
+	g := newGate(self, 0)
 	if g.allowOut(udpPacket(self, peer, 1, "")) || g.allowIn(udpPacket(peer, self, 1, "")) {
 		t.Fatal("空规则放行了包")
 	}
 	// 本机可以访问 peer 的 tcp/22；peer 可以访问本机的 udp/53。
 	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}},
-		out: ruleKeys(self, []Rule{{Peer: peer, Proto: "tcp", Port: 22}, {Peer: self, Proto: "tcp", Port: 22}}),
-		in:  ruleKeys(self, []Rule{{Peer: peer, Proto: "udp", Port: 53}})})
+		out: ruleKeys(self, []Rule{{Peer: peer, Proto: "tcp", Port: 22, Until: far}, {Peer: self, Proto: "tcp", Port: 22, Until: far}}),
+		in:  ruleKeys(self, []Rule{{Peer: peer, Proto: "udp", Port: 53, Until: far}})})
 	const syn, synack, ack = 0x02, 0x12, 0x10
 	frag := tcpPacket(self, peer, 40000, 22, ack)
 	frag[6] = 0x20 // MF：分片
@@ -440,7 +440,7 @@ func TestSetRulesOrderAndBlock(t *testing.T) {
 	t.Cleanup(g.Stop)
 	a := startEndpoint(t, ca, "dev-a", "10.77.0.2", gwAddr)
 	b := netip.MustParseAddr("10.77.0.3")
-	r22, r80 := Rule{Peer: b, Proto: "tcp", Port: 22}, Rule{Peer: b, Proto: "tcp", Port: 80}
+	r22, r80 := Rule{Peer: b, Proto: "tcp", Port: 22, Until: far}, Rule{Peer: b, Proto: "tcp", Port: 80, Until: far}
 	if err := a.tun.SetRules([]netip.Addr{b}, []Rule{r22}, []Rule{r22, r80}); err != nil {
 		t.Fatal(err)
 	}
@@ -459,11 +459,11 @@ func TestSetRulesOrderAndBlock(t *testing.T) {
 		t.Fatal("收紧后的闸门状态不对")
 	}
 	// 全部端口与具体端口并存：各自读回、各自封。封掉具体端口后它读回“已关”（流量仍由全部端口放行）。
-	all := Rule{Peer: b, Proto: "any"}
+	all := Rule{Peer: b, Proto: "any", Until: far}
 	if err := a.tun.SetRules([]netip.Addr{b}, []Rule{all, r22}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !a.tun.IsOpen(true, all) || !a.tun.IsOpen(true, r22) || a.tun.IsOpen(false, all) || a.tun.IsOpen(true, Rule{Peer: b, Proto: "any", Port: 22}) {
+	if !a.tun.IsOpen(true, all) || !a.tun.IsOpen(true, r22) || a.tun.IsOpen(false, all) || a.tun.IsOpen(true, Rule{Peer: b, Proto: "any", Port: 22, Until: far}) {
 		t.Fatal("全部端口的读回不对")
 	}
 	a.tun.Block(true, r22)
@@ -480,6 +480,25 @@ func TestSetRulesOrderAndBlock(t *testing.T) {
 	}
 	if a.tun.IsOpen(false, r22) {
 		t.Fatal("清空规则后仍放行")
+	}
+	// 截止：已过截止的规则读回“已关”；同一规则续上新截止（证明续签）后闸门换成新截止。
+	old := r22
+	old.Until = time.Now().Add(-time.Second).Unix()
+	if err := a.tun.SetRules([]netip.Addr{b}, nil, []Rule{old}); err != nil {
+		t.Fatal(err)
+	}
+	if a.tun.IsOpen(false, r22) {
+		t.Fatal("已过截止的规则读回放行")
+	}
+	renewed := r22
+	renewed.Until = far + 100
+	for _, r := range []Rule{r22, renewed} {
+		if err := a.tun.SetRules([]netip.Addr{b}, nil, []Rule{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u := a.tun.gate.state.Load().out[flowKey{b, protoTCP, 22}]; u != far+100 || !a.tun.IsOpen(false, r22) {
+		t.Fatalf("续签后闸门的截止 = %d，预期 %d", u, far+100)
 	}
 }
 
@@ -593,10 +612,10 @@ func TestSetCertRenewal(t *testing.T) {
 	a := &node{tun: atn, pipe: ap, ip: netip.MustParseAddr("10.77.0.2")}
 	b := startEndpoint(t, ca, "dev-b", "10.77.0.3", gwAddr)
 	g.SetQueryFilter(func(q, target netip.Addr) bool { return q != target })
-	if err := a.tun.SetRules([]netip.Addr{b.ip}, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}}, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000}}); err != nil {
+	if err := a.tun.SetRules([]netip.Addr{b.ip}, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000, Until: far}}, []Rule{{Peer: b.ip, Proto: "udp", Port: 5000, Until: far}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.tun.SetRules([]netip.Addr{a.ip}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000}}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000}}); err != nil {
+	if err := b.tun.SetRules([]netip.Addr{a.ip}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000, Until: far}}, []Rule{{Peer: a.ip, Proto: "udp", Port: 5000, Until: far}}); err != nil {
 		t.Fatal(err)
 	}
 	oldFP := ca.fp(acrt)
@@ -653,4 +672,56 @@ func TestSetCertRenewal(t *testing.T) {
 		t.Fatal("只认新证书后会话被拆了")
 	}
 	ping("after")
+}
+
+// far 是测试里规则的截止：远在测试结束之后。
+var far = time.Now().Add(24 * time.Hour).Unix()
+
+// 截止（POL-05）：闸门按包比对每条规则的绝对截止，过了截止或截止为 0 的规则不放行；
+// 对端控制端口单独判断，不受截止约束，只对与本机有中央规则的对端、只走 TCP（规格 L387：证明过期后仍要送达阻断通知）。
+func TestGateDeadlineAndControlPort(t *testing.T) {
+	self, peer, other := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3"), netip.MustParseAddr("10.77.0.9")
+	const ctl, syn, ack = 4243, 0x02, 0x10
+	past := time.Now().Add(-time.Second).Unix()
+	g := newGate(self, ctl)
+	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}}, ctl: ctl,
+		in: ruleKeys(self, []Rule{{Peer: peer, Proto: "tcp", Port: 22, Until: past}, {Peer: peer, Proto: "udp", Port: 53, Until: far},
+			{Peer: peer, Proto: "tcp", Port: 80}}),
+		out: ruleKeys(self, []Rule{{Peer: peer, Proto: "tcp", Port: 443, Until: past}})})
+	udpTo := func(src, dst netip.Addr, dport uint16) []byte { return udpPacket(src, dst, dport, "") }
+	for _, c := range []struct {
+		name string
+		out  bool
+		pkt  []byte
+		want bool
+	}{
+		{"入站：已过截止", false, tcpPacket(peer, self, 40000, 22, syn), false},
+		{"入站：截止未到", false, udpTo(peer, self, 53), true},
+		{"入站：没有截止（0）", false, tcpPacket(peer, self, 40000, 80, syn), false},
+		{"出站：已过截止", true, tcpPacket(self, peer, 40000, 443, syn), false},
+		{"出站：已过截止的服务回程", true, tcpPacket(self, peer, 22, 40000, ack), false},
+		{"入站：对端连本机控制端口", false, tcpPacket(peer, self, 40000, ctl, syn), true},
+		{"出站：本机连对端控制端口", true, tcpPacket(self, peer, 40000, ctl, syn), true},
+		{"入站：控制端口的回程", false, tcpPacket(peer, self, ctl, 40000, ack), true},
+		{"出站：本机控制端口的回程", true, tcpPacket(self, peer, ctl, 40000, ack), true},
+		{"入站：控制端口来自没有规则的地址", false, tcpPacket(other, self, 40000, ctl, syn), false},
+		{"出站：到没有规则的地址的控制端口", true, tcpPacket(self, other, 40000, ctl, syn), false},
+		{"入站：控制端口号但走 UDP", false, udpTo(peer, self, ctl), false},
+	} {
+		got := g.allowIn(c.pkt)
+		if c.out {
+			got = g.allowOut(c.pkt)
+		}
+		if got != c.want {
+			t.Errorf("%s: 得到 %v", c.name, got)
+		}
+	}
+	// 截止为 0 的规则不进表；同一个键取最晚的截止；收紧时取较早的截止。
+	k := flowKey{peer, protoTCP, 22}
+	if m := ruleKeys(self, []Rule{{Peer: peer, Proto: "tcp", Port: 22, Until: 100}, {Peer: peer, Proto: "tcp", Port: 22, Until: 300}, {Peer: peer, Proto: "tcp", Port: 23}}); len(m) != 1 || m[k] != 300 {
+		t.Errorf("ruleKeys = %v", m)
+	}
+	if m := intersect(map[flowKey]int64{k: 300}, map[flowKey]int64{k: 200}); m[k] != 200 {
+		t.Errorf("intersect 没取较早的截止: %v", m)
+	}
 }

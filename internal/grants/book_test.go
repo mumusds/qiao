@@ -592,7 +592,7 @@ func TestReplayOldReceiptAfterWithdraw(t *testing.T) {
 	a, b := l.a, l.b
 	id, rc := l.establish(a, b, "tcp", 22, h8, h1)
 
-	noErr(t, b.book.Refuse(bg, b.w, id))
+	noErr(t, b.book.Refuse(bg, b.w, id, 0))
 	if len(b.evalIn()) != 0 {
 		t.Fatal("撤回后 B 仍放行")
 	}
@@ -622,7 +622,7 @@ func TestReplayReceiptBeforeWithdrawArrives(t *testing.T) {
 	a, b := l.a, l.b
 	id, rc := l.establish(a, b, "tcp", 22, h8, h1)
 
-	noErr(t, b.book.Refuse(bg, b.w, id)) // 撤回还在路上
+	noErr(t, b.book.Refuse(bg, b.w, id, 0)) // 撤回还在路上
 	if _, err := a.recv(b, KindReceipt, rc); err != nil {
 		t.Fatalf("撤回到达之前重复的回执应当无害：%v", err)
 	}
@@ -642,7 +642,7 @@ func TestLateReceiptAfterWithdrawNeverDelivered(t *testing.T) {
 	a, b := l.a, l.b
 	id := l.request(a, b, "tcp", 22, h8)
 	rc := l.grant(b, id, h1) // 回执签出但滞留在路上
-	noErr(t, b.book.Refuse(bg, b.w, id))
+	noErr(t, b.book.Refuse(bg, b.w, id, 0))
 	// 待发队列里只剩撤回：回执已被替换。
 	if p := b.pending(a.id); len(p) != 1 || p[0].Kind != KindDecision {
 		t.Fatalf("B 的待发队列 %+v", p)
@@ -804,7 +804,7 @@ func TestTerminalDecisionNeedsNewRevision(t *testing.T) {
 				oldRc = l.grant(b, id, h1)
 				l.deliver(b, a)
 			}
-			noErr(t, b.book.Refuse(bg, b.w, id))
+			noErr(t, b.book.Refuse(bg, b.w, id, 0))
 			wantState := StDenied
 			if withdraw {
 				wantState = StWithdrawn
@@ -907,7 +907,7 @@ func TestRefuseAtomicAndIdempotent(t *testing.T) {
 			tc.prep(l, id)
 			seqBefore := b.in(id).Seq
 
-			noErr(t, b.book.Refuse(bg, b.w, id))
+			noErr(t, b.book.Refuse(bg, b.w, id, 0))
 			r := b.in(id)
 			if r.State != tc.wantState || r.Applied || r.Seq <= seqBefore || r.noticeRaw == nil {
 				t.Fatalf("拒绝后入口行 %+v", r)
@@ -926,7 +926,7 @@ func TestRefuseAtomicAndIdempotent(t *testing.T) {
 			}
 			// 幂等。
 			l.clk.Advance(time.Minute)
-			noErr(t, b.book.Refuse(bg, b.w, id))
+			noErr(t, b.book.Refuse(bg, b.w, id, 0))
 			if r2 := b.in(id); r2.State != tc.wantState || r2.Seq != r.Seq || !bytes.Equal(r2.noticeRaw, r.noticeRaw) {
 				t.Fatalf("重复拒绝改了行 %+v", r2)
 			}
@@ -940,11 +940,11 @@ func TestRefuseAtomicAndIdempotent(t *testing.T) {
 func TestRefuseErrors(t *testing.T) {
 	l := newLab(t)
 	a, b := l.a, l.b
-	wantErr(t, b.book.Refuse(bg, b.w, "req-nope"), ErrNotFound, "不存在的申请")
+	wantErr(t, b.book.Refuse(bg, b.w, "req-nope", 0), ErrNotFound, "不存在的申请")
 	id := l.request(a, b, "tcp", 22, h8)
 	noErr(t, a.book.Cancel(bg, a.w, id))
 	l.deliver(a, b)
-	wantErr(t, b.book.Refuse(bg, b.w, id), ErrState, "已取消的申请")
+	wantErr(t, b.book.Refuse(bg, b.w, id, 0), ErrState, "已取消的申请")
 	if len(b.pending("")) != 0 {
 		t.Fatal("失败的拒绝不应进待发队列")
 	}
@@ -1275,7 +1275,7 @@ func TestReceiptInWrongState(t *testing.T) {
 	check("已取消", d2, StCancelled)
 	// 已被拒绝。
 	d3 := l.request(a, b, "tcp", 22, h8)
-	noErr(t, b.book.Refuse(bg, b.w, d3))
+	noErr(t, b.book.Refuse(bg, b.w, d3, 0))
 	l.deliver(b, a)
 	check("已被拒绝", d3, StDenied)
 	// 待处理已过期并被整理。
@@ -1610,7 +1610,7 @@ func TestPendingExpiry(t *testing.T) {
 			t.Fatalf("整理后 A=%q B=%q", a.out(id).State, b.in(id).State)
 		}
 		wantErr(t, b.book.Approve(bg, b.w, id, h1), ErrState, "过期后批准")
-		wantErr(t, b.book.Refuse(bg, b.w, id), ErrState, "过期后拒绝")
+		wantErr(t, b.book.Refuse(bg, b.w, id, 0), ErrState, "过期后拒绝")
 		if len(b.evalIn()) != 0 || len(b.pending("")) != 0 {
 			t.Fatal("过期的申请不应有任何效果")
 		}
@@ -1735,7 +1735,7 @@ func TestEvaluateOrderAndMultiplePeers(t *testing.T) {
 		t.Fatalf("B 的出站 %+v", out)
 	}
 	// 撤回其中一条不影响其余。
-	noErr(t, b.book.Refuse(bg, b.w, id443))
+	noErr(t, b.book.Refuse(bg, b.w, id443, 0))
 	if in := b.evalIn(); len(in) != 3 || has(in, id443) {
 		t.Fatalf("撤回一条后 %+v", in)
 	}
@@ -1791,7 +1791,7 @@ func TestResyncAfterWithdrawEndsNotAllowed(t *testing.T) {
 	l := newLab(t)
 	a, b := l.a, l.b
 	id, _ := l.establish(a, b, "tcp", 22, h8, h1)
-	noErr(t, b.book.Refuse(bg, b.w, id)) // A 离线，撤回没送到
+	noErr(t, b.book.Refuse(bg, b.w, id, 0)) // A 离线，撤回没送到
 	noErr(t, a.book.Resync(bg, b.id))
 	if has(a.evalOut(), id) {
 		t.Fatal("Resync 之后 A 不应放行")
@@ -1822,7 +1822,7 @@ func TestResyncNotSatisfiedByReplayedReceipt(t *testing.T) {
 	l := newLab(t)
 	a, b := l.a, l.b
 	id, rc := l.establish(a, b, "tcp", 22, h8, h1)
-	noErr(t, b.book.Refuse(bg, b.w, id)) // 撤回被中间人扣住
+	noErr(t, b.book.Refuse(bg, b.w, id, 0)) // 撤回被中间人扣住
 	noErr(t, a.book.Resync(bg, b.id))
 	if has(a.evalOut(), id) {
 		t.Fatal("Resync 之后 A 不应放行")
@@ -1876,7 +1876,7 @@ func TestRestartSourceWhileWithdrawn(t *testing.T) {
 	a, b := l.a, l.b
 	id, _ := l.establish(a, b, "tcp", 22, h8, h1)
 	a.reopen()
-	noErr(t, b.book.Refuse(bg, b.w, id))
+	noErr(t, b.book.Refuse(bg, b.w, id, 0))
 	noErr(t, a.book.Resync(bg, b.id))
 	_, _, errs := l.deliverErrs(a, b)
 	if len(errs) != 0 {
@@ -1894,7 +1894,7 @@ func TestRestartDestination(t *testing.T) {
 	unapplied := l.request(a, b, "tcp", 443, h8)
 	noErr(t, b.book.Approve(bg, b.w, unapplied, h1))
 	denied := l.request(a, b, "udp", 53, h8)
-	noErr(t, b.book.Refuse(bg, b.w, denied))
+	noErr(t, b.book.Refuse(bg, b.w, denied, 0))
 	pendingBefore := b.pending("")
 	rowBefore := *b.in(unapplied)
 
@@ -1944,7 +1944,7 @@ func TestRestartDestination(t *testing.T) {
 	}
 	// 重启后序号继续递增，不回退。
 	seq := b.in(unapplied).Seq
-	noErr(t, b.book.Refuse(bg, b.w, applied))
+	noErr(t, b.book.Refuse(bg, b.w, applied, 0))
 	if b.in(applied).Seq <= seq {
 		t.Fatal("重启后 Seq 没有继续递增")
 	}
@@ -1996,7 +1996,7 @@ func TestOutbox(t *testing.T) {
 	rid := l.request(c, b, "tcp", 22, h8)
 	l.grant(b, rid, h1)
 	oRc := b.pending(c.id)[0]
-	noErr(t, b.book.Refuse(bg, b.w, rid))
+	noErr(t, b.book.Refuse(bg, b.w, rid, 0))
 	noErr(t, b.book.Delivered(bg, oRc))
 	q := b.pending(c.id)
 	if len(q) != 1 || q[0].Kind != KindDecision {
@@ -2030,8 +2030,8 @@ func TestOpenWithoutSigner(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantErr(t, ro.Approve(bg, b.w, idPending, h1), ErrState, "无密钥批准")
-	wantErr(t, ro.Refuse(bg, b.w, idPending), ErrState, "无密钥拒绝")
-	wantErr(t, ro.Refuse(bg, b.w, idApproved), ErrState, "无密钥撤回")
+	wantErr(t, ro.Refuse(bg, b.w, idPending, 0), ErrState, "无密钥拒绝")
+	wantErr(t, ro.Refuse(bg, b.w, idApproved, 0), ErrState, "无密钥撤回")
 	wantErr(t, ro.MarkApplied(bg, b.w, idApproved), ErrState, "无密钥签回执")
 	if b.in(idPending).State != StPending || b.in(idApproved).State != StApproved || b.in(idApproved).Applied || len(b.pending("")) != 0 {
 		t.Fatal("无密钥的操作改了状态")
@@ -2065,7 +2065,7 @@ func TestDigestAndHide(t *testing.T) {
 	wantErr(t, b.book.Hide(bg, true, id), ErrState, "待处理的行不能删")
 	noErr(t, b.book.Approve(bg, b.w, id, h1))
 	wantErr(t, b.book.Hide(bg, true, id), ErrState, "已批准的行不能删")
-	noErr(t, b.book.Refuse(bg, b.w, id))
+	noErr(t, b.book.Refuse(bg, b.w, id, 0))
 	noErr(t, b.book.Hide(bg, true, id))
 	if rows, _ := b.book.Inbound(bg); len(rows) != 0 {
 		t.Fatalf("删除后仍在列表里：%+v", rows)
@@ -2198,7 +2198,7 @@ func TestConcurrentSmoke(t *testing.T) {
 					fail("MarkApplied %d: %v", i, err)
 				}
 				if i%2 == 0 {
-					if err := b.book.Refuse(bg, b.w, id); err != nil {
+					if err := b.book.Refuse(bg, b.w, id, 0); err != nil {
 						fail("Refuse %d: %v", i, err)
 					}
 				}
@@ -2323,7 +2323,7 @@ func TestWildcardRulesAndAllPortsGrant(t *testing.T) {
 			t.Fatalf("全部端口的授权没有按 any/0 永久放行: %+v", got)
 		}
 		// 撤回全部端口不影响同一目的端上别人的具体端口。
-		noErr(t, l.b.book.Refuse(bg, l.b.w, all))
+		noErr(t, l.b.book.Refuse(bg, l.b.w, all, 0))
 		if has(l.b.evalIn(), all) || !has(l.b.evalIn(), one) {
 			t.Error("撤回全部端口后的放行集合不对")
 		}
@@ -2466,7 +2466,7 @@ func TestPendingLimit(t *testing.T) {
 		t.Fatalf("拒收的申请留下了入口行：%v", err)
 	}
 	// 目的端拒绝一条之后，重送的那份就收下。
-	noErr(t, b.book.Refuse(bg, b.w, id1))
+	noErr(t, b.book.Refuse(bg, b.w, id1, 0))
 	_, _, _, err = b.book.Handle(bg, b.w, a.id, q[0].Kind, q[0].Raw)
 	noErr(t, err)
 	if st := b.in(id3).State; st != StPending {

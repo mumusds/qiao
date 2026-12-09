@@ -170,6 +170,7 @@ components:
         effective: {type: boolean, description: 本机此刻是否放行}
         reason: {type: string}
         applied: {type: boolean}
+        notice_at: {type: integer, description: 入口行的拒绝或撤回通知被对端收下的时刻；0 = 还没送达（规格 L277）}
         not_before: {type: integer}
         not_after: {type: integer, description: 0 = 永久}
         expires: {type: integer}
@@ -196,6 +197,7 @@ components:
         pending_in: {type: integer}
         pending_out: {type: integer}
         unfinished: {type: string}
+        halt: {type: string, description: 非空时本机暂停全部业务访问，值是原因：时钟失信（POL-05）或启动时本机库写不进（规格 L279）}
         event_seq: {type: integer}
         audit:
           type: object
@@ -216,7 +218,7 @@ components:
       properties:
         id: {type: integer}
         seq: {type: integer}
-        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied]}
+        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt]}
         key: {type: string}
         subject: {type: string}
         detail: {type: string}

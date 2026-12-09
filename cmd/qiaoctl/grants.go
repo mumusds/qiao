@@ -366,7 +366,7 @@ func linkText(l ipc.Link, loc *time.Location) string {
 
 func eventText(e grants.Event) string {
 	kind := map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
-		grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试"}[e.Kind]
+		grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试", grants.EvHalt: "全部暂停"}[e.Kind]
 	s := fmt.Sprintf("%s  [%s] %s", time.Unix(e.Created, 0).Local().Format("01-02 15:04:05"), kind, e.Detail)
 	if e.Subject != "" {
 		s += "（" + e.Subject + "）"
@@ -712,13 +712,16 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		if *asJSON {
 			return json.NewEncoder(os.Stdout).Encode(map[string]any{"policy_version": st.PolicyVersion, "proof_valid_until": st.ProofValidUntil,
-				"proof_problem": st.ProofProblem, "unfinished": st.Unfinished, "outbound": st.Outbound, "inbound": st.Inbound})
+				"proof_problem": st.ProofProblem, "unfinished": st.Unfinished, "halt": st.Halt, "outbound": st.Outbound, "inbound": st.Inbound})
 		}
 		fmt.Printf("策略版本 %d；", st.PolicyVersion)
 		if st.ProofValidUntil == 0 || st.ProofProblem != "" {
 			fmt.Printf("中央状态证明不可用（%s）：业务访问全部暂停。\n", st.ProofProblem)
 		} else {
 			fmt.Printf("中央状态证明有效至 %s。\n", time.Unix(st.ProofValidUntil, 0).Local().Format("2006-01-02 15:04:05 MST"))
+		}
+		if st.Halt != "" {
+			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)
 		}
 		switch {
 		case st.Audit.Full:

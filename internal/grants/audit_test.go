@@ -87,7 +87,7 @@ func TestAuditTrail(t *testing.T) {
 	}
 
 	// 目的端撤回；来源端收到。
-	noErr(t, b.book.Refuse(bg, b.w, id))
+	noErr(t, b.book.Refuse(bg, b.w, id, 0))
 	l.deliver(b, a)
 	sameKinds(t, kinds(b.seal(kb)), "in/"+core.AuditRequestReceived, "in/"+core.AuditGrantApproved, "in/"+core.AuditGrantApplied, "in/"+core.AuditGrantWithdrawn)
 
@@ -176,8 +176,8 @@ func TestAuditFullBlocksOnlyNewGrants(t *testing.T) {
 	if !has(a.evalOut(), live) || !has(b.evalIn(), live) {
 		t.Fatal("已生效的授权不应受影响")
 	}
-	noErr(t, b.book.Refuse(bg, b.w, waiting))
-	noErr(t, b.book.Refuse(bg, b.w, live))
+	noErr(t, b.book.Refuse(bg, b.w, waiting, 0))
+	noErr(t, b.book.Refuse(bg, b.w, live, 0))
 	noErr(t, a.book.Cancel(bg, a.w, live))
 
 	// 腾出空间（提高上限）之后恢复。

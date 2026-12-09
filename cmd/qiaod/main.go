@@ -185,10 +185,6 @@ func run(o options) error {
 	defer book.Close()
 	book.SetAuditLimit(o.auditMax)
 	book.SetPendingLimit(o.maxPending)
-	// 上次运行留下的未结束连接记录：结束时间无从得知，照实标为未知。
-	if err := book.LinksCloseUnknown(ctx); err != nil {
-		return err
-	}
 	bootID := make([]byte, 8)
 	if _, err := rand.Read(bootID); err != nil {
 		return err

@@ -451,6 +451,8 @@ func (r *Report) checkProof(st *ipc.Status, now time.Time) {
 			why = "证明已过截止时间"
 		}
 		r.add("state-proof", Fail, "没有有效的中央状态证明，业务访问全部暂停："+why, fix)
+	case st.Halt != "":
+		r.add("state-proof", Fail, "业务访问全部暂停："+st.Halt, "按原因校正本机时钟（NTP），或腾出本机库所在磁盘；恢复后自动放开")
 	case st.Unfinished != "":
 		r.add("state-proof", Fail, "最近一次规则下发未完成，相关范围保持阻断："+st.Unfinished, "查看 qiaod 日志；问题消除后自动重试")
 	default:

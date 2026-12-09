@@ -13,6 +13,8 @@ type Rule struct {
 	Peer  netip.Addr
 	Proto string // "tcp" 或 "udp"
 	Port  uint16
+	// Until 是这条规则在闸门上的绝对截止（Unix 秒）。不大于 0 时闸门不放行；只影响闸门，不写进上游配置。
+	Until int64
 }
 
 // Tuning 是可调的时间与计数参数。零值取默认。默认值见 docs/dev/10。

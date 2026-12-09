@@ -219,8 +219,10 @@ type Row struct {
 	NotAfter  int64  `json:"not_after"` // 0 = 永久
 	Expires   int64  `json:"expires"`   // 待处理截止
 	Applied   bool   `json:"applied"`   // 入口：批准已在本机数据面生效并签了回执
-	Created   int64  `json:"created"`
-	Updated   int64  `json:"updated"`
+	// NoticeAt 是入口行最近一份拒绝或撤回通知被对端收下的时刻（0 = 还没送达；POL-04 规格 L277 的通知进度）。
+	NoticeAt int64 `json:"notice_at,omitempty"`
+	Created  int64 `json:"created"`
+	Updated  int64 `json:"updated"`
 	// Digest 是本行所依据的签名申请原文的 SHA-256（十六进制）。本机批准时须回传它与修订号，
 	// 保证批准的就是操作者看到的那一份（OPS-02）。草稿没有原文，为空。
 	Digest string `json:"digest,omitempty"`
@@ -243,6 +245,16 @@ type Book struct {
 	auditMax int64
 	// maxPending 是同一对端待处理申请的条数上限（UX-03）；0 = 不限。
 	maxPending int
+	// held 记录“本机已在数据面封住、但拒绝、撤回或取消还没能写进库”的申请（见 heldKey；值是操作者所见的修订号，0 = 不核对）。
+	// 在写成功之前判定一律不放行（规格 L279“持久写入……失败时维持阻断并明确提示‘未完成’”）。只在内存：
+	// 服务重启后库里仍是原状态，调用方须如实告诉操作者重启前要再操作一次。
+	held map[heldKey]uint64
+}
+
+// heldKey 区分入口（拒绝、撤回）与出口（取消）：同一个申请编号在两个方向上是两条记录。
+type heldKey struct {
+	out bool
+	id  string
 }
 
 // SetPendingLimit 设定同一对端之间待处理申请的条数上限；0 表示不限。
@@ -315,7 +327,7 @@ func scanRow(sc interface{ Scan(...any) error }, r *Row, applied *int) error {
 	dst := []any{&r.RequestID, &r.Revision, &r.Peer, &r.Proto, &r.Port, &r.Seconds, &r.RuleID, &r.GrantGen, &r.State, &r.Seq,
 		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw, &r.hidden}
 	if applied != nil {
-		dst = append(dst, applied)
+		dst = append(dst, applied, &r.NoticeAt)
 	}
 	if err := sc.Scan(dst...); err != nil {
 		return err
@@ -332,7 +344,7 @@ func getRow(tx *sql.Tx, table, id string) (*Row, error) {
 	var err error
 	if table == "inbound" {
 		var ap int
-		err = scanRow(tx.QueryRow(`SELECT `+rowCols+`, applied FROM inbound WHERE request_id = ?`, id), r, &ap)
+		err = scanRow(tx.QueryRow(`SELECT `+rowCols+`, applied, notice_at FROM inbound WHERE request_id = ?`, id), r, &ap)
 		r.Applied = ap != 0
 	} else {
 		err = scanRow(tx.QueryRow(`SELECT `+rowCols+` FROM outbound WHERE request_id = ?`, id), r, nil)
@@ -346,7 +358,7 @@ func getRow(tx *sql.Tx, table, id string) (*Row, error) {
 func listRows(tx *sql.Tx, table string) ([]Row, error) {
 	q := `SELECT ` + rowCols
 	if table == "inbound" {
-		q += `, applied`
+		q += `, applied, notice_at`
 	}
 	rows, err := tx.Query(q + ` FROM ` + table + ` ORDER BY created, request_id`)
 	if err != nil {
@@ -449,6 +461,39 @@ func enqueue(tx *sql.Tx, peer, id string, kind int, raw []byte, now int64) error
 	return err
 }
 
+// migrationNotice：入口行记拒绝或撤回通知被对端收下的时刻（M2-B，规格 L277、T06）。
+var migrationNotice = store.Migration{Version: 5, SQL: `
+ALTER TABLE inbound ADD COLUMN notice_at INTEGER NOT NULL DEFAULT 0;
+`}
+
+// ProbeWrite 试写一次本机库，顺带把墙上时钟的高水位（只升不降）记进去。
+// 服务启动时用它确认库可写：写不进时无法保证之后的拒绝能落盘，调用方应当先封住全部业务
+// （规格 L279“无法判断是否恢复了最新状态时封住相关范围”）。高水位供下次启动时发现时钟被往回拨（POL-05、T07）。
+//
+// reset 为真时直接写成此刻（不取较大值）：在当前时钟下重新取得可信状态之后用，免得一次错误的未来时刻让以后每次启动都判为失信。
+func (b *Book) ProbeWrite(ctx context.Context, reset bool) error {
+	q := `INSERT INTO meta (k, v) VALUES ('wall_high', ?) ON CONFLICT (k) DO UPDATE SET v = max(v, excluded.v)`
+	if reset {
+		q = `INSERT INTO meta (k, v) VALUES ('wall_high', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`
+	}
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(q, b.now().Unix())
+		return err
+	})
+}
+
+// WallHigh 返回本机库记下的墙上时钟高水位（Unix 秒；没有记录为 0）。
+func (b *Book) WallHigh(ctx context.Context) (v int64, err error) {
+	err = b.db.View(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRow(`SELECT v FROM meta WHERE k = 'wall_high'`).Scan(&v)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return
+}
+
 // ---------- 出口（本机是访问来源）----------
 
 // Draft 新建一条草稿。草稿只在本机，不发给任何人（T27）。
@@ -474,7 +519,7 @@ func (b *Book) Edit(ctx context.Context, id, proto string, port uint16, seconds 
 	b.mu.Lock()
 	delete(b.synced, id)
 	b.mu.Unlock()
-	return b.db.Update(ctx, func(tx *sql.Tx) error {
+	err := b.db.Update(ctx, func(tx *sql.Tx) error {
 		r, err := getRow(tx, "outbound", id)
 		if err != nil {
 			return err
@@ -486,6 +531,10 @@ func (b *Book) Edit(ctx context.Context, id, proto string, port uint16, seconds 
 			WHERE request_id=?`, proto, port, seconds, StDraft, b.now().Unix(), id)
 		return err
 	})
+	if err == nil {
+		b.unhold(heldKey{out: true, id: id}) // 操作者之后改了这条记录：此前没写成的取消作废
+	}
+	return err
 }
 
 // Rebind 处理“申请发出之后、对方批准之前，覆盖它的中央规则换了”的情况：按当前规则把申请重新签成新修订。
@@ -506,8 +555,8 @@ func (b *Book) Rebind(ctx context.Context, w *World) (int, error) {
 	n := 0
 	for i := range rows {
 		r := &rows[i]
-		if r.State != StRequested {
-			continue
+		if r.State != StRequested || b.isHeld(heldKey{out: true, id: r.RequestID}) {
+			continue // 取消还没写成的不重签：那会让对端以为申请仍然有效
 		}
 		rule := w.rule(w.Self.DeviceID, r.Peer, r.Proto, r.Port)
 		if rule == nil || (rule.RuleID == r.RuleID && rule.GrantGeneration == r.GrantGen) {
@@ -524,6 +573,14 @@ func (b *Book) Rebind(ctx context.Context, w *World) (int, error) {
 // Submit 把草稿（或被拒、过期、撤回后的记录）签成新的修订并放进待发队列。
 // 中央策略里没有覆盖它的规则时拒绝（“待中央处理”）。
 func (b *Book) Submit(ctx context.Context, w *World, id string) error {
+	err := b.submit(ctx, w, id)
+	if err == nil {
+		b.unhold(heldKey{out: true, id: id}) // 操作者重新提交：此前没写成的取消作废
+	}
+	return err
+}
+
+func (b *Book) submit(ctx context.Context, w *World, id string) error {
 	if b.signer == nil {
 		return ErrState
 	}
@@ -573,7 +630,13 @@ func (b *Book) Submit(ctx context.Context, w *World, id string) error {
 
 // Cancel 取消一条出口记录。草稿直接删除；已发出的签一份“已取消”的修订通知目的端，
 // 本机立即不再使用这条许可（不等对端确认）。
+//
+// 写库失败（磁盘满等）时这条记录记为 held：判定一律不放行，RetryHeld 会继续重写（规格 L279；A 撤回出站同样先在本机执行）。
 func (b *Book) Cancel(ctx context.Context, w *World, id string) error {
+	return b.holding(heldKey{out: true, id: id}, 0, func() error { return b.cancel(ctx, w, id) })
+}
+
+func (b *Book) cancel(ctx context.Context, w *World, id string) error {
 	b.mu.Lock()
 	delete(b.synced, id)
 	b.mu.Unlock()
@@ -634,6 +697,14 @@ func (b *Book) nextSeq(tx *sql.Tx) (uint64, error) {
 // 实际截止取“申请的时长、本机选择、中央上限”三者中最短的，从现在起算，此后不再改变。
 // 返回后规则尚未生效：调用方把 Effective 的结果写进数据面并读回，再调用 MarkApplied 签回执。
 func (b *Book) Approve(ctx context.Context, w *World, id string, seconds uint64) error {
+	err := b.approve(ctx, w, id, seconds)
+	if err == nil {
+		b.unhold(heldKey{id: id}) // 操作者重新批准：此前没写成的拒绝或撤回作废
+	}
+	return err
+}
+
+func (b *Book) approve(ctx context.Context, w *World, id string, seconds uint64) error {
 	if b.signer == nil {
 		return ErrState
 	}
@@ -739,15 +810,98 @@ func (b *Book) MarkApplied(ctx context.Context, w *World, id string) error {
 
 // Refuse 拒绝（尚未批准）或撤回（已批准）一条入口申请。调用方必须在调用之前先在数据面封住该范围；
 // 这里在同一个事务里落盘拒绝与待发通知。不依赖网关或对端的任何回应。
-func (b *Book) Refuse(ctx context.Context, w *World, id string) error {
+//
+// rev 是操作者看到的修订号（0 = 不核对）。修订已变时返回 ErrStale，不替操作者否决他没看到的新修订。
+// 写库失败（磁盘满等）时这条申请记为 held：判定一律不放行，RetryHeld 会继续重写，直到写成或遇到终态错误（规格 L279）。
+func (b *Book) Refuse(ctx context.Context, w *World, id string, rev uint64) error {
 	if b.signer == nil {
 		return ErrState
 	}
+	return b.holding(heldKey{id: id}, rev, func() error { return b.refuse(ctx, w, id, rev) })
+}
+
+// holding 先把 k 记为 held，再执行写库；写成或遇到终态错误时撤掉，其他错误留着由 RetryHeld 重写。
+func (b *Book) holding(k heldKey, rev uint64, write func() error) error {
+	b.mu.Lock()
+	if b.held == nil {
+		b.held = map[heldKey]uint64{}
+	}
+	b.held[k] = rev
+	b.mu.Unlock()
+	err := write()
+	if err == nil || writeFinal(err) {
+		b.unhold(k)
+	}
+	return err
+}
+
+// writeFinal：这些错误表示不必再写（申请不存在、状态不允许、修订已变），其他错误都当作还要重试。
+func writeFinal(err error) bool {
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrState) || errors.Is(err, ErrStale)
+}
+
+// Unwritten 说明 Refuse 或 Cancel 返回的错误是“没写进库、已记为 held 并会自动重写”，而不是终态错误。
+func Unwritten(err error) bool { return err != nil && !writeFinal(err) }
+
+func (b *Book) unhold(k heldKey) {
+	b.mu.Lock()
+	delete(b.held, k)
+	b.mu.Unlock()
+}
+
+func (b *Book) isHeld(k heldKey) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.held[k]
+	return ok
+}
+
+// IsHeld 说明这一行的拒绝、撤回（out 为假）或取消（out 为真）已在本机封住、但还没写进库。
+func (b *Book) IsHeld(out bool, id string) bool { return b.isHeld(heldKey{out: out, id: id}) }
+
+// Held 是已在数据面封住、但决定还没写进库的条数。
+func (b *Book) Held() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.held)
+}
+
+// RetryHeld 重写所有 held 的拒绝、撤回与取消。返回写成的条数与仍未写成时最后一次的错误。
+func (b *Book) RetryHeld(ctx context.Context, w *World) (done int, err error) {
+	b.mu.Lock()
+	todo := make(map[heldKey]uint64, len(b.held))
+	for k, rev := range b.held {
+		todo[k] = rev
+	}
+	b.mu.Unlock()
+	for k, rev := range todo {
+		var e error
+		if k.out {
+			e = b.cancel(ctx, w, k.id)
+		} else {
+			e = b.refuse(ctx, w, k.id, rev)
+		}
+		if e == nil || writeFinal(e) {
+			b.unhold(k)
+			if e == nil {
+				done++
+			}
+			continue
+		}
+		err = e
+	}
+	return done, err
+}
+
+func (b *Book) refuse(ctx context.Context, w *World, id string, rev uint64) error {
 	now := b.now()
 	return b.db.Update(ctx, func(tx *sql.Tx) error {
 		r, err := getRow(tx, "inbound", id)
 		if err != nil {
 			return err
+		}
+		if rev != 0 && r.Revision != rev {
+			return ErrStale
 		}
 		action, state := core.ActionDeny, StDenied
 		switch r.State {
@@ -770,7 +924,7 @@ func (b *Book) Refuse(ctx context.Context, w *World, id string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE inbound SET state=?, seq=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
+		if _, err := tx.Exec(`UPDATE inbound SET state=?, seq=?, applied=0, notice_raw=?, notice_at=0, updated=? WHERE request_id=?`,
 			state, seq, raw, now.Unix(), id); err != nil {
 			return err
 		}
@@ -1069,8 +1223,18 @@ func (b *Book) Delivered(ctx context.Context, o Outgoing) error {
 	now := b.now().Unix()
 	return b.db.Update(ctx, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`DELETE FROM outbox WHERE id = ? AND raw = ?`, o.ID, o.Raw)
-		if err != nil || o.Kind != KindRequest {
+		if err != nil {
 			return err
+		}
+		if o.Kind == KindDecision {
+			// 拒绝或撤回通知被对端收下：记下时刻，界面据此显示“通知已送达”（规格 L277）。
+			if n, _ := res.RowsAffected(); n > 0 {
+				_, err = tx.Exec(`UPDATE inbound SET notice_at=? WHERE request_id=? AND notice_raw=?`, now, o.RequestID, o.Raw)
+			}
+			return err
+		}
+		if o.Kind != KindRequest {
+			return nil
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return nil
@@ -1172,6 +1336,9 @@ func window(r *Row, now time.Time) (bool, string) {
 
 // JudgeOut 判定一条出口行现在是否放行，并给出不放行的理由。
 func (b *Book) JudgeOut(w *World, r *Row, now time.Time) (bool, string) {
+	if b.isHeld(heldKey{out: true, id: r.RequestID}) {
+		return false, "本机已停用，但取消还没写进本机库（未完成）"
+	}
 	if ok, why := judgeCentral(w, w.Self.DeviceID, r.Peer, r, now); !ok {
 		return false, why
 	}
@@ -1198,6 +1365,9 @@ func (b *Book) JudgeOut(w *World, r *Row, now time.Time) (bool, string) {
 
 // JudgeIn 判定一条入口行现在是否放行。
 func (b *Book) JudgeIn(w *World, r *Row, now time.Time) (bool, string) {
+	if b.isHeld(heldKey{id: r.RequestID}) {
+		return false, "本机已阻断，但拒绝或撤回还没写进本机库（未完成）"
+	}
 	if ok, why := judgeCentral(w, r.Peer, w.Self.DeviceID, r, now); !ok {
 		return false, why
 	}

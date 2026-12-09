@@ -25,6 +25,24 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(state, model.TRAY_LIMITED)
         self.assertIn("暂停", tip)
 
+    def test_halt(self):
+        """时钟失信或本机库写不进：业务全部暂停，托盘、底栏、事件、通知都说出原因（POL-05、规格 L279）。"""
+        st = fixture.status(NOW)
+        st["halt"] = "本机库写不进（database or disk is full），无法确认此前的拒绝与撤回都已落盘"
+        state, tip = model.tray_state(st)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("业务访问全部暂停：本机库写不进", tip)
+        self.assertIn(("业务访问", "全部暂停：" + st["halt"], "bad", "本机观察"), model.footer(st, NOW))
+        ev = {"id": 9, "kind": "halt", "detail": st["halt"], "at": NOW}
+        row = model.inbox([ev], st, NOW)[0]
+        self.assertEqual((row["title"], row["tone"], row["state"]), ("全部暂停", "bad", "仍在发生"))
+        n = model.notification(ev, st, locked=False)
+        self.assertEqual((n["title"], n["urgent"]), ("全部暂停", True))
+        self.assertEqual(model.notification(ev, st, locked=True)["title"], "有待处理的组网事件")
+        self.assertIsNone(model.notification(dict(ev, resolved=True), st, locked=False))
+        del st["halt"]
+        self.assertNotIn("业务访问", [f[0] for f in model.footer(st, NOW)])
+
     def test_no_offline_wording(self):
         """没有证据不说“离线”（UX-04）。"""
         text = model.dump(self.st, locked=False) + "".join(model.ONLINE_TEXT.values()) + "".join(model.PATH_TEXT.values())
