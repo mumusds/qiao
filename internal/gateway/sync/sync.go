@@ -22,6 +22,7 @@ import (
 
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/gateway/auth"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/store"
@@ -58,7 +59,7 @@ create table policy_status(
   ack_at            integer not null default 0,
   ack_raw           blob
 ) strict;
-`})
+`}, auth.Migration)
 
 var (
 	ErrStale      = errors.New("sync: 策略版本不高于网关已有的版本")

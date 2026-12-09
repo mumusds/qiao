@@ -1,0 +1,21 @@
+{{define "head"}}<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{.Title}} · {{.Site}}</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{{if .Sess}}<header class="top">
+<span class="site">{{.Site}}</span>
+<nav>{{range .Nav}}<a href="{{.Href}}"{{if .On}} class="on"{{end}}>{{.Text}}</a>{{end}}</nav>
+<span class="who"><span>{{.Sess.Email}}（{{.RoleText}}）</span>
+<form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" type="submit">退出</button></form></span>
+</header>{{end}}
+{{end}}
+{{define "foot"}}
+<footer>{{.Site}} · 本网站只展示状态与管理账号；它不能代替设备所有者在自己的设备上同意访问。</footer>
+</body>
+</html>{{end}}

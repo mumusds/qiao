@@ -25,6 +25,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	gvisor.dev/gvisor v0.0.0-20261014193016-04d31b385980
 	modernc.org/sqlite v1.64.0
+	rsc.io/qr v0.2.0
 )
 
 require (

@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"time"
+
+	"github.com/mumusds/qiao/internal/gateway/mail"
 )
 
 // 状态目录内的文件名。
@@ -19,6 +23,8 @@ const (
 	FileTunnelKey = "tunnel.key"         // 网关隧道密钥（加密保存）。它不是签名密钥，也不是任何端点的密钥
 	FileTunnelPub = "gateway-tunnel.pub" // 导出给管理端签发证书用
 	FileTunnelCrt = "tunnel.crt"
+	FileWebKey    = "web.key"   // 网站服务秘密（加密保存）：验证码摘要、种子与邮件队列的加密都由它派生
+	FileSMTPCred  = "smtp.cred" // SMTP 口令（加密保存）
 )
 
 // Config 是 gateway.json。不含秘密。
@@ -28,7 +34,69 @@ type Config struct {
 	TunnelListen string `json:"tunnel_listen"` // 隧道（发现与中继）的 UDP 监听地址
 	TunnelPublic string `json:"tunnel_public"` // 端点访问隧道用的 host:port
 	// Relay 为假时网关只做发现，不转发密文。默认真。直连不可达的设备之间将没有可用数据路径。
-	Relay *bool `json:"relay,omitempty"`
+	Relay *bool        `json:"relay,omitempty"`
+	Web   *Web         `json:"web,omitempty"`  // 后台网站；nil 或未启用时不监听
+	SMTP  *mail.Config `json:"smtp,omitempty"` // 发验证码用的内网 SMTP；口令不在这里，见 FileSMTPCred
+}
+
+// Web 是后台网站的配置（规格 5.3；各项默认值与编号见 docs/dev/10 第 2 节）。
+type Web struct {
+	// Enabled 只有在 SMTP 试发并由操作者回填收到的验证码之后才置真（qiao-gateway smtp-test）。
+	Enabled bool `json:"enabled"`
+	// Listen 是网站的监听地址。它是独立的管理入口，不与设备控制端口合用。
+	Listen string `json:"listen"`
+	// PublicURL 是浏览器访问网站用的地址（https://主机[:端口]）。非 GET 请求的 Origin 必须与它一致。
+	PublicURL string `json:"public_url"`
+	SiteName  string `json:"site_name,omitempty"`
+	// TLSCert、TLSKey 是网站证书与私钥文件（PEM）。都为空时沿用控制服务的自签证书，浏览器会提示不受信任。
+	TLSCert string `json:"tls_cert,omitempty"`
+	TLSKey  string `json:"tls_key,omitempty"`
+	// 以下为可选覆盖，只能比规格建议值更严；零值取默认。时长写成 "5m"、"30m" 这样的形式。
+	CodeTTL      string `json:"code_ttl,omitempty"`      // 验证码有效期，默认 5m（WEB-02）
+	CodeAttempts int    `json:"code_attempts,omitempty"` // 同一挑战试错次数，默认 5
+	ResendAfter  string `json:"resend_after,omitempty"`  // 重发间隔，默认 60s
+	SessionIdle  string `json:"session_idle,omitempty"`  // 会话空闲寿命，默认 30m（WEB-01）
+	SessionMax   string `json:"session_max,omitempty"`   // 会话最长寿命，默认 8h
+	MinResponse  string `json:"min_response,omitempty"`  // 登录接口的响应时间下限，默认 400ms
+}
+
+// Origin 返回 PublicURL 的源（scheme://host[:port]）。
+func (w *Web) Origin() (string, error) {
+	u, err := url.Parse(w.PublicURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+		return "", errors.New("conf: web.public_url 须形如 https://主机[:端口]")
+	}
+	return "https://" + u.Host, nil
+}
+
+// Validate 检查网站配置。
+func (w *Web) Validate() error {
+	if _, _, err := net.SplitHostPort(w.Listen); err != nil {
+		return fmt.Errorf("conf: web.listen 无效: %w", err)
+	}
+	if _, err := w.Origin(); err != nil {
+		return err
+	}
+	if (w.TLSCert == "") != (w.TLSKey == "") {
+		return errors.New("conf: web.tls_cert 与 web.tls_key 须同时给出")
+	}
+	for name, v := range map[string]string{"code_ttl": w.CodeTTL, "resend_after": w.ResendAfter, "session_idle": w.SessionIdle, "session_max": w.SessionMax, "min_response": w.MinResponse} {
+		if v == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			return fmt.Errorf("conf: web.%s 不是有效的时长", name)
+		}
+	}
+	return nil
+}
+
+// Dur 解析一个可选的时长覆盖；空或无效时返回 def。
+func Dur(v string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		return d
+	}
+	return def
 }
 
 // RelayEnabled 返回是否提供中继。
@@ -39,6 +107,16 @@ func (c *Config) Validate() error {
 	for name, v := range map[string]string{"listen": c.Listen, "tunnel_listen": c.TunnelListen, "tunnel_public": c.TunnelPublic} {
 		if _, _, err := net.SplitHostPort(v); err != nil {
 			return fmt.Errorf("conf: %s 无效: %w", name, err)
+		}
+	}
+	if c.Web != nil {
+		if err := c.Web.Validate(); err != nil {
+			return err
+		}
+	}
+	if c.SMTP != nil {
+		if err := c.SMTP.Validate(); err != nil {
+			return err
 		}
 	}
 	return nil

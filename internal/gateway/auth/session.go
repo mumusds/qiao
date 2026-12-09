@@ -1,0 +1,331 @@
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// 会话阶段。
+const (
+	StageTOTP = "totp" // 邮件码已过、动态码待验：只能用来提交动态码，不是管理会话
+	StageFull = "full"
+)
+
+// Session 是一个网站会话。Role 每次都取自账号的当前状态，不缓存在会话里（WEB-01）。
+type Session struct {
+	AccountID int64
+	Email     string
+	Role      Role
+	Stage     string
+	CSRF      string
+	TOTP      bool // 账号已启用动态码
+	CreatedAt time.Time
+	IdleUntil time.Time
+	MaxUntil  time.Time
+}
+
+func (s *Service) newSession(tx *sql.Tx, account int64, stage string, now time.Time) (string, error) {
+	tok, err := randToken(32)
+	if err != nil {
+		return "", err
+	}
+	csrf, err := randToken(24)
+	if err != nil {
+		return "", err
+	}
+	max := now.Add(s.o.SessionMax)
+	attempts := 0
+	if stage == StageTOTP {
+		max, attempts = now.Add(s.o.StepUpTTL), s.o.TOTPAttempts
+	}
+	_, err = tx.Exec(`insert into web_sessions(id, account_id, stage, csrf, created_at, last_seen_at, max_until, attempts_left) values(?,?,?,?,?,?,?,?)`,
+		hashToken(tok), account, stage, csrf, now.Unix(), now.Unix(), max.Unix(), attempts)
+	return tok, err
+}
+
+// LoginResult 是邮件验证码通过后的结果。
+type LoginResult struct {
+	Token string // 新的会话令牌（登录后轮换，不沿用登录前的任何标识）
+	Stage string // StageFull：已登录；StageTOTP：还须提交动态码
+	Email string
+}
+
+// VerifyLogin 用邮件验证码登录。账号已启用动态码时只发受限临时凭据（Stage 为 totp），
+// 两步都通过才有管理会话——邮件验证绕不过已启用的 TOTP（WEB-03，发布阻断项 1）。
+func (s *Service) VerifyLogin(ctx context.Context, browser, code, source string) (*LoginResult, error) {
+	now := s.now()
+	if !s.lim.allow("verify/s/"+source, s.o.SourceVerifies, now) {
+		return nil, ErrBadCode
+	}
+	var res *LoginResult
+	err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		acct, err := s.consume(tx, PurposeLogin, browser, code, now)
+		if errors.Is(err, errCountedBadCode) {
+			return nil // 提交失败计数
+		}
+		if err != nil {
+			return err
+		}
+		a, st, err := scanAccount(tx.QueryRow(`select `+accountCols+` from accounts where id = ?`, acct))
+		if err != nil || a.Disabled {
+			return ErrBadCode
+		}
+		stage := StageFull
+		if st == 2 {
+			stage = StageTOTP
+		}
+		tok, err := s.newSession(tx, a.ID, stage, now)
+		if err != nil {
+			return err
+		}
+		res = &LoginResult{Token: tok, Stage: stage, Email: a.Email}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res == nil {
+		return nil, ErrBadCode
+	}
+	return res, nil
+}
+
+// Session 按令牌取会话。过了空闲或最长寿命、账号被停用的会话当场删除并返回 ErrNoSession。
+func (s *Service) Session(ctx context.Context, token string) (*Session, error) {
+	if token == "" {
+		return nil, ErrNoSession
+	}
+	now := s.now()
+	id := hashToken(token)
+	var out *Session
+	err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		var se Session
+		var created, seen, max int64
+		var dis, st int
+		err := tx.QueryRow(`select s.account_id, s.stage, s.csrf, s.created_at, s.last_seen_at, s.max_until, a.email, a.role, a.disabled, a.totp_state
+			from web_sessions s join accounts a on a.id = s.account_id where s.id = ?`, id).
+			Scan(&se.AccountID, &se.Stage, &se.CSRF, &created, &seen, &max, &se.Email, &se.Role, &dis, &st)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		idle := time.Unix(seen, 0).Add(s.o.SessionIdle)
+		if dis != 0 || !now.Before(time.Unix(max, 0)) || (se.Stage == StageFull && !now.Before(idle)) || !se.Role.Valid() {
+			_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
+			return err
+		}
+		if se.Stage == StageFull && now.Unix()-seen >= 30 {
+			if _, err := tx.Exec(`update web_sessions set last_seen_at = ? where id = ?`, now.Unix(), id); err != nil {
+				return err
+			}
+			idle = now.Add(s.o.SessionIdle)
+		}
+		se.TOTP, se.CreatedAt, se.IdleUntil, se.MaxUntil = st == 2, time.Unix(created, 0), idle, time.Unix(max, 0)
+		out = &se
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, ErrNoSession
+	}
+	return out, nil
+}
+
+// Logout 作废会话。服务端立即生效（WEB-01）。
+func (s *Service) Logout(ctx context.Context, token string) error {
+	return s.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`delete from web_sessions where id = ?`, hashToken(token))
+		return err
+	})
+}
+
+func (s *Service) seedAD(account int64) []byte { return []byte(fmt.Sprintf("totp-seed:%d", account)) }
+
+// VerifyTOTP 用受限临时凭据加动态码换取管理会话。同一时间步的码只能用一次；
+// 试错次数用尽后受限凭据作废，须从邮件验证码重新开始。
+func (s *Service) VerifyTOTP(ctx context.Context, token, code string) (string, error) {
+	now := s.now()
+	id := hashToken(token)
+	var out string
+	var fail error
+	err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		var acct, max int64
+		var stage string
+		var attempts int
+		err := tx.QueryRow(`select account_id, stage, max_until, attempts_left from web_sessions where id = ?`, id).Scan(&acct, &stage, &max, &attempts)
+		if errors.Is(err, sql.ErrNoRows) {
+			fail = ErrNoSession
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if stage != StageTOTP || !now.Before(time.Unix(max, 0)) || attempts <= 0 {
+			fail = ErrNoSession
+			_, err := tx.Exec(`delete from web_sessions where id = ? and stage = ?`, id, StageTOTP)
+			return err
+		}
+		var sealed []byte
+		var last uint64
+		var st, dis int
+		if err := tx.QueryRow(`select totp_seed, totp_last_step, totp_state, disabled from accounts where id = ?`, acct).Scan(&sealed, &last, &st, &dis); err != nil {
+			return err
+		}
+		if st != 2 || dis != 0 {
+			fail = ErrNoSession
+			_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
+			return err
+		}
+		seed, err := s.keys.Box("totp-seed").Open(sealed, s.seedAD(acct))
+		if err != nil {
+			return errors.New("auth: 动态码种子解不开")
+		}
+		step, verr := VerifyTOTP(seed, code, now, s.o.TOTPSkew, last)
+		if verr != nil {
+			fail = ErrBadCode
+			if attempts <= 1 {
+				_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
+				return err
+			}
+			_, err := tx.Exec(`update web_sessions set attempts_left = attempts_left - 1 where id = ?`, id)
+			return err
+		}
+		if _, err := tx.Exec(`update accounts set totp_last_step = ? where id = ?`, step, acct); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`delete from web_sessions where id = ?`, id); err != nil {
+			return err
+		}
+		out, err = s.newSession(tx, acct, StageFull, now)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if fail != nil {
+		return "", fail
+	}
+	return out, nil
+}
+
+// TOTPSetup 是开启动态码时只展示一次的配对资料。
+type TOTPSetup struct {
+	URI    string // otpauth URI，供本站生成二维码
+	Secret string // 手填用的 Base32 种子
+}
+
+// BeginTOTP 在核验了新鲜的邮件挑战之后生成种子（WEB-03：先核验新鲜邮件挑战，再生成配对资料）。
+// 种子加密保存，状态为“待确认”；确认之前登录不要求动态码。已启用的账号不能在这里重新生成
+// （关闭与换绑须当前动态码或等强恢复流程，见 M2-A）。
+func (s *Service) BeginTOTP(ctx context.Context, sess *Session, browser, emailCode string) (*TOTPSetup, error) {
+	if sess == nil || sess.Stage != StageFull {
+		return nil, ErrNoSession
+	}
+	now := s.now()
+	if !s.lim.allow(fmt.Sprintf("enroll/%d", sess.AccountID), Limit{10, 15 * time.Minute}, now) {
+		return nil, ErrTooManyTries
+	}
+	seed, err := NewTOTPSecret()
+	if err != nil {
+		return nil, err
+	}
+	var bad bool
+	err = s.db.Update(ctx, func(tx *sql.Tx) error {
+		acct, err := s.consume(tx, PurposeTOTPEnroll, browser, emailCode, now)
+		if errors.Is(err, errCountedBadCode) {
+			bad = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if acct != sess.AccountID {
+			return ErrBadCode
+		}
+		var st int
+		if err := tx.QueryRow(`select totp_state from accounts where id = ?`, acct).Scan(&st); err != nil {
+			return err
+		}
+		if st == 2 {
+			return ErrTOTPState
+		}
+		sealed, err := s.keys.Box("totp-seed").Seal(seed, s.seedAD(acct))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`update accounts set totp_state = 1, totp_seed = ?, totp_last_step = 0, updated_at = ? where id = ?`, sealed, now.Unix(), acct)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if bad {
+		return nil, ErrBadCode
+	}
+	return &TOTPSetup{URI: TOTPURI(s.o.SiteName, sess.Email, seed), Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(seed)}, nil
+}
+
+// ConfirmTOTP 用一次正确的动态码完成绑定，返回只显示一次的恢复码（库里只存其验证值）。
+// 绑定后该账号的其他会话全部作废；keepToken 是当前会话，保留。
+func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, keepToken, code string) ([]string, error) {
+	if sess == nil || sess.Stage != StageFull {
+		return nil, ErrNoSession
+	}
+	now := s.now()
+	if !s.lim.allow(fmt.Sprintf("confirm/%d", sess.AccountID), Limit{5, 15 * time.Minute}, now) {
+		return nil, ErrTooManyTries
+	}
+	codes := make([]string, 10)
+	for i := range codes {
+		raw, err := randToken(9)
+		if err != nil {
+			return nil, err
+		}
+		raw = strings.ToLower(strings.NewReplacer("-", "x", "_", "y").Replace(raw))
+		codes[i] = raw[:4] + "-" + raw[4:8] + "-" + raw[8:12]
+	}
+	err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		var sealed []byte
+		var st int
+		if err := tx.QueryRow(`select totp_seed, totp_state from accounts where id = ?`, sess.AccountID).Scan(&sealed, &st); err != nil {
+			return err
+		}
+		if st != 1 {
+			return ErrTOTPState
+		}
+		seed, err := s.keys.Box("totp-seed").Open(sealed, s.seedAD(sess.AccountID))
+		if err != nil {
+			return errors.New("auth: 动态码种子解不开")
+		}
+		step, verr := VerifyTOTP(seed, code, now, s.o.TOTPSkew, 0)
+		if verr != nil {
+			return ErrBadCode
+		}
+		if _, err := tx.Exec(`update accounts set totp_state = 2, totp_last_step = ?, updated_at = ? where id = ?`, step, now.Unix(), sess.AccountID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`delete from recovery_codes where account_id = ?`, sess.AccountID); err != nil {
+			return err
+		}
+		for _, c := range codes {
+			if _, err := tx.Exec(`insert into recovery_codes(account_id, code_mac) values(?, ?)`, sess.AccountID, s.keys.MAC("recovery-code", s.seedAD(sess.AccountID), []byte(c))); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`delete from web_sessions where account_id = ? and id <> ?`, sess.AccountID, hashToken(keepToken))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
+}

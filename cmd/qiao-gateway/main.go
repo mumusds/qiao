@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,6 +40,12 @@ const usage = `用法：qiao-gateway <命令> [选项]
 
   serve    运行网关控制服务
   invite   生成一次性邀请码，写入 --out 指定的新文件（仅属主可读）
+  web-set      配置后台网站的监听地址与访问地址（--listen --public-url --site-name --tls-cert --tls-key）
+  smtp-set     配置发验证码用的内网 SMTP（--addr --tls --from --username --password-file --ca-file）
+  smtp-test    试发一封测试邮件（--to），回填收到的验证码后才启用网页登录（WEB-04）
+  mail-status  邮件队列与最近一次投递的情况；--json
+  account      管理账号白名单：add|list|disable|enable|role（--email --role admin|operator|auditor）
+  recovery-credential  生成独立恢复凭据，写入 --out 指定的新文件；只能生成一次
   policy-status  每台设备的策略三态：已发布 / 已送达 / 设备确认已在本机生效（GW-03）；--json
 `
 
@@ -81,6 +88,18 @@ func main() {
 		if err := policyStatus(*dir, *asJSON); err != nil {
 			cli.Die(program, cli.ExitFailed, err)
 		}
+	case "web-set":
+		err = webSet(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "smtp-set":
+		err = smtpSet(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "smtp-test":
+		err = smtpTest(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "mail-status":
+		err = mailStatus(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "account":
+		err = account(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
+	case "recovery-credential":
+		err = recoveryCredential(*dirOf(os.Args[2:]), stripDir(os.Args[2:]))
 	case "invite":
 		ttl := fs.Duration("ttl", enroll.DefaultInviteTTL, "有效期，最长 7 天")
 		out := fs.String("out", "", "写入邀请码的新文件")
@@ -93,6 +112,37 @@ func main() {
 	if err != nil {
 		cli.Die(program, cli.ExitFailed, err)
 	}
+}
+
+// dirOf 从参数里取 --dir（这些子命令各有自己的旗标集合，--dir 可以出现在任何位置）。
+func dirOf(args []string) *string {
+	d := cli.DefaultGatewayDir
+	for i, a := range args {
+		switch {
+		case (a == "--dir" || a == "-dir") && i+1 < len(args):
+			d = args[i+1]
+		case strings.HasPrefix(a, "--dir="):
+			d = strings.TrimPrefix(a, "--dir=")
+		case strings.HasPrefix(a, "-dir="):
+			d = strings.TrimPrefix(a, "-dir=")
+		}
+	}
+	return &d
+}
+
+// stripDir 去掉参数里的 --dir。
+func stripDir(args []string) (out []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--dir" || a == "-dir":
+			i++
+		case strings.HasPrefix(a, "--dir=") || strings.HasPrefix(a, "-dir="):
+		default:
+			out = append(out, a)
+		}
+	}
+	return
 }
 
 func invite(dir string, ttl time.Duration, out string) error {
@@ -165,6 +215,11 @@ func serve(dir, unlockFile string) error {
 		}
 	}()
 
+	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, log)
+	if err != nil {
+		return err
+	}
+
 	mux := svc.Mux(log)
 	syn.Register(mux, log, svc.CheckAdmin)
 	srv := &http.Server{
@@ -185,6 +240,9 @@ func serve(dir, unlockFile string) error {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if site != nil {
+			site.Shutdown(sctx)
+		}
 		srv.Shutdown(sctx)
 	}()
 	if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {

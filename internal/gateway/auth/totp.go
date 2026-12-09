@@ -84,3 +84,8 @@ func TOTPURI(issuer, account string, secret []byte) string {
 	q := url.Values{"secret": {enc}, "issuer": {issuer}, "algorithm": {"SHA1"}, "digits": {fmt.Sprint(TOTPDigits)}, "period": {"30"}}
 	return (&url.URL{Scheme: "otpauth", Host: "totp", Path: "/" + issuer + ":" + account, RawQuery: q.Encode()}).String()
 }
+
+// decodeSecret 解析手填用的 Base32 种子（无填充）。
+func decodeSecret(s string) ([]byte, error) {
+	return base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s)
+}

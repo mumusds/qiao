@@ -103,6 +103,76 @@ paths:
         "200": {description: 已保存}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  # ---------- 后台网站（独立监听 web.listen，不在设备控制端口上）----------
+  # 这一组接口面向浏览器：请求体为 application/x-www-form-urlencoded，成功或失败都以 303 跳转到页面。
+  # 所有请求须带 Origin 且等于 web.public_url，表单里带与（预）会话绑定的 csrf 令牌；否则 403 并记操作记录。
+  # Cookie 均为 __Host- 前缀、Secure、HttpOnly、SameSite=Strict。验证码、动态码只在请求体内。
+  /v1/auth/email/start:
+    post:
+      summary: 发起或重发邮件验证码（WEB-01、WEB-02）
+      description: >
+        认证：登录前的浏览器标识 cookie（__Host-qiao_b）。角色：任何人。
+        对白名单、未知、停用、被限流的邮箱应答相同（303 → /login/code），响应时间垫到 web.min_response。
+        同一浏览器对同一邮箱在有效期内再次调用为重发：间隔不足 60 秒不发信；重发后旧码作废，失败计数不清零。
+        限制：同一邮箱、同一来源、全局三级发信配额。表单字段 again=1 表示重发上次填写的邮箱。
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf], properties: {csrf: {type: string}, email: {type: string, maxLength: 254}, again: {type: string}}}}}
+      responses:
+        "303": {description: "已受理（不表示邮箱在名单里）"}
+        "403": {description: "Origin 或 csrf 不符"}
+        "503": {description: "服务自身故障"}
+  /v1/auth/email/verify:
+    post:
+      summary: 核对邮件验证码（WEB-01、WEB-02、WEB-03）
+      description: >
+        认证：发起挑战的同一浏览器标识。验证码只能用一次；同一挑战最多试错 5 次；并发提交只有一个成功。
+        成功：账号未开启动态码时发管理会话（303 → /overview）；已开启时只发受限临时凭据（303 → /login/totp），
+        它不能访问任何管理页面。失败一律 303 → /login/code?e=1，不区分原因。
+        操作记录：login / login.email（不含邮箱以外的任何输入，失败时不记邮箱）。
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, code], properties: {csrf: {type: string}, code: {type: string}}}}}
+      responses:
+        "303": {description: "见说明"}
+        "403": {description: "Origin 或 csrf 不符"}
+  /v1/auth/totp/verify:
+    post:
+      summary: 用受限临时凭据加动态码换取管理会话（WEB-03）
+      description: >
+        认证：邮件验证码通过后得到的受限凭据（寿命 5 分钟，试错 5 次，用尽须从邮件验证码重来）。
+        同一时间步的动态码只接受一次。成功后旧凭据作废，发新的会话 cookie。
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, code], properties: {csrf: {type: string}, code: {type: string}}}}}
+      responses:
+        "303": {description: "成功 → /overview；动态码不对 → /login/totp?e=1；凭据失效 → /login"}
+        "403": {description: "Origin 或 csrf 不符"}
+  /v1/auth/logout:
+    post:
+      summary: 注销当前会话，服务端立即作废（WEB-01）
+      description: 认证：会话（管理会话或受限凭据）。幂等。只接受 POST。
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf], properties: {csrf: {type: string}}}}}
+      responses:
+        "303": {description: "→ /login"}
+        "403": {description: "Origin 或 csrf 不符"}
+  /account/totp/start:
+    post:
+      summary: 向本人邮箱发“开启动态码”的确认邮件（WEB-03）
+      description: 认证：管理会话。角色：任何角色，只能操作本人。验证码绑定用途，登录用的码不能用在这里。
+      responses: {"303": {description: "→ /account"}}
+  /account/totp/begin:
+    post:
+      summary: 核对确认邮件里的码，生成动态码种子并只在本次应答里显示（二维码由本站生成）
+      description: 认证：管理会话。种子加密保存，状态为待确认；确认之前登录不要求动态码。已开启的账号不能在此重新生成。
+      responses: {"200": {description: "配对页（text/html，禁止缓存）"}}
+  /account/totp/confirm:
+    post:
+      summary: 用首个动态码完成绑定；返回只显示一次的 10 个恢复码，并作废该账号的其他会话
+      description: 认证：管理会话。动态码错误时不重新显示种子。操作记录：totp.enable。
+      responses: {"200": {description: "恢复码页或重试页（text/html，禁止缓存）"}}
 components:
   responses:
     Error:

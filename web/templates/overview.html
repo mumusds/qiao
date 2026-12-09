@@ -1,0 +1,9 @@
+{{define "overview"}}{{template "head" .}}
+<main>
+<h1>总览</h1>
+{{if not .Mail.Healthy}}<div class="note bad">邮件投递故障：{{.MailClass}}。新的登录可能收不到验证码；已建立的组网连接不受影响。</div>{{end}}
+<div class="grid">
+<div class="card stat"><span>邮件服务</span><b>{{if not .Mail.Configured}}未配置{{else if .Mail.Healthy}}正常{{else}}故障{{end}}</b><span>待投递 {{.Mail.Pending}} 封</span></div>
+</div>
+</main>
+{{template "foot" .}}{{end}}

@@ -1,0 +1,314 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/mumusds/qiao/internal/gateway/auth"
+	"github.com/mumusds/qiao/internal/gateway/mail"
+	webassets "github.com/mumusds/qiao/web"
+)
+
+// Cookie 名。__Host- 前缀要求 Secure、Path=/、不带 Domain，浏览器因此不接受子域或明文页面改写它。
+const (
+	cookieSession = "__Host-qiao_s" // 会话令牌（或邮件码已过、动态码待验的受限凭据）
+	cookiePre     = "__Host-qiao_b" // 登录前的浏览器标识：验证码挑战绑定它
+	cookieMail    = "__Host-qiao_m" // 本浏览器刚才填写的邮箱，只用于“重新发送”与页面回显
+)
+
+// MailStatus 是页面要看的邮件队列状态。
+type MailStatus interface {
+	Status(ctx context.Context) (mail.Status, error)
+}
+
+// Config 是网站的运行参数。
+type Config struct {
+	Auth   *auth.Service
+	Mail   MailStatus
+	Origin string // https://主机[:端口]；非 GET 请求的 Origin 必须等于它
+	Site   string
+	Log    *slog.Logger
+	// MinResponse 是登录接口的响应时间下限，用来盖住“是否真的发了信”造成的时间差。
+	MinResponse time.Duration
+}
+
+// Server 是后台网站。
+type Server struct {
+	cfg  Config
+	tpl  *template.Template
+	mux  *http.ServeMux
+	now  func() time.Time
+	wait func(time.Duration)
+}
+
+// New 建立网站。
+func New(cfg Config) (*Server, error) {
+	if cfg.Auth == nil || cfg.Mail == nil || cfg.Origin == "" || cfg.Log == nil {
+		return nil, errors.New("web: 配置不完整")
+	}
+	if cfg.Site == "" {
+		cfg.Site = "qiao"
+	}
+	tpl, err := template.New("").Funcs(funcs).ParseFS(webassets.FS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, tpl: tpl, mux: http.NewServeMux(), now: time.Now, wait: time.Sleep}
+	static, err := fs.Sub(webassets.FS, "static")
+	if err != nil {
+		return nil, err
+	}
+	s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	s.routesAuth()
+	s.routesAccount()
+	s.routesPages()
+	return s, nil
+}
+
+var funcs = template.FuncMap{
+	"ts": func(unix int64) string {
+		if unix == 0 {
+			return "—"
+		}
+		return time.Unix(unix, 0).Format("2006-01-02 15:04:05")
+	},
+}
+
+// ServeHTTP 加上安全响应头后分发。
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	// 只允许本站资源；二维码以 data: 图片内联。没有脚本。
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Strict-Transport-Security", "max-age=31536000")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if len(r.URL.Path) < 8 || r.URL.Path[:8] != "/static/" {
+		h.Set("Cache-Control", "no-store")
+	} else {
+		h.Set("Cache-Control", "private, max-age=300")
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+// ---------- 公共辅助 ----------
+
+func source(r *http.Request) string {
+	// 只取连接的对端地址；不信任 X-Forwarded-For 之类可由客户端伪造的头。
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
+	c := &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	if value == "" {
+		c.MaxAge = -1
+	} else if maxAge > 0 {
+		c.MaxAge = int(maxAge / time.Second)
+	}
+	http.SetCookie(w, c)
+}
+
+func cookie(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func newID() string { return auth.NewToken() }
+
+// browser 返回登录前的浏览器标识；没有就发一个。
+func (s *Server) browser(w http.ResponseWriter, r *http.Request) string {
+	if b := cookie(r, cookiePre); len(b) >= 32 && len(b) <= 128 {
+		return b
+	}
+	b := newID()
+	s.setCookie(w, cookiePre, b, 24*time.Hour)
+	return b
+}
+
+// preCSRF 是登录前表单的防伪令牌：由浏览器标识导出，别的站点读不到这个 cookie，也就算不出它。
+func preCSRF(browser string) string {
+	h := sha256.Sum256([]byte("qiao-pre-csrf:" + browser))
+	return hex.EncodeToString(h[:16])
+}
+
+func same(a, b string) bool {
+	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// post 校验一个非 GET 请求：Origin 必须是本站，表单里的令牌必须与 want 一致。
+// 不通过时已写出 403，并留一条记录。
+func (s *Server) post(w http.ResponseWriter, r *http.Request, want, actor string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "请求无效", http.StatusBadRequest)
+		return false
+	}
+	reason := ""
+	switch {
+	case r.Header.Get("Origin") != s.cfg.Origin:
+		reason = "origin"
+	case !same(want, r.PostForm.Get("csrf")):
+		reason = "csrf"
+	}
+	if reason == "" {
+		return true
+	}
+	s.log(r, actor, "", "request.forged", r.URL.Path, "denied", reason)
+	s.message(w, r, http.StatusForbidden, "请求被拒绝", "这个请求不是从本站页面发出的，或页面已过期。请返回后刷新再试。", "/", "返回")
+	return false
+}
+
+func (s *Server) log(r *http.Request, actor, role, action, object, result, detail string) {
+	if actor == "" {
+		actor = "-"
+	}
+	if err := s.cfg.Auth.Log(r.Context(), auth.Op{Actor: actor, Role: role, Action: action, Object: object, Result: result, Detail: detail, Source: source(r)}); err != nil {
+		s.cfg.Log.Warn("写操作记录失败", "error", err)
+	}
+}
+
+// pad 把处理时间垫到下限。
+func (s *Server) pad(start time.Time) {
+	if d := s.cfg.MinResponse - s.now().Sub(start); d > 0 {
+		s.wait(d)
+	}
+}
+
+type navItem struct {
+	Href, Text string
+	On         bool
+	roles      []auth.Role // 空：所有角色可见
+}
+
+var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/account", Text: "账号安全"}}
+
+// page 是所有模板共用的数据。
+type page struct {
+	Title, Site string
+	Sess        *auth.Session
+	RoleText    string
+	CSRF        string
+	Nav         []navItem
+	Err         bool
+	Flash       string
+	D           any
+}
+
+func (s *Server) base(r *http.Request, title string, se *auth.Session, csrf string) page {
+	p := page{Title: title, Site: s.cfg.Site, CSRF: csrf}
+	if se != nil && se.Stage == auth.StageFull {
+		p.Sess, p.RoleText, p.CSRF = se, auth.RoleText[se.Role], se.CSRF
+		for _, n := range nav {
+			if len(n.roles) > 0 && !has(n.roles, se.Role) {
+				continue
+			}
+			n.On = r.URL.Path == n.Href || (len(r.URL.Path) > len(n.Href) && r.URL.Path[:len(n.Href)+1] == n.Href+"/")
+			p.Nav = append(p.Nav, n)
+		}
+	}
+	return p
+}
+
+func has(rs []auth.Role, r auth.Role) bool {
+	for _, x := range rs {
+		if x == r {
+			return true
+		}
+	}
+	return false
+}
+
+// render 先渲染到缓冲区：模板出错时不会发出半截页面。
+func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
+	var buf bytes.Buffer
+	if err := s.tpl.ExecuteTemplate(&buf, name, data); err != nil {
+		s.cfg.Log.Error("渲染页面失败", "page", name, "error", err)
+		http.Error(w, "页面出错", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	w.Write(buf.Bytes())
+}
+
+func (s *Server) message(w http.ResponseWriter, r *http.Request, status int, title, msg, backHref, backText string) {
+	s.render(w, status, "message", struct {
+		page
+		Message, BackHref, BackText string
+	}{s.base(r, title, nil, ""), msg, backHref, backText})
+}
+
+func redirect(w http.ResponseWriter, r *http.Request, to string) {
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// session 取当前请求的会话（任何阶段）；没有时返回 nil。
+func (s *Server) session(r *http.Request) (*auth.Session, string) {
+	tok := cookie(r, cookieSession)
+	if tok == "" {
+		return nil, ""
+	}
+	se, err := s.cfg.Auth.Session(r.Context(), tok)
+	if err != nil {
+		if !errors.Is(err, auth.ErrNoSession) {
+			s.cfg.Log.Error("读取会话失败", "error", err)
+		}
+		return nil, ""
+	}
+	return se, tok
+}
+
+// authed 要求一个完整的管理会话，且角色在 roles 之内（roles 为空表示任何角色）。
+// 不满足时已写出应答：未登录跳登录页，受限凭据跳动态码页，角色不符 403 并留痕（越权留痕）。
+func (s *Server) authed(w http.ResponseWriter, r *http.Request, roles ...auth.Role) (*auth.Session, string, bool) {
+	se, tok := s.session(r)
+	switch {
+	case se == nil:
+		if r.Method == http.MethodGet {
+			redirect(w, r, "/login")
+		} else {
+			s.message(w, r, http.StatusUnauthorized, "需要登录", "会话已失效，请重新登录。", "/login", "去登录")
+		}
+		return nil, "", false
+	case se.Stage != auth.StageFull:
+		redirect(w, r, "/login/totp")
+		return nil, "", false
+	case len(roles) > 0 && !has(roles, se.Role):
+		s.log(r, se.Email, string(se.Role), "access.denied", r.Method+" "+r.URL.Path, "denied", "角色无此权限")
+		s.render(w, http.StatusForbidden, "message", struct {
+			page
+			Message, BackHref, BackText string
+		}{s.base(r, "没有权限", se, ""), "你的角色（" + auth.RoleText[se.Role] + "）不能做这个操作。这次尝试已记录。", "/overview", "返回总览"})
+		return nil, "", false
+	}
+	return se, tok, true
+}
+
+func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+func unb64(s string) string {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(b) > 254 {
+		return ""
+	}
+	return string(b)
+}

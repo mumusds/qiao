@@ -1,0 +1,63 @@
+{{define "login"}}{{template "head" .}}
+<main class="narrow">
+<div class="card">
+<h1>登录 {{.Site}}</h1>
+{{if not .MailOK}}<div class="note warn">邮件服务当前有故障，验证码可能收不到。已建立的组网连接不受影响；请联系管理员检查内网 SMTP。</div>{{end}}
+<form method="post" action="/v1/auth/email/start">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="email">工作邮箱</label>
+<input id="email" name="email" type="email" autocomplete="username" required autofocus maxlength="254">
+<div class="row"><button type="submit">发送验证码</button></div>
+</form>
+<p class="mute">只有名单内的管理账号能登录。验证码发到你的邮箱，5 分钟内有效。</p>
+</div>
+</main>
+{{template "foot" .}}{{end}}
+
+{{define "code"}}{{template "head" .}}
+<main class="narrow">
+<div class="card">
+<h1>输入验证码</h1>
+{{if .Err}}<div class="note bad">验证码不正确或已失效。请核对后重试，或重新发送。</div>{{end}}
+<p>如果 <b>{{.Masked}}</b> 在名单里，验证码已经发出。</p>
+<form method="post" action="/v1/auth/email/verify">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="code">邮件里的验证码</label>
+<input id="code" class="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="12" required autofocus>
+<div class="row"><button type="submit">登录</button></div>
+</form>
+<div class="row">
+<form class="inline" method="post" action="/v1/auth/email/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="again" value="1"><button class="link" type="submit">重新发送</button></form>
+<a href="/login?new=1">换一个邮箱</a>
+</div>
+<p class="mute">重新发送须间隔 60 秒；新验证码发出后旧的作废。没收到时先看垃圾邮件箱。</p>
+</div>
+</main>
+{{template "foot" .}}{{end}}
+
+{{define "totp"}}{{template "head" .}}
+<main class="narrow">
+<div class="card">
+<h1>动态码二次验证</h1>
+{{if .Err}}<div class="note bad">动态码不正确。多次错误后须从邮件验证码重新开始。</div>{{end}}
+<p>邮件验证已通过。这个账号开启了动态码，请输入认证器 App 上当前的 6 位数字。</p>
+<form method="post" action="/v1/auth/totp/verify">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="totp">动态码</label>
+<input id="totp" class="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" required autofocus>
+<div class="row"><button type="submit">验证</button></div>
+</form>
+<div class="row"><form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" type="submit">取消并返回登录</button></form></div>
+</div>
+</main>
+{{template "foot" .}}{{end}}
+
+{{define "message"}}{{template "head" .}}
+<main class="narrow">
+<div class="card">
+<h1>{{.Title}}</h1>
+<p>{{.Message}}</p>
+<div class="row"><a href="{{.BackHref}}">{{.BackText}}</a></div>
+</div>
+</main>
+{{template "foot" .}}{{end}}

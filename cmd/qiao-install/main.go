@@ -25,6 +25,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/endpoint"
 	"github.com/mumusds/qiao/internal/gateway/conf"
+	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
@@ -100,6 +101,17 @@ func installGateway(args []string) (int, error) {
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（保护网关隧道密钥）")
 	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
 	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
+	webListen := fs.String("web-listen", "", "后台网站监听地址（管理入口，不与控制端口合用）；给出即配置网站")
+	webURL := fs.String("web-url", "", "浏览器访问后台网站用的地址，如 https://admin.corp.example:9443")
+	siteName := fs.String("site-name", "", "邮件与页面上显示的站点名")
+	adminEmail := fs.String("admin-email", "", "首位管理员的邮箱（加入登录白名单）")
+	smtpAddr := fs.String("smtp-addr", "", "内网 SMTP 服务器 host:port")
+	smtpTLS := fs.String("smtp-tls", mail.TLSStartTLS, "starttls / implicit / none（none 只用于本机测试）")
+	smtpFrom := fs.String("smtp-from", "", "发件地址")
+	smtpUser := fs.String("smtp-username", "", "SMTP 用户名；空则不认证")
+	smtpPwFile := fs.String("smtp-password-file", "", "存放 SMTP 口令的文件（仅属主可读）；不给则在终端上隐藏输入")
+	smtpCA := fs.String("smtp-ca-file", "", "校验 SMTP 服务器证书用的 CA（PEM）")
+	recoveryOut := fs.String("recovery-out", "", "把独立恢复凭据写入这个新文件（仅属主可读）；首次配置网站时必须给出")
 	fs.Parse(args)
 	ctx := context.Background()
 
@@ -253,7 +265,12 @@ func installGateway(args []string) (int, error) {
 	if err != nil {
 		return cli.ExitFailed, err
 	}
+	webNotes, err := installWeb(ctx, *dir, cfg, db, secret, webOpts{set: set, listen: *webListen, url: *webURL, site: *siteName, admin: *adminEmail,
+		smtp: mail.Config{Addr: *smtpAddr, TLS: *smtpTLS, From: *smtpFrom, Username: *smtpUser, CAFile: *smtpCA}, pwFile: *smtpPwFile, recoveryOut: *recoveryOut, unlockFile: *unlockFile})
 	db.Close()
+	if err != nil {
+		return cli.ExitFailed, err
+	}
 	if err := conf.Save(*dir, cfg); err != nil {
 		return cli.ExitFailed, err
 	}
@@ -274,10 +291,13 @@ func installGateway(args []string) (int, error) {
 		fmt.Printf("  隧道身份：尚无证书。把 %s 交给管理端运行 qiao-admin gateway-cert，核对指纹 %s 后，用 --tunnel-cert 把证书装回来。\n",
 			filepath.Join(*dir, conf.FileTunnelPub), core.KeyFingerprint(tunnelPub))
 	}
-	if local {
-		fmt.Println("注意：解锁秘密存放在状态目录内，网关隧道密钥的保护只相当于文件权限。")
+	for _, n := range webNotes {
+		fmt.Println("  " + n)
 	}
-	fmt.Println("对本机的影响：新增状态目录、一个 TCP 监听端口（控制）与一个 UDP 监听端口（隧道）；未改动路由、DNS 与防火墙，不创建网络接口。")
+	if local {
+		fmt.Println("注意：解锁秘密存放在状态目录内，网关隧道密钥、网站服务秘密与 SMTP 口令的保护只相当于文件权限。")
+	}
+	fmt.Println("对本机的影响：新增状态目录、一个 TCP 监听端口（控制）与一个 UDP 监听端口（隧道），启用后台网站后再加一个 TCP 监听端口；未改动路由、DNS 与防火墙，不创建网络接口。")
 	fmt.Println("引导文件不含秘密，可分发给要入网的设备与管理端；设备安装时仍须核对带外拿到的信任根指纹。")
 	return cli.ExitOK, nil
 }

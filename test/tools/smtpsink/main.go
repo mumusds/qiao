@@ -1,93 +1,70 @@
-// smtpsink 是实验网节点 S 上的测试邮件接收器：接受任何发来的邮件并按序存成文件，不转发。
-// 仅用于开发期验证“验证码邮件确实发出、内容不含多余信息”。不支持 TLS 与认证，不得用于生产。
+// smtpsink 是实验网节点 S 上的测试邮件接收器：接受发来的邮件并按序存成文件，不转发。
+// 仅用于开发期验证“验证码邮件确实发出、内容不含多余信息”以及 TLS、认证、退信、暂时拒收各类情形。不得用于生产。
+//
+// 用法: smtpsink [选项] <监听地址:端口> <存放目录>
 package main
 
 import (
-	"bufio"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"flag"
 	"fmt"
 	"log"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync/atomic"
+
+	"github.com/mumusds/qiao/test/tools/smtpsink/sink"
 )
 
-var seq atomic.Int64
-
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "用法: smtpsink <监听地址:端口> <存放目录>")
+	tlsHosts := flag.String("tls", "", "启用 STARTTLS：证书上的主机名或地址，逗号分隔")
+	caOut := flag.String("ca-out", "", "把自签证书（PEM）写到这个文件，供客户端校验")
+	implicit := flag.Bool("implicit", false, "连接即 TLS（须同时给 --tls）")
+	requireTLS := flag.Bool("require-tls", false, "未加密时拒收")
+	auth := flag.String("auth", "", "要求 AUTH PLAIN：用户名:口令（仅测试）")
+	reject := flag.String("reject-rcpt", "", "收件地址含此串时退信（550）")
+	tempFail := flag.Int64("temp-fail", 0, "前 N 封暂时拒收（451）")
+	flag.Parse()
+	if flag.NArg() != 2 {
+		fmt.Fprintln(os.Stderr, "用法: smtpsink [选项] <监听地址:端口> <存放目录>")
 		os.Exit(2)
 	}
-	if err := os.MkdirAll(os.Args[2], 0o700); err != nil {
-		log.Fatal(err)
+	s := &sink.Server{Dir: flag.Arg(1), Implicit: *implicit, RequireTLS: *requireTLS, RejectRcpt: *reject}
+	s.TempFail.Store(*tempFail)
+	if *auth != "" {
+		s.User, s.Pass, _ = strings.Cut(*auth, ":")
 	}
-	ln, err := net.Listen("tcp", os.Args[1])
+	if *tlsHosts != "" {
+		// 给了 --ca-out 且上次留下了证书与私钥时沿用：重启接收器不该让客户端手里的 CA 失效。
+		keyFile := *caOut + ".key"
+		if cert, err := tls.LoadX509KeyPair(*caOut, keyFile); *caOut != "" && err == nil {
+			s.Cert = &cert
+		} else {
+			cert, certPEM, err := sink.SelfSigned(strings.Split(*tlsHosts, ",")...)
+			if err != nil {
+				log.Fatal(err)
+			}
+			s.Cert = &cert
+			if *caOut != "" {
+				der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+				if err != nil {
+					log.Fatal(err)
+				}
+				if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+					log.Fatal(err)
+				}
+				if err := os.WriteFile(*caOut, certPEM, 0o644); err != nil {
+					log.Fatal(err)
+				}
+			}
+		}
+	}
+	ln, err := net.Listen("tcp", flag.Arg(0))
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("READY")
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			log.Fatal(err)
-		}
-		go serve(c, os.Args[2])
-	}
-}
-
-func serve(c net.Conn, dir string) {
-	defer c.Close()
-	r, w := bufio.NewReader(c), bufio.NewWriter(c)
-	say := func(s string) { w.WriteString(s + "\r\n"); w.Flush() }
-	say("220 smtpsink.qiao.test ESMTP")
-	var from string
-	var rcpt []string
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return
-		}
-		cmd := strings.ToUpper(strings.TrimSpace(line))
-		switch {
-		case strings.HasPrefix(cmd, "EHLO"), strings.HasPrefix(cmd, "HELO"):
-			say("250 smtpsink.qiao.test")
-		case strings.HasPrefix(cmd, "MAIL FROM:"):
-			from = strings.TrimSpace(line[len("MAIL FROM:"):])
-			say("250 ok")
-		case strings.HasPrefix(cmd, "RCPT TO:"):
-			rcpt = append(rcpt, strings.TrimSpace(line[len("RCPT TO:"):]))
-			say("250 ok")
-		case cmd == "DATA":
-			say("354 go ahead")
-			var body strings.Builder
-			for {
-				l, err := r.ReadString('\n')
-				if err != nil {
-					return
-				}
-				if l == ".\r\n" {
-					break
-				}
-				body.WriteString(strings.TrimPrefix(l, "."))
-			}
-			name := filepath.Join(dir, fmt.Sprintf("%04d.eml", seq.Add(1)))
-			content := fmt.Sprintf("X-Envelope-From: %s\r\nX-Envelope-To: %s\r\n%s", from, strings.Join(rcpt, ","), body.String())
-			if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
-				say("451 cannot store")
-				return
-			}
-			from, rcpt = "", nil
-			say("250 stored")
-		case cmd == "RSET":
-			from, rcpt = "", nil
-			say("250 ok")
-		case cmd == "QUIT":
-			say("221 bye")
-			return
-		default:
-			say("502 not implemented")
-		}
-	}
+	log.Fatal(s.Serve(ln))
 }
