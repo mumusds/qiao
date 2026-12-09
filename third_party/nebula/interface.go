@@ -103,6 +103,9 @@ type Interface struct {
 	reQueryEvery    atomic.Uint32
 	reQueryWait     atomic.Int64
 
+	// qiao：回切冷却与直连探测间隔（qiao_promote.go）
+	qiaoPromote qiaoPromote
+
 	sendRecvErrorConfig   recvErrorConfig
 	acceptRecvErrorConfig recvErrorConfig
 
@@ -516,8 +519,10 @@ func (f *Interface) flushSendBatch(sb *batch.SendBatch, q int) {
 
 func (f *Interface) RegisterConfigChangeCallbacks(c *config.C) {
 	c.RegisterReloadCallback(f.reloadFirewall)
+	f.qiaoReloadPromote(c) // qiao
 	for _, reload := range []func(*config.C){
 		f.reloadSendRecvError, f.reloadAcceptRecvError, f.reloadDisconnectInvalid, f.reloadMisc,
+		f.qiaoReloadPromote, // qiao
 	} {
 		c.RegisterReloadCallback(func(c *config.C, _ *config.Reload) { reload(c) })
 	}

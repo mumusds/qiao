@@ -10,6 +10,20 @@ diff -ruN a/bits.go b/bits.go
  )
  
  const bitsPerWord = 64
+diff -ruN a/connection_manager.go b/connection_manager.go
+--- a/connection_manager.go
++++ b/connection_manager.go
+@@ -384,6 +384,10 @@
+ 		// multi-gateway route go to its other gateways right away instead of waiting on a handshake with this one
+ 		if mainHostInfo {
+ 			cm.intf.handshakeManager.ecmpGateways.markDown(hostinfo.vpnAddrs...)
++			// qiao：失效的是直连会话，开始回切冷却（qiao_promote.go）
++			if hostinfo.GetRemote().IsValid() {
++				cm.intf.qiaoPromote.directLost(hostinfo.vpnAddrs[0], now)
++			}
+ 		}
+ 
+ 		return deleteTunnel, hostinfo, nil
 diff -ruN a/connection_manager_test.go b/connection_manager_test.go
 --- a/connection_manager_test.go
 +++ b/connection_manager_test.go
@@ -162,6 +176,55 @@ diff -ruN a/hostmap.go b/hostmap.go
  	for _, addr := range hostinfo.vpnAddrs {
  		hm.unlockedInnerAddHostInfo(addr, hostinfo, f)
  	}
+@@ -699,6 +695,11 @@
+ 	list = append([]*HostInfo{hostinfo}, list...)
+ 	hm.unlockedSetHostsForAddr(vpnAddr, list)
+ 
++	// qiao：经中继的会话顶替了直连会话，等同失去直连，开始回切冷却（qiao_promote.go）
++	if f != nil && existing.GetRemote().IsValid() && !hostinfo.GetRemote().IsValid() {
++		f.qiaoPromote.directLost(vpnAddr, time.Now())
++	}
++
+ 	// Enforce the per-address cap by fully retiring the oldest hostinfo once we exceed it.
+ 	// Deleting it removes it from all of its addresses and the index maps, matching prior behavior.
+ 	if len(list) > MaxHostInfosPerVpnIp {
+@@ -735,6 +736,9 @@
+ 	c := i.promoteCounter.Add(1)
+ 	if c%ifce.tryPromoteEvery.Load() == 0 {
+ 		remote := i.GetRemote()
++		if remote.IsValid() {
++			ifce.qiaoPromote.direct(i.vpnAddrs[0]) // qiao：已是直连，忘掉冷却与退避（qiao_promote.go）
++		}
+ 
+ 		// return early if we are already on a preferred remote
+ 		if remote.IsValid() {
+@@ -746,15 +750,18 @@
+ 			}
+ 		}
+ 
+-		i.remotes.ForEach(preferredRanges, func(addr netip.AddrPort, preferred bool) {
+-			if remote.IsValid() && (!addr.IsValid() || !preferred) {
+-				return
+-			}
++		// qiao：经中继的会话向候选地址发测试包，受回切冷却与探测间隔约束（qiao_promote.go）
++		if remote.IsValid() || ifce.qiaoPromote.allow(i.vpnAddrs[0], time.Now()) {
++			i.remotes.ForEach(preferredRanges, func(addr netip.AddrPort, preferred bool) {
++				if remote.IsValid() && (!addr.IsValid() || !preferred) {
++					return
++				}
+ 
+-			// Try to send a test packet to that host, this should
+-			// cause it to detect a roaming event and switch remotes
+-			ifce.sendTo(header.Test, header.TestRequest, i.ConnectionState, i, addr, []byte(""), make([]byte, 12, 12), make([]byte, mtu))
+-		})
++				// Try to send a test packet to that host, this should
++				// cause it to detect a roaming event and switch remotes
++				ifce.sendTo(header.Test, header.TestRequest, i.ConnectionState, i, addr, []byte(""), make([]byte, 12, 12), make([]byte, mtu))
++			})
++		}
+ 	}
+ 
+ 	// Re query our lighthouses for new remotes occasionally
 diff -ruN a/interface.go b/interface.go
 --- a/interface.go
 +++ b/interface.go
@@ -190,7 +253,17 @@ diff -ruN a/interface.go b/interface.go
  	createTime            time.Time
  	lightHouse            *LightHouse
  	myBroadcastAddrsTable *bart.Lite
-@@ -230,7 +228,6 @@
+@@ -105,6 +103,9 @@
+ 	reQueryEvery    atomic.Uint32
+ 	reQueryWait     atomic.Int64
+ 
++	// qiao：回切冷却与直连探测间隔（qiao_promote.go）
++	qiaoPromote qiaoPromote
++
+ 	sendRecvErrorConfig   recvErrorConfig
+ 	acceptRecvErrorConfig recvErrorConfig
+ 
+@@ -230,7 +231,6 @@
  		outside:               c.Outside,
  		inside:                c.Inside,
  		firewall:              c.Firewall,
@@ -198,7 +271,18 @@ diff -ruN a/interface.go b/interface.go
  		handshakeManager:      c.HandshakeManager,
  		createTime:            time.Now(),
  		lightHouse:            c.lightHouse,
-@@ -658,33 +655,6 @@
+@@ -519,8 +519,10 @@
+ 
+ func (f *Interface) RegisterConfigChangeCallbacks(c *config.C) {
+ 	c.RegisterReloadCallback(f.reloadFirewall)
++	f.qiaoReloadPromote(c) // qiao
+ 	for _, reload := range []func(*config.C){
+ 		f.reloadSendRecvError, f.reloadAcceptRecvError, f.reloadDisconnectInvalid, f.reloadMisc,
++		f.qiaoReloadPromote, // qiao
+ 	} {
+ 		c.RegisterReloadCallback(func(c *config.C, _ *config.Reload) { reload(c) })
+ 	}
+@@ -658,33 +660,6 @@
  	}
  }
  

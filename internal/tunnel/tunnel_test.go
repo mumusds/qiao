@@ -279,16 +279,30 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 	if strings.Count(a, `"cidr":"10.77.0.3/32"`) != 1 {
 		t.Errorf("重复或不合规的规则没有被去掉: %s", a)
 	}
-	for _, want := range []string{`"relays":["10.77.0.1"]`, `"hosts":["10.77.0.1"]`, `"inbound_action":"drop"`, `"outbound_action":"drop"`, `"cipher":"aes"`} {
+	for _, want := range []string{`"relays":["10.77.0.1"]`, `"hosts":["10.77.0.1"]`, `"inbound_action":"drop"`, `"outbound_action":"drop"`, `"cipher":"aes"`,
+		`"promote_cooldown":"30s"`, `"promote_interval":"5s"`, `"promote_interval_max":"20s"`} {
 		if !strings.Contains(a, want) {
 			t.Errorf("缺少 %s", want)
 		}
 	}
 	gw, _ := render(renderInput{gateway: true, ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"), relay: true, mtu: 1300})
-	for _, want := range []string{`"am_lighthouse":true`, `"am_relay":true`, `"inbound":[]`, `"outbound":[]`} {
+	for _, want := range []string{`"am_lighthouse":true`, `"am_relay":true`, `"inbound":[]`, `"outbound":[]`, `"drop_inactive":true`, `"inactivity_timeout":"10m0s"`} {
 		if !strings.Contains(gw, want) {
 			t.Errorf("网关配置缺少 %s", want)
 		}
+	}
+	if strings.Contains(gw, "promote_") || strings.Contains(a, "drop_inactive") {
+		t.Error("回切冷却只给端点，空闲回收只给网关")
+	}
+	// 超出范围的值被拒绝，不静默截断。
+	for _, bad := range []Tuning{{AliveInterval: 1500 * time.Millisecond}, {PendingDeletion: 500 * time.Millisecond}, {PromoteCooldown: time.Millisecond},
+		{PromoteInterval: 10 * time.Second, PromoteIntervalMax: 5 * time.Second}, {IdleTimeout: 30 * time.Second}} {
+		if bad.withDefaults().check() == nil {
+			t.Errorf("%+v 应被拒绝", bad)
+		}
+	}
+	if err := (Tuning{}).withDefaults().check(); err != nil {
+		t.Errorf("默认值被拒：%v", err)
 	}
 	if _, err := render(renderInput{ca: "CA"}); err == nil {
 		t.Error("缺少网关地址的端点配置被接受")

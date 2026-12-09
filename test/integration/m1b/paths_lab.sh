@@ -201,8 +201,9 @@ V_RELAY="$(verdicts)"
 say "== 3 恢复底层直连"
 unblock_ab
 t0=$(ms)
-( for _ in $(seq 150); do send "$A" "${VIP[b]}" 8080 keep 1 >/dev/null 2>&1 || true; sleep 0.1; done ) & FLOW=$!
-t="$(wait_path "$A" a "${VIP[b]}" direct 40)" && ok "有业务流量时自动切回直连（${t}ms），未改任何配置" || bad "未切回直连，当前 $(path "$A" a "${VIP[b]}")"
+# 回切冷却（M2-B，补充与勘误 C8）：直连失效后 30 秒内不探测直连；上游只在发包时探测，所以业务流持续到切回为止，最多等 60 秒。
+( for _ in $(seq 400); do send "$A" "${VIP[b]}" 8080 keep 1 >/dev/null 2>&1 || true; sleep 0.1; done ) & FLOW=$!
+t="$(wait_path "$A" a "${VIP[b]}" direct 60)" && ok "有业务流量时自动切回直连（${t}ms），未改任何配置" || bad "未切回直连，当前 $(path "$A" a "${VIP[b]}")"
 kill $FLOW 2>/dev/null || true; wait $FLOW 2>/dev/null || true
 [ "$(verdicts)" = "$V_DIRECT" ] && ok "切回后的判定仍相同" || bad "切回后的判定变了"
 
@@ -255,8 +256,9 @@ ip link set qlab-g up
 t="$(wait_send "$A" "${VIP[b]}" 8080 40)" && ok "只恢复 G：自动经中继恢复业务（${t}ms）" || bad "G 恢复后业务未恢复"
 wait_path "$A" a "${VIP[b]}" relay 10 >/dev/null && ok "路径显示为中继" || bad "路径显示 $(path "$A" a "${VIP[b]}")"
 unblock_ab
-( for _ in $(seq 150); do send "$A" "${VIP[b]}" 8080 keep 1 >/dev/null 2>&1 || true; sleep 0.1; done ) & FLOW=$!
-t="$(wait_path "$A" a "${VIP[b]}" direct 40)" && ok "再恢复直连：自动切回（${t}ms）" || bad "未切回直连"
+# 同第 3 步：冷却从直连失效算起，业务流持续到切回为止。
+( for _ in $(seq 400); do send "$A" "${VIP[b]}" 8080 keep 1 >/dev/null 2>&1 || true; sleep 0.1; done ) & FLOW=$!
+t="$(wait_path "$A" a "${VIP[b]}" direct 60)" && ok "再恢复直连：自动切回（${t}ms，含回切冷却）" || bad "未切回直连"
 kill $FLOW 2>/dev/null || true; wait $FLOW 2>/dev/null || true
 
 say "== 7 未获准的目的地址不触发探测（G1、PRIV-01）"

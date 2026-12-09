@@ -444,6 +444,7 @@ components:
             且成员快照登记了它时接受，随后换上 self_cert。
         self_cert: {type: string, description: 与 self_binding 配套的隧道证书（PEM）}
         recovering: {type: boolean, description: "网关处于恢复模式（ADR 0020）：应答里没有别的内容，设备不改动本机。不带签名，只会让设备少做事"}
+        relay_off: {type: boolean, description: "网关按配置不提供中继（relay: false）。不带签名，只用于端点显示中继健康，不参与任何判定；没有这一项表示提供中继"}
         audit_received:
           type: [array, "null"]
           description: >

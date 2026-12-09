@@ -379,6 +379,8 @@ class MainWindow(Gtk.ApplicationWindow):
             line.append(label(value or "—", "fp", wrap=True, selectable=True))
             blk.append(line)
         blk.append(label("别人核对你的设备时看身份指纹：它不随续证改变；证书指纹每次续证都会变。名称可以改，不是身份。", "small", "dim", wrap=True))
+        if me["alert"]:
+            blk.append(label(me["alert"], "small", "bad", wrap=True))
         self._devices.append(blk)
         peers = model.search_devices(d["peers"], self._search.get_text())
         panel = box(True, 0, 0, "panel")
@@ -406,6 +408,8 @@ class MainWindow(Gtk.ApplicationWindow):
                 line.append(label(x["online"], "small", x["online_tone"]))
                 line.append(label(x["online_source"], "src"))
             body.append(line)
+            if x["reason"]:
+                body.append(label(x["reason"], "small", "dim", wrap=True))
             # 已获得的授权端口：我能访问它的、它能访问我的，各一行
             for title, items, none in (("我可访问", x["out"], "还没有授权的端口"), ("可访问我", x["in"], "")):
                 if not items and (not none or not x["related"]):

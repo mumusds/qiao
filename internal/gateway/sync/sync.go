@@ -137,6 +137,8 @@ type Service struct {
 	// auditKeep：设备上报的审计事件在网关保留多久（audit.keep，AUD-04）。
 	auditKeep atomic.Int64
 	events    atomic.Pointer[EventFunc]
+	// relayOff：网关按配置不提供中继，随同步应答告诉端点（只用于显示）。
+	relayOff atomic.Bool
 }
 
 // EventFunc 接收管理接口上发生的、值得进操作记录的事：策略发布、草稿被签署或拒绝。
@@ -160,6 +162,9 @@ const DefaultStaleAfter = 45 * time.Second
 
 // SetDirectory 设置成员目录开关。
 func (s *Service) SetDirectory(on bool) { s.directory.Store(on) }
+
+// SetRelay 记下网关是否提供中继（relay）。端点据此区分“中继不通”与“网关没有开启中继”。
+func (s *Service) SetRelay(on bool) { s.relayOff.Store(!on) }
 
 // SetStaleAfter 设置在线状态的陈旧阈值。
 func (s *Service) SetStaleAfter(d time.Duration) {
@@ -393,7 +398,7 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		// 只说“恢复中”；设备据此不改动本机，继续按已接受的状态执行。标志不带签名：设备见到它只会少做事，不会多放行。
 		return &control.SyncResponse{Recovering: true, Peers: [][]byte{}}, who.deviceID, nil
 	}
-	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}}
+	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}, RelayOff: s.relayOff.Load()}
 	if who.revoked {
 		// 被撤销的设备只拿到签名器的那组对象（它据此得知自己已被撤销），没有对端、目录、名称与在线提示，
 		// 网关也不为它记“已送达”。

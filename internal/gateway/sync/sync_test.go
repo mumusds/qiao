@@ -694,3 +694,21 @@ func TestConcurrentPublishSyncAllowed(t *testing.T) {
 		t.Error("最终视图不是最后发布的版本")
 	}
 }
+
+// 同步应答带上网关是否提供中继（只用于端点显示中继健康）；默认提供，不写这一项。
+func TestSyncReportsRelayOff(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
+	w.publish(1, rule(a, b, "tcp", 22))
+	if resp := w.sync(a); resp.RelayOff {
+		t.Error("默认提供中继，应答却说不提供")
+	}
+	w.syn.SetRelay(false)
+	if resp := w.sync(a); !resp.RelayOff {
+		t.Error("网关不提供中继，应答没有说")
+	}
+	w.syn.SetRelay(true)
+	if resp := w.sync(a); resp.RelayOff {
+		t.Error("重新提供中继后应答仍说不提供")
+	}
+}

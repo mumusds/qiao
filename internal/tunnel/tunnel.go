@@ -80,6 +80,9 @@ func Start(cfg Config) (*Tunnel, error) {
 	if cfg.Gateway != (cfg.Self == gwVIP) {
 		return nil, fmt.Errorf("tunnel: 网关地址只能由网关使用（本机 %s，网关 %s）", cfg.Self, gwVIP)
 	}
+	if err := cfg.Tuning.withDefaults().check(); err != nil {
+		return nil, err
+	}
 	t := &Tunnel{cfg: cfg, gate: newGate(cfg.Self, cfg.ControlPort)}
 	t.base = renderInput{
 		gateway: cfg.Gateway,

@@ -23,6 +23,10 @@ PROTO_ANY = "any"
 ALL_PORTS_TEXT = "全部端口"
 ALL_PORTS_WARNING = "这是“全部端口”的申请：允许后，对方能访问这台电脑的全部 TCP 与 UDP 端口。"
 ONLINE_TEXT = {"online": "近期在线", "stale": "状态陈旧", "unknown": "状态未知"}
+# 健康项（NET-01，故障表 L385～391）。句子与 internal/ipc/health.go 相同。
+RELAY_TEXT = {"available": ("可经网关中继", ""), "off": ("网关没有开启中继", "warn"), "unreachable": ("无法中继", "bad")}
+NO_DATA_PATH = "没有可用数据路径：到网关隧道（UDP）不通，也没有直连；控制通路（HTTPS）正常。首版不能只靠 HTTPS 组网"
+NO_DATA_PATH_FIX = "放行本机到网关隧道端口的 UDP 出站（只放行 HTTPS 的网络不受支持）；本机的拒绝与阻断照常可用"
 SERVICE_TEXT = {
     "open": "有服务应答",
     "refused": "对端主机拒绝连接（该端口没有服务在监听）",
@@ -162,6 +166,25 @@ def left(seconds):
     if seconds >= 60:
         return "%d 分钟" % (seconds // 60)
     return "%d 秒" % seconds
+
+
+def safe_deadline(status, now=None):
+    """控制面离线时：已建连接靠本机已验证的证明运行到它的截止。没有有效证明时为空。"""
+    now = time.time() if now is None else now
+    end = status.get("proof_valid_until") or 0
+    if not end or status.get("proof_problem") or end <= now:
+        return ""
+    return "已建连接可用到安全截止 %s（剩余 %s）" % (time.strftime("%H:%M:%S", time.localtime(end)), left(end - now))
+
+
+def signer_late(status, now=None):
+    """签名器可能停机：证明多久没续签、还剩多久业务全部暂停。"""
+    now = time.time() if now is None else now
+    text = "签名器可能停机：证明已 %s没有续签" % left(now - (status.get("proof_issued_at") or now))
+    end = status.get("proof_valid_until") or 0
+    if end > now:
+        text += "，%s后业务访问全部暂停" % left(end - now)
+    return text
 
 
 def span(row, now=None):
@@ -308,15 +331,20 @@ def devices(status, now=None):
     now = time.time() if now is None else now
     me = (status or {}).get("self", {})
     mine = {"name": name_of(me.get("name"), me.get("ip"), me.get("device_id")), "ip": me.get("ip", ""), "device_id": me.get("device_id", ""),
-            "fingerprint": me.get("fingerprint", ""), "cert_fingerprint": me.get("cert_fingerprint", "")}
+            "fingerprint": me.get("fingerprint", ""), "cert_fingerprint": me.get("cert_fingerprint", ""),
+            "alert": NO_DATA_PATH + "。" + NO_DATA_PATH_FIX if (status or {}).get("no_data_path") else ""}
     peers = []
     for p in (status or {}).get("peers") or []:
         related = bool(p.get("related"))
+        reason = ""
         if related:
             path = PATH_TEXT.get(p.get("path"), "路径未知")
             tone = {"direct": "ok", "relay": "ok", "none": "bad"}.get(p.get("path"), "off")
             if p.get("since") and p.get("path") != "idle":
                 path += " · 自 " + clock(p["since"], now)
+            if p.get("path") == "none" and p.get("reason"):
+                # 最近的失败原因与重试状态（规格 L328、故障表第 3 行）
+                reason = p["reason"] + (" · 每 %d 秒自动重试" % p["retry"] if p.get("retry") else "")
         else:
             path, tone = "仅在成员目录里：没有规则，不能申请，也没有数据路径", "off"
         online = ONLINE_TEXT.get(p.get("online"), "状态未知")
@@ -336,7 +364,7 @@ def devices(status, now=None):
         peers.append({"out": grants["out"], "in": grants["in"],
                       "name": name_of(p.get("name"), p.get("ip"), p.get("device_id")), "ip": p.get("ip", ""), "device_id": p.get("device_id", ""),
                       "fingerprint": p.get("fingerprint") or "（没有这台设备的已验签身份）", "related": related,
-                      "path": path, "path_tone": tone, "path_source": "本机观察",
+                      "path": path, "path_tone": tone, "path_source": "本机观察", "reason": reason,
                       "online": online, "online_tone": {"online": "ok", "stale": "warn"}.get(p.get("online"), "off"), "online_source": "网关上报"})
     peers.sort(key=lambda x: (not x["related"], x["name"]))
     return {"self": mine, "peers": peers}
@@ -419,6 +447,8 @@ def card(status, row, now=None):
     for p in status.get("peers") or []:
         if p.get("device_id") == row.get("peer") and p.get("related"):
             path = PATH_TEXT.get(p.get("path"), "") + "（本机观察）"
+            if p.get("path") == "none" and p.get("reason"):
+                path += "：" + p["reason"]
     return {
         "title": "访问申请" if inbound and row.get("stage") == "wait_me" else "访问详情",
         "id": row.get("request_id", ""),
@@ -494,7 +524,7 @@ def request_op(peer, proto, port, key, draft=False, all_ports=False):
     return {"kind": "draft" if draft else "request", "peer": str(peer).strip(), "proto": proto, "port": port, "seconds": seconds}
 
 
-def tray_state(status, error=None):
+def tray_state(status, error=None, now=None):
     """托盘图标的状态与悬停文字。status 为 None 表示连不上 qiaod。"""
     if status is None:
         return TRAY_DOWN, "qiao · 未连接：" + (error or "本机服务没有运行，本机不放行任何访问")
@@ -506,8 +536,16 @@ def tray_state(status, error=None):
         return TRAY_LIMITED, head + " · 中央状态证明不可用，业务访问全部暂停"
     if status.get("unfinished"):
         return TRAY_LIMITED, head + " · 有规则未能生效，相关范围保持阻断"
+    if status.get("no_data_path"):
+        # 只通 HTTPS：不说“已连接”（NET-01“不宣称仅凭 HTTPS 登录成功即可组网”）。
+        return TRAY_LIMITED, head + " · 没有可用数据路径（控制通路正常；首版不能只靠 HTTPS 组网）"
+    if status.get("control") == "offline":
+        deadline = safe_deadline(status, now)
+        return TRAY_LIMITED, head + " · 控制面离线" + ("；" + deadline if deadline else "")
     if status.get("gateway") != "connected":
         return TRAY_LIMITED, head + " · 到网关的隧道不通（本机观察）"
+    if status.get("signer") == "late":
+        return TRAY_LIMITED, head + " · " + signer_late(status, now)
     n = status.get("pending_in", 0)
     if n:
         return TRAY_ATTENTION, head + " · %d 条申请待我处理" % n
@@ -537,12 +575,29 @@ def footer(status, now=None):
     """管理窗底部状态条：每一项带来源。"""
     if status is None:
         return [("本机服务", "未运行", "bad", "本机观察")]
-    out = [("网关隧道", "已连接" if status.get("gateway") == "connected" else "不通", "ok" if status.get("gateway") == "connected" else "bad", "本机观察"),
+    now = time.time() if now is None else now
+    up = status.get("gateway") == "connected"
+    gw, tone = ("已连接", "ok") if up else ("不通", "bad")
+    relay, relay_tone = RELAY_TEXT.get(status.get("relay"), ("", ""))
+    if relay:
+        gw += " · " + relay
+        tone = "warn" if up and relay_tone else tone
+    control = {"online": ("在线", "ok"), "offline": ("离线", "bad")}.get(status.get("control"), ("尚未同步", ""))
+    end = status.get("proof_valid_until") or 0
+    if status.get("control") == "offline" and safe_deadline(status, now):
+        control = ("离线 · 安全截止 " + time.strftime("%H:%M:%S", time.localtime(end)), "bad")
+    out = [("网关隧道", gw, tone, "本机观察"), ("控制面", control[0], control[1], "本机观察"),
            ("策略", "v%s" % status.get("policy_version", 0), "", "签名器签署")]
     if status.get("proof_valid_until") and not status.get("proof_problem"):
-        out.append(("状态证明有效至", time.strftime("%H:%M:%S", time.localtime(status["proof_valid_until"])), "ok", "签名器签署"))
+        until = time.strftime("%H:%M:%S", time.localtime(status["proof_valid_until"]))
+        if status.get("signer") == "late":
+            out.append(("状态证明有效至", until + " · 签名器可能停机", "warn", "签名器签署"))
+        else:
+            out.append(("状态证明有效至", until, "ok", "签名器签署"))
     else:
         out.append(("状态证明", "不可用：" + (status.get("proof_problem") or "尚未取得"), "bad", "本机观察"))
+    if status.get("no_data_path"):
+        out.append(("数据路径", "没有：只通 HTTPS，首版不能只靠 HTTPS 组网", "bad", "本机观察"))
     if status.get("halt"):
         out.append(("业务访问", "全部暂停：" + status["halt"], "bad", "本机观察"))
     if status.get("unfinished"):

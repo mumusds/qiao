@@ -27,7 +27,21 @@ type Tuning struct {
 	// HandshakeInterval 与 HandshakeRetries 决定一次建连尝试持续多久。
 	HandshakeInterval time.Duration
 	HandshakeRetries  int
+	// PromoteCooldown：直连失效（或被中继顶替）后这么久之内不向对端的候选地址探测直连；
+	// PromoteInterval、PromoteIntervalMax：之后（以及一开始就只走中继时）探测直连的起始间隔与上限，每次翻倍。
+	// 只约束本端发起的探测；收到一次经认证的直连应答仍会切回（NET-01，补充与勘误第 2 节）。端点用。
+	PromoteCooldown, PromoteInterval, PromoteIntervalMax time.Duration
+	// IdleTimeout：会话这么久没有任何经认证的包就回收，连同网关记下的候选地址（GW-02“空闲超时”）。网关用。
+	IdleTimeout time.Duration
 }
+
+// 默认值（docs/dev/10）。
+const (
+	DefaultPromoteCooldown    = 30 * time.Second
+	DefaultPromoteInterval    = 5 * time.Second
+	DefaultPromoteIntervalMax = 20 * time.Second
+	DefaultIdleTimeout        = 10 * time.Minute
+)
 
 func (t Tuning) withDefaults() Tuning {
 	if t.PromoteEvery == 0 {
@@ -45,7 +59,43 @@ func (t Tuning) withDefaults() Tuning {
 	if t.HandshakeRetries == 0 {
 		t.HandshakeRetries = 10
 	}
+	if t.PromoteCooldown == 0 {
+		t.PromoteCooldown = DefaultPromoteCooldown
+	}
+	if t.PromoteInterval == 0 {
+		t.PromoteInterval = DefaultPromoteInterval
+	}
+	if t.PromoteIntervalMax == 0 {
+		t.PromoteIntervalMax = DefaultPromoteIntervalMax
+	}
+	if t.IdleTimeout == 0 {
+		t.IdleTimeout = DefaultIdleTimeout
+	}
 	return t
+}
+
+// check 拒绝超出范围的值，不静默截断：上游按整秒读的两项必须是整秒且不少于 1 秒；
+// 探测间隔不少于 1 秒、上限不小于起始；空闲回收不少于 1 分钟（端点每 30 秒问一次网关，短了会把在线的端点也回收掉）。
+func (t Tuning) check() error {
+	for _, d := range []struct {
+		name string
+		v    time.Duration
+	}{{"存活检查间隔", t.AliveInterval}, {"失效判定等待", t.PendingDeletion}} {
+		if d.v < time.Second || d.v%time.Second != 0 {
+			return fmt.Errorf("tunnel: %s须为不少于 1 秒的整秒数：%s", d.name, d.v)
+		}
+	}
+	switch {
+	case t.HandshakeInterval <= 0 || t.HandshakeRetries <= 0:
+		return fmt.Errorf("tunnel: 握手间隔与次数须为正数")
+	case t.PromoteCooldown < time.Second || t.PromoteInterval < time.Second:
+		return fmt.Errorf("tunnel: 回切冷却与直连探测间隔不能少于 1 秒（%s、%s）", t.PromoteCooldown, t.PromoteInterval)
+	case t.PromoteIntervalMax < t.PromoteInterval:
+		return fmt.Errorf("tunnel: 直连探测间隔上限 %s 小于起始间隔 %s", t.PromoteIntervalMax, t.PromoteInterval)
+	case t.IdleTimeout < time.Minute:
+		return fmt.Errorf("tunnel: 空闲回收不能少于 1 分钟：%s", t.IdleTimeout)
+	}
+	return nil
 }
 
 // Cipher 是唯一支持的数据面套件（CRY-01、CRY-03、X02）。两端不一致时握手失败。
@@ -98,6 +148,8 @@ func render(in renderInput) (string, error) {
 		cfg["lighthouse"] = map[string]any{"am_lighthouse": true}
 		cfg["relay"] = map[string]any{"am_relay": in.relay, "use_relays": false}
 		cfg["punchy"] = map[string]any{"punch": false, "respond": false}
+		// 离开的端点按空闲超时回收，网关也不再给出它过时的候选地址（GW-02）。在线的端点每 30 秒问一次网关，不会被回收。
+		cfg["tunnels"] = map[string]any{"drop_inactive": true, "inactivity_timeout": t.IdleTimeout.String()}
 		fw["inbound"], fw["outbound"] = []any{}, []any{}
 	} else {
 		if !in.gwVIP.IsValid() || in.gwUnderlay == "" {
@@ -110,6 +162,12 @@ func render(in renderInput) (string, error) {
 		// 中继只有自己的网关这一个，没有手动开关，也没有别的中继可回退（发布阻断项“回退到非自有中继”）。
 		cfg["relay"] = map[string]any{"am_relay": false, "use_relays": true, "relays": []string{gw}}
 		cfg["punchy"] = map[string]any{"punch": true, "respond": true}
+		// 回切冷却与直连探测频率上限（NET-01；third_party/nebula/qiao_promote.go）。
+		cfg["qiao"] = map[string]any{
+			"promote_cooldown":     t.PromoteCooldown.String(),
+			"promote_interval":     t.PromoteInterval.String(),
+			"promote_interval_max": t.PromoteIntervalMax.String(),
+		}
 		fw["inbound"], fw["outbound"] = renderRules(in.in), renderRules(in.out)
 	}
 	cfg["firewall"] = fw

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"sort"
 	"strings"
 	"time"
@@ -222,6 +223,9 @@ type SyncResponse struct {
 	// Recovering：网关处于恢复模式（ADR 0020），这份应答里什么都没有。设备不改动本机任何状态，
 	// 继续按已接受的执行。不带签名：设备见到它只会少做事。
 	Recovering bool `json:"recovering,omitempty"`
+	// RelayOff：网关按配置不提供中继（relay: false）。不带签名，只用于显示中继健康（故障表“分别显示当前业务路径和中继健康”），
+	// 不参与任何判定。没有这一项表示提供中继。
+	RelayOff bool `json:"relay_off,omitempty"`
 }
 
 // AuditHead 是一条审计链在网关上的最高批次序号。
@@ -360,6 +364,19 @@ type Presence struct {
 type Health struct {
 	NetworkID string `json:"network_id"`
 	Time      int64  `json:"time"`
+	// 以下由客户端按这次连接实际协商的结果填写，不来自应答正文。
+	TLSVersion uint16      `json:"-"`
+	TLSGroup   tls.CurveID `json:"-"`
+}
+
+// TLSGroups 是控制通路 TLS 唯一接受的密钥交换组：X25519MLKEM768（混合：X25519 加 ML-KEM-768，ADR 0023）。
+// 客户端与控制服务两边都显式设定，只给经典组的一方握手失败，不会被降级到只有 X25519；
+// 显式设定也不受 GODEBUG=tlsmlkem=0 影响（那个开关只改 Go 的默认列表）。后台网站不用它，浏览器各自协商。
+func TLSGroups() []tls.CurveID { return []tls.CurveID{tls.X25519MLKEM768} }
+
+// ServerTLS 是控制服务的 TLS 配置：只用 TLS 1.3 与 TLSGroups。
+func ServerTLS(cert tls.Certificate) *tls.Config {
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, CurvePreferences: TLSGroups()}
 }
 
 // APIError 是网关返回的错误。Code 稳定，供程序判断；Message 给人看。
@@ -411,7 +428,8 @@ func NewClient(gatewayURL, pinHex string) (*Client, error) {
 	tr := &http.Transport{
 		Proxy: nil, // 不读环境变量里的代理：控制通路的目的地是固定的
 		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS13,
+			MinVersion:       tls.VersionTLS13,
+			CurvePreferences: TLSGroups(), // ADR 0023
 			// 不用系统根证书链；身份完全由下面的公钥指纹比对确定。
 			InsecureSkipVerify: true, //nolint:gosec // 见 VerifyPeerCertificate
 			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
@@ -487,6 +505,12 @@ func (c *Client) doLimit(ctx context.Context, method, path string, in, out any, 
 // Health 探测网关控制接口。
 func (c *Client) Health(ctx context.Context) (*Health, error) {
 	var h Health
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
+		if tc, ok := i.Conn.(*tls.Conn); ok {
+			cs := tc.ConnectionState()
+			h.TLSVersion, h.TLSGroup = cs.Version, cs.CurveID
+		}
+	}})
 	return &h, c.do(ctx, http.MethodGet, PathHealth, nil, &h)
 }
 

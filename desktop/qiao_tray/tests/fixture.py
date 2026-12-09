@@ -22,13 +22,13 @@ def status(now=None, caller="operate"):
     return {
         "updated_at": now,
         "self": {"device_id": "dev-b", "name": "推理服务器", "ip": "10.77.0.3", "fingerprint": FP_B, "cert_fingerprint": "SHA256:aaaa"},
-        "gateway": "connected", "policy_version": 5, "last_sync_ok": now - 3,
+        "gateway": "connected", "relay": "available", "control": "online", "signer": "ok", "policy_version": 5, "last_sync_ok": now - 3,
         "peers": [
             {"device_id": "dev-a", "name": "开发笔记本", "ip": "10.77.0.2", "fingerprint": FP_A, "related": True, "path": "direct", "since": now - 600, "online": "online", "online_at": now - 4},
             {"device_id": "dev-c", "name": "构建机 02", "ip": "10.77.0.6", "fingerprint": FP_C, "related": True, "path": "relay", "since": now - 60},
             {"device_id": "dev-d", "name": "财务终端", "ip": "10.77.0.4", "fingerprint": "SHA256:dddd", "related": False},
         ],
-        "proof_valid_until": now + 240, "proof_sequence": 41,
+        "proof_valid_until": now + 240, "proof_issued_at": now - 60, "proof_sequence": 41,
         "outbound": [
             row("out", "req-71aa", "allowed", "✓ 已允许", port=8080, effective=True, not_before=now - 6000, not_after=now + 22320, updated=now - 6000),
             row("out", "req-80c3", "wait_peer", "已送达 · 待对端批准", updated=now - 180),

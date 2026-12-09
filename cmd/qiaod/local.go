@@ -80,10 +80,13 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 		}
 	}
 	st.Peers = make([]ipc.Peer, len(d.st.Peers))
+	direct := false
 	for i, p := range d.st.Peers {
 		p.Name = d.names[p.DeviceID]
 		st.Peers[i] = p
+		direct = direct || p.Path == string(tunnel.PathDirect)
 	}
+	d.health(&st, now, direct)
 	queued, err := d.book.Queued(ctx)
 	if err != nil {
 		return nil, err
@@ -499,11 +502,45 @@ func (d *daemon) conditions(ctx context.Context) {
 	set(d.unfinished != "", grants.EvApplyFailed, "apply", "", "规则下发未完成，相关范围保持阻断")
 	set(d.book.Held() > 0, grants.EvApplyFailed, "held", "", "拒绝、撤回或取消还没写进本机库，相关范围保持阻断并自动重写")
 	set(d.halt() != "", grants.EvHalt, "halt", "", "业务访问全部暂停："+d.halt())
-	set(d.syncFails >= 3, grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
+	set(d.syncFails >= controlOfflineAfter, grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
 	for _, p := range d.st.Peers {
 		down := p.Path == string(tunnel.PathNone) && now.Sub(time.Unix(p.Since, 0)) >= d.o.alertAfter
-		set(down, grants.EvPathDown, "path/"+p.DeviceID, p.DeviceID, p.IP+" 持续没有可用数据路径")
+		detail := p.IP + " 持续没有可用数据路径"
+		if p.Reason != "" {
+			detail += "：" + p.Reason
+		}
+		set(down, grants.EvPathDown, "path/"+p.DeviceID, p.DeviceID, detail)
 	}
+}
+
+// health 填写控制面、中继、签名器三项健康与“没有可用数据路径”的诊断（NET-01，故障表 L385～391）。都是本机观察，
+// 只用于显示，不参与任何判定：业务是否放行只看授权、证明与证书的截止。
+func (d *daemon) health(st *ipc.Status, now time.Time, direct bool) {
+	st.Control = ipc.Unknown
+	switch {
+	case d.syncFails >= controlOfflineAfter:
+		st.Control = ipc.ControlOffline
+	case st.LastSyncOK > 0:
+		st.Control = ipc.ControlOnline
+	}
+	switch {
+	case st.Gateway != "connected":
+		st.Relay = ipc.RelayUnreachable
+	case d.relayOff.Load():
+		st.Relay = ipc.RelayOff
+	default:
+		st.Relay = ipc.RelayAvailable
+	}
+	// 签名器按寿命的三分之一续签（docs/dev/10）。控制通路正常、证明却超过寿命的一半没换新，说明至少错过了一次。
+	st.ProofIssuedAt, st.Signer = d.proofIssued, ipc.Unknown
+	if life := d.proofExpires - d.proofIssued; st.Control == ipc.ControlOnline && d.proofIssued > 0 && life > 0 {
+		st.Signer = ipc.SignerOK
+		if now.Unix()-d.proofIssued > life/2 {
+			st.Signer = ipc.SignerLate
+		}
+	}
+	// 控制通路（HTTPS）通，到网关隧道（UDP）不通，与任何对端也没有直连：首版没有可用数据路径，不能只靠 HTTPS 组网。
+	st.NoDataPath = st.Control == ipc.ControlOnline && st.Gateway != "connected" && !direct
 }
 
 // block 在闸门上先封住一个范围，并让下一次 recompute 无论规则集是否变化都重新下发。

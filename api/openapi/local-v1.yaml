@@ -147,6 +147,8 @@ components:
         since: {type: integer}
         online: {type: string, enum: [online, stale, unknown], description: 来源：网关上报，仅提示，不参与授权}
         online_at: {type: integer}
+        reason: {type: string, description: "path 为 none 时最近的失败原因：网关隧道不通无法中继、网关没有开启中继、直连与中继都没有建立、证书不符已拆除（故障表第 3 行）"}
+        retry: {type: integer, description: "path 为 none 时本机每隔多少秒自动重试：从 --probe-interval 起每次翻倍，到 --retry-interval-max 为止（规格 L328）"}
     Row:
       type: object
       description: 两栏里的一行。许可、所处阶段、本机判定、服务连通性分开表达。
@@ -185,6 +187,8 @@ components:
         updated_at: {type: integer}
         self: {$ref: "#/components/schemas/Self"}
         gateway: {type: string, enum: [connected, unreachable]}
+        relay: {type: string, enum: [available, "off", unreachable], description: "中继健康，本机观察；off 来自网关的同步应答（relay_off）。与各对端路径分开显示（故障表第 1 行）"}
+        control: {type: string, enum: [online, offline, unknown], description: "控制通路（HTTPS 同步），本机观察：连续 3 次同步失败为 offline（“控制面离线”），已建连接可用到 proof_valid_until；启动后还没成功同步过为 unknown（故障表第 2 行）"}
         policy_version: {type: integer}
         last_sync_ok: {type: integer}
         last_sync_error: {type: string}
@@ -192,6 +196,9 @@ components:
         proof_valid_until: {type: integer, description: 0 = 没有可用的状态证明，业务全部拒绝}
         proof_sequence: {type: integer}
         proof_problem: {type: string}
+        proof_issued_at: {type: integer, description: 最近一次接受的证明的签发时间}
+        signer: {type: string, enum: [ok, late, unknown], description: "签名器健康：late 表示控制通路正常而证明已超过寿命的一半没有续签（签名器可能停机）；控制面不在线或没有证明时 unknown（故障表第 4 行）"}
+        no_data_path: {type: boolean, description: "控制通路正常、到网关隧道（UDP）不通、与任何对端也没有直连：没有可用数据路径，首版不能只靠 HTTPS 组网（NET-01）"}
         outbound: {type: array, items: {$ref: "#/components/schemas/Row"}}
         inbound: {type: array, items: {$ref: "#/components/schemas/Row"}}
         pending_in: {type: integer}

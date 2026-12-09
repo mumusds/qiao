@@ -26,6 +26,9 @@ type Loaded struct {
 	Peers []Peer
 	// PolicyVersion 是本机保存的策略版本；ProofSequence 是已接受证明的提交序号。
 	PolicyVersion, ProofSequence uint64
+	// ProofIssuedAt、ProofExpiresAt 是已接受证明自己写的签发与截止时间（Unix 秒），只用于显示签名器健康：
+	// 签发距今超过寿命的一半，说明签名器至少错过了一次续签（docs/dev/10）。没有已接受的证明时为 0。
+	ProofIssuedAt, ProofExpiresAt int64
 	// ProofProblem 非空时说明为什么没有可用的状态证明（此时 World.ValidUntil 为零，业务全部拒绝）。
 	ProofProblem string
 
@@ -80,6 +83,7 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	member := map[string][]byte{}
 	if st != nil {
 		out.ProofSequence = st.Proof.Sequence
+		out.ProofIssuedAt, out.ProofExpiresAt = st.Proof.IssuedAt, st.Proof.ExpiresAt
 		for _, id := range st.Revocation.RevokedDeviceIDs {
 			revoked[id] = true
 		}

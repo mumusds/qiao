@@ -25,6 +25,44 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(state, model.TRAY_LIMITED)
         self.assertIn("暂停", tip)
 
+    def test_health(self):
+        """健康项（NET-01，故障表 L385～391）：中继健康与路径分开；控制面离线写安全截止；签名器停机写剩余；
+        只通 HTTPS 时不说“已连接”；不可达的对端给出原因与重试间隔。"""
+        st = fixture.status(NOW)
+        st["pending_in"] = 0
+        self.assertEqual(model.tray_state(st, now=NOW)[0], model.TRAY_OK)
+        # 网关没有开启中继：网关隧道一项变黄，不影响图标
+        st["relay"] = "off"
+        self.assertEqual(model.footer(st, NOW)[0][1:3], ("已连接 · 网关没有开启中继", "warn"))
+        # 控制面离线：图标受限，悬停与底栏写明安全截止
+        st = fixture.status(NOW)
+        st["pending_in"], st["control"], st["signer"] = 0, "offline", "unknown"
+        state, tip = model.tray_state(st, now=NOW)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("控制面离线；已建连接可用到安全截止", tip)
+        self.assertIn("剩余 4 分钟", tip)
+        self.assertTrue(model.footer(st, NOW)[1][1].startswith("离线 · 安全截止 "))
+        # 签名器错过续签
+        st = fixture.status(NOW)
+        st["pending_in"], st["signer"], st["proof_issued_at"] = 0, "late", NOW - 600
+        state, tip = model.tray_state(st, now=NOW)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("签名器可能停机：证明已 10 分钟没有续签，4 分钟后业务访问全部暂停", tip)
+        self.assertEqual(model.footer(st, NOW)[3][2], "warn")
+        # 只通 HTTPS
+        st = fixture.status(NOW)
+        st.update(pending_in=0, gateway="unreachable", relay="unreachable", no_data_path=True)
+        state, tip = model.tray_state(st, now=NOW)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("没有可用数据路径", tip)
+        self.assertNotIn("已连接", tip + str(model.footer(st, NOW)))
+        self.assertIn("首版不能只靠 HTTPS 组网", model.devices(st, NOW)["self"]["alert"])
+        # 不可达的对端：原因与重试
+        st["peers"][0].update(path="none", reason="直连没有建立；到网关隧道不通，无法中继", retry=8)
+        a = model.devices(st, NOW)["peers"][0]
+        self.assertEqual((a["path_tone"], a["reason"]), ("bad", "直连没有建立；到网关隧道不通，无法中继 · 每 8 秒自动重试"))
+        self.assertIn("到网关隧道不通", model.card(st, st["outbound"][0], NOW)["path"])
+
     def test_halt(self):
         """时钟失信或本机库写不进：业务全部暂停，托盘、底栏、事件、通知都说出原因（POL-05、规格 L279）。"""
         st = fixture.status(NOW)
@@ -169,9 +207,11 @@ class ModelTest(unittest.TestCase):
 
     def test_footer_sources(self):
         f = model.footer(self.st, NOW)
-        self.assertEqual([x[3] for x in f], ["本机观察", "签名器签署", "签名器签署"])
+        self.assertEqual([x[0] for x in f], ["网关隧道", "控制面", "策略", "状态证明有效至"])
+        self.assertEqual([x[3] for x in f], ["本机观察", "本机观察", "签名器签署", "签名器签署"])
+        self.assertEqual(f[0][1], "已连接 · 可经网关中继")
         self.st["proof_problem"] = "已过期"
-        self.assertEqual(model.footer(self.st)[2][2], "bad")
+        self.assertEqual(model.footer(self.st)[3][2], "bad")
         self.assertEqual(model.footer(None)[0][1], "未运行")
         # 证书快到期时多一项提醒，标明来源
         self.st["self"]["cert_warn"], self.st["self"]["cert_not_after"] = True, NOW + 3600

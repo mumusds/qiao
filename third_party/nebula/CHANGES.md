@@ -35,7 +35,9 @@
 | `pki_hup_benchmark_test.go` | 依赖已删接口的基准测试 | 随之删除 |
 | `e2e/sshd_test.go`、`e2e/info_api_test.go`、`e2e/commands_output_test.go` | 已删功能的端到端测试 | 随之删除 |
 
-## 3. 修改的文件（`patches/qiao.patch`，18 个文件）
+## 3. 修改的文件（`patches/qiao.patch`，20 个文件）
+
+下面列出裁剪时改动的 18 个；另外 2 个（`remote_list.go`、`connection_manager.go`）只为第 7 节的检查而改。`lighthouse.go`、`hostmap.go`、`interface.go` 两处都有改动，第 7 节分别登记。
 
 **只改了一行导入路径**（`github.com/rcrowley/go-metrics` → 本目录的 `metrics`）的 12 个文件：
 `bits.go`、`firewall.go`、`handshake_manager.go`、`lighthouse.go`、`message_metrics.go`、`punchy.go`、`overlay/tun_disabled.go`、`udp/udp_linux.go`，以及 4 个测试文件。
@@ -78,12 +80,19 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `remote_list.go`（M2-B） | `unlockedCollect` 把中继地址收进一个新切片，交给 `qiaoSetRelays`；`unlockedSort` 在去重排序 `relays` 之前加一道检查：已去重并排好序就不重写 | 上游数据竞争：`relay_manager.go` 的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`，而每次探测更好路径都会经 `Rebuild` 原地重写它；`make race` 在 `internal/tunnel` 的 `TestSetCertRenewal` 里抓到过（40 次里 2 次）。中继集合不变时不再写，竞争消失；集合、顺序与上游相同 |
 | `qiao_relays.go`（新） | `qiaoSortedUnique`、`RemoteList.qiaoSetRelays`：集合变了才换成新切片，不原地改已发布的切片 | 上一行 |
 | `qiao_relays_test.go`（新） | 不加锁的读与反复 `Rebuild` 并发，竞争检测不报（改动前必报）；集合真变了时换成去重排好序的新切片 | 回归 |
+| `interface.go`（M2-B） | 结构体加一个字段 `qiaoPromote`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadPromote` | 回切冷却与探测频率上限（NET-01；规格“直连探测……限制探测频率”；补充与勘误第 2 节）。配置里没有 `qiao.promote_*` 键时三个值为 0，行为与上游相同 |
+| `hostmap.go`（M2-B） | `TryPromoteBest`：会话经中继时，向候选地址发测试包的那段 `ForEach` 外面加一道 `qiaoPromote.allow` 检查（灯塔重查不受影响）；会话已是直连时清掉该对端的记录。`unlockedInnerAddHostInfo`：经中继的会话顶替直连会话时记一次“失去直连” | 同上。只少发测试包，不改握手、认证与“收到经认证的直连应答即切回”（受保护的 `outside.go`） |
+| `connection_manager.go`（M2-B） | 判定主会话失效的分支里加 3 行：失效的是直连会话就记一次“失去直连” | 同上 |
+| `qiao_promote.go`（新） | `qiaoPromote`：按对端组网地址记失去直连的时刻；冷却期内不探测，之后按起始间隔、每次翻倍、到上限的间隔探测；计数原子化，没有记录时直连会话的快路径不加锁 | 同上 |
+| `qiao_promote_test.go`（新） | 未配置时不限制；冷却、退避序列、按对端分开、回到直连后重置；配置键读取 | 回归 |
 
-验证：`make upstream-check`（32 个受保护文件与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。
+验证：`make upstream-check`（32 个受保护文件与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
 
 ## 8. 尚未处理
 
 - `relay_manager.go`（受保护文件）的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`。第 7 节的检查让中继集合不变时不再写；集合真变了（灯塔送来不同的中继）时，仍有一次切片头的替换与这次读竞争。qiao 只有自己的网关一个中继，集合只在第一次拿到中继信息时变一次。彻底消除要在这个受保护文件里加锁，按约定交项目负责人决定。
+
+- 回切：对端收到一次经认证的直连应答就切回直连（`outside.go` 的漫游处理，受保护文件）。qiao 只约束本端发起的探测（第 7 节）；两端都按同一规则冷却，所以冷却期内路径不会被拉回。做不到“持续可达一段时间再切回”，按负责人决定（2026-12-09）写进补充与勘误第 2 节，不改受保护文件。
 
 - 中继的建立（`relay_manager.go`，受保护文件）仍然对任何两个已入网成员开放。它不透露地址，没有规则的对端也收不到业务数据，但按“许可关系”拒绝建立中继需要在这个受保护文件里加检查。是否放开由项目负责人决定，见 [ADR 0010](../../docs/adr/0010-受控灯塔发现与中继.md)。
 - 灯塔（`lighthouse.go`）整体保留并已加查询过滤。“端点不用灯塔、只靠静态主机表加中继”经 M1-B 核实做不到：中继信息只能经灯塔消息到达（`RemoteList.unlockedSetRelay` 只在灯塔应答与更新通知的处理里被调用）。

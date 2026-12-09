@@ -384,6 +384,10 @@ func (cm *connectionManager) makeTrafficDecision(localIndex uint32, now time.Tim
 		// multi-gateway route go to its other gateways right away instead of waiting on a handshake with this one
 		if mainHostInfo {
 			cm.intf.handshakeManager.ecmpGateways.markDown(hostinfo.vpnAddrs...)
+			// qiao：失效的是直连会话，开始回切冷却（qiao_promote.go）
+			if hostinfo.GetRemote().IsValid() {
+				cm.intf.qiaoPromote.directLost(hostinfo.vpnAddrs[0], now)
+			}
 		}
 
 		return deleteTunnel, hostinfo, nil

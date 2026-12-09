@@ -141,6 +141,12 @@ func main() {
 			line := fmt.Sprintf("%s\t%s\t指纹 %s", nameOf(p.Name, p.IP, p.DeviceID), p.DeviceID, core.ShortFingerprint(p.Fingerprint))
 			if p.Related {
 				line += fmt.Sprintf("\t%s（%s）", pathText[p.Path], pathSince(p))
+				if p.Path == "none" && p.Reason != "" {
+					line += "：" + p.Reason
+					if r := ipc.RetryText(p); r != "" {
+						line += "，" + r
+					}
+				}
 			} else {
 				line += "\t（成员目录；与本机之间没有中央规则）"
 			}
@@ -154,6 +160,26 @@ func main() {
 		}
 		if st.ProofValidUntil == 0 || st.ProofProblem != "" {
 			fmt.Printf("中央状态证明不可用：%s。业务访问全部暂停。\n", dash(st.ProofProblem))
+		}
+		now := time.Now()
+		if st.Control == ipc.ControlOffline {
+			line := "控制面离线（本机观察，最后同步 " + time.Unix(st.LastSyncOK, 0).Local().Format("15:04:05") + "）"
+			if st.LastSyncOK == 0 {
+				line = "控制面离线（本机观察，从未同步）"
+			}
+			if t := ipc.SafeDeadline(st, now); t != "" {
+				line += "。" + t
+			}
+			fmt.Println(line + "。")
+		}
+		if st.Signer == ipc.SignerLate {
+			fmt.Println(ipc.SignerLateText(st, now) + "。")
+		}
+		if st.Relay == ipc.RelayOff {
+			fmt.Println("网关没有开启中继：直连不通的对端没有可用数据路径。")
+		}
+		if st.NoDataPath {
+			fmt.Printf("%s。处理：%s\n", ipc.NoDataPathText, ipc.NoDataPathFix)
 		}
 		if st.Halt != "" {
 			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)

@@ -141,6 +141,56 @@ func TestPeersTTY(t *testing.T) {
 	}
 }
 
+// 健康项（NET-01，故障表 L385～391）：中继健康与各对端路径分开；控制面离线写明安全截止；签名器停机写明剩余；
+// 只通 HTTPS 时明说没有可用数据路径；不可达的对端给出原因与重试间隔。
+func TestPeersTTYHealth(t *testing.T) {
+	st, _ := sample()
+	now := time.Unix(10_000, 0)
+	st.Gateway, st.Relay, st.Control, st.LastSyncOK = "connected", ipc.RelayAvailable, ipc.ControlOnline, 9_990
+	st.ProofValidUntil, st.ProofIssuedAt, st.Signer = 10_480, 9_580, ipc.SignerLate
+	st.Peers = []ipc.Peer{{DeviceID: "dev-a", Name: "开发笔记本", IP: "10.77.0.2", Fingerprint: fpA, Related: true, Path: "none", Since: 9_000,
+		Reason: "直连与经网关中继都没有建立（对端可能不在线）", Retry: 8}}
+	var buf bytes.Buffer
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out := strip(buf.String())
+	for _, want := range []string{"已连接 本机观察 · 可经网关中继", "控制面    在线", "有效至", "签名器可能停机：证明已 7 分钟没有续签，8 分钟后业务访问全部暂停",
+		"原因  直连与经网关中继都没有建立（对端可能不在线） · 每 8 秒自动重试"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "没有可用数据路径：到网关") {
+		t.Error("网关隧道已连接时不应诊断为只通 HTTPS")
+	}
+
+	st.Control, st.Signer, st.LastSyncOK = ipc.ControlOffline, ipc.Unknown, 9_900
+	st.Gateway, st.Relay = "unreachable", ipc.RelayUnreachable
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out = strip(buf.String())
+	for _, want := range []string{"不通 本机观察 · 无法中继", "离线 本机观察 · 最后同步", "已建连接可用到安全截止", "剩余 8 分钟"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("控制面离线：缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "签名器可能停机") || strings.Contains(out, "首版不能只靠 HTTPS") {
+		t.Error("控制面离线时无从判断签名器，也不是只通 HTTPS")
+	}
+
+	st.Control, st.NoDataPath = ipc.ControlOnline, true
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out = strip(buf.String())
+	for _, want := range []string{ipc.NoDataPathText, "→ " + ipc.NoDataPathFix} {
+		if !strings.Contains(out, want) {
+			t.Errorf("只通 HTTPS：缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "已连接") {
+		t.Error("只通 HTTPS 时任何地方都不应写“已连接”")
+	}
+}
+
 func TestEventTTYAndNextStep(t *testing.T) {
 	var buf bytes.Buffer
 	now := time.Unix(1000, 0)

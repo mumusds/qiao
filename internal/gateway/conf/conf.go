@@ -35,6 +35,9 @@ type Config struct {
 	TunnelPublic string `json:"tunnel_public"` // 端点访问隧道用的 host:port
 	// Relay 为假时网关只做发现，不转发密文。默认真。直连不可达的设备之间将没有可用数据路径。
 	Relay *bool `json:"relay,omitempty"`
+	// TunnelIdle：隧道会话多久没有任何经认证的包就回收，连同网关记下的该设备候选地址（GW-02“空闲超时”）。
+	// 默认 10m，不能少于 1m（在线的端点每 30 秒问一次网关）。
+	TunnelIdle string `json:"tunnel_idle,omitempty"`
 	// Directory、Presence 见各自的说明；nil 取默认。
 	Directory *Directory `json:"directory,omitempty"`
 	Presence  *Presence  `json:"presence,omitempty"`
@@ -196,6 +199,11 @@ func (c *Config) Validate() error {
 	if c.SMTP != nil {
 		if err := c.SMTP.Validate(); err != nil {
 			return err
+		}
+	}
+	if c.TunnelIdle != "" {
+		if d, err := time.ParseDuration(c.TunnelIdle); err != nil || d < time.Minute {
+			return fmt.Errorf("conf: tunnel_idle 须是不少于 1m 的时长，实际 %q", c.TunnelIdle)
 		}
 	}
 	if c.Devices != nil && c.Devices.CertWarnBefore != "" {

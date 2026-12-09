@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/gateway/conf"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
@@ -202,6 +202,7 @@ func serve(dir, unlockFile string) error {
 	}
 	svc.SetRateLimit(cfg.EnrollLimit())
 	syn.SetDirectory(cfg.DirectoryVisible())
+	syn.SetRelay(cfg.RelayEnabled())
 	syn.SetStaleAfter(cfg.StaleAfter(gwsync.DefaultStaleAfter))
 	syn.SetAuditKeep(cfg.AuditKeep(gwsync.DefaultAuditKeep))
 	cert, pin, err := keystore.EnsureServerTLS(dir, nil)
@@ -242,7 +243,7 @@ func serve(dir, unlockFile string) error {
 	syn.Register(mux, log, svc.CheckAdmin)
 	srv := &http.Server{
 		Handler:           mux,
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
+		TLSConfig:         control.ServerTLS(cert), // 只用 X25519MLKEM768（ADR 0023）
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -307,7 +308,8 @@ func startTunnel(dir, unlockFile string, cfg *conf.Config, trust *core.TrustBund
 		return nil, fmt.Errorf("tunnel_listen 须为 IP:端口：%w", err)
 	}
 	t, err := tunnel.Start(tunnel.Config{Gateway: true, CAPEM: []byte(trust.CACertPEM), CertPEM: crt, Key: key,
-		Self: preflight.GatewayAddr(trust.Prefix()), Overlay: trust.Prefix(), Listen: listen, Relay: cfg.RelayEnabled(), Logger: log})
+		Self: preflight.GatewayAddr(trust.Prefix()), Overlay: trust.Prefix(), Listen: listen, Relay: cfg.RelayEnabled(), Logger: log,
+		Tuning: tunnel.Tuning{IdleTimeout: conf.Dur(cfg.TunnelIdle, tunnel.DefaultIdleTimeout)}})
 	if err != nil {
 		return nil, err
 	}

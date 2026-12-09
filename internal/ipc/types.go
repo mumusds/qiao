@@ -57,7 +57,22 @@ type Peer struct {
 	// Online：网关上报的在线状态（online / stale / unknown）及其时间；没有资料时为 unknown。
 	Online   string `json:"online,omitempty"`
 	OnlineAt int64  `json:"online_at,omitempty"`
+	// Reason：路径为 none 时最近的失败原因；Retry：本机每隔多少秒自动重试一次（规格 L328“报告该设备对不可达并退避重试”）。
+	Reason string `json:"reason,omitempty"`
+	Retry  int    `json:"retry,omitempty"`
 }
+
+// Status.Control、Status.Relay、Status.Signer 的取值。
+const (
+	ControlOnline    = "online"
+	ControlOffline   = "offline"
+	RelayAvailable   = "available"
+	RelayOff         = "off"
+	RelayUnreachable = "unreachable"
+	SignerOK         = "ok"
+	SignerLate       = "late"
+	Unknown          = "unknown"
+)
 
 // PathIdle 见 Peer.Path。
 const PathIdle = "idle"
@@ -104,9 +119,15 @@ type Row struct {
 
 // Status 是本机服务的运行状态。CLI、托盘使用同一份字段。不含秘密，不含真实地址。
 type Status struct {
-	UpdatedAt     int64  `json:"updated_at"`
-	Self          Self   `json:"self"`
-	Gateway       string `json:"gateway"` // connected / unreachable：到网关隧道（发现与中继）的会话，本机观察
+	UpdatedAt int64  `json:"updated_at"`
+	Self      Self   `json:"self"`
+	Gateway   string `json:"gateway"` // connected / unreachable：到网关隧道（发现与中继）的会话，本机观察
+	// Relay：available 可经网关中继；off 网关按配置不提供中继；unreachable 到网关隧道不通，无法中继。本机观察
+	// （“不提供”来自网关的同步应答）。与各对端的当前路径分开显示（故障表第 1 行）。
+	Relay string `json:"relay"`
+	// Control：online 控制通路（HTTPS 同步）正常；offline 连续 3 次同步失败（“控制面离线”，故障表第 2 行），
+	// 此时已建连接可用到 ProofValidUntil（安全截止）；unknown 启动后还没有成功同步过。本机观察。
+	Control       string `json:"control"`
 	PolicyVersion uint64 `json:"policy_version"`
 	LastSyncOK    int64  `json:"last_sync_ok"`
 	LastSyncError string `json:"last_sync_error,omitempty"`
@@ -115,8 +136,15 @@ type Status struct {
 	ProofValidUntil int64  `json:"proof_valid_until"`
 	ProofSequence   uint64 `json:"proof_sequence"`
 	ProofProblem    string `json:"proof_problem,omitempty"`
-	Outbound        []Row  `json:"outbound"`
-	Inbound         []Row  `json:"inbound"`
+	// ProofIssuedAt 是证明的签发时间。Signer：ok 证明按时续签；late 控制通路正常、证明却已超过寿命的一半没有续签，
+	// 签名器可能停机（故障表第 4 行），到 ProofValidUntil 业务全部停止；unknown 无从判断（控制面不在线或还没有证明）。
+	ProofIssuedAt int64  `json:"proof_issued_at,omitempty"`
+	Signer        string `json:"signer"`
+	// NoDataPath：控制通路正常，但到网关隧道（UDP）不通，与任何对端也没有直连——没有可用数据路径（NET-01）。
+	// 首版不能只靠 HTTPS 组网；本地撤回照常可用。
+	NoDataPath bool  `json:"no_data_path,omitempty"`
+	Outbound   []Row `json:"outbound"`
+	Inbound    []Row `json:"inbound"`
 	// 待办数：入口待本机处理的、出口仍在等对端的。
 	PendingIn  int `json:"pending_in"`
 	PendingOut int `json:"pending_out"`

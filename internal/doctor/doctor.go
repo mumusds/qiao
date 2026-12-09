@@ -6,6 +6,7 @@ package doctor
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -237,7 +238,7 @@ func (r *Report) checkGateway(ctx context.Context, url, pin, network string, tim
 	case h.NetworkID != network:
 		r.add("gateway", Fail, "网关报告的网络标识与本机不同", "")
 	default:
-		r.add("gateway", Pass, "网关控制通路可达，TLS 公钥与登记值一致", "")
+		r.add("gateway", Pass, fmt.Sprintf("网关控制通路可达，TLS 公钥与登记值一致；%s · %s（混合后量子，ADR 0023）", tls.VersionName(h.TLSVersion), h.TLSGroup), "")
 	}
 }
 
@@ -410,7 +411,11 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 		case "relay":
 			relay++
 		default:
-			down = append(down, p.IP)
+			if p.Reason != "" {
+				down = append(down, p.IP+"（"+p.Reason+"）")
+			} else {
+				down = append(down, p.IP)
+			}
 		}
 	}
 	parts = append(parts, fmt.Sprintf("有规则的对端 %d 个：直连 %d，经自有网关中继 %d，无可用路径 %d", related, direct, relay, len(down)))
@@ -421,7 +426,11 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 		parts = append(parts, "最近一次策略同步失败（沿用本机已验证的规则）")
 	}
 	switch {
-	case len(down) > 0 && st.Gateway != "connected":
+	case st.NoDataPath:
+		r.add("data-path", Fail, ipc.NoDataPathText+"。"+strings.Join(parts, "；"), ipc.NoDataPathFix)
+	case len(down) > 0 && st.Relay == ipc.RelayOff:
+		r.add("data-path", Fail, "没有可用数据路径："+strings.Join(down, "、")+" 直连不通，网关没有开启中继。"+strings.Join(parts, "；"),
+			"确认对端在线；直连不通的设备之间需要中继：在网关配置里开启 relay")
 		r.add("data-path", Fail, "没有可用数据路径："+strings.Join(down, "、")+" 直连不通，到网关隧道的会话也不通，无法中继。"+strings.Join(parts, "；"),
 			"检查本机到网关隧道端口（UDP）的网络；网关的控制服务可达不代表数据路径可用")
 	case len(down) > 0:
@@ -430,8 +439,10 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 	case st.Gateway != "connected":
 		r.add("data-path", Fail, "到网关隧道的会话不通：现有直连不受影响，但直连一旦失效将没有中继可用。"+strings.Join(parts, "；"),
 			"检查本机到网关隧道端口（UDP）的网络")
+	case st.Relay == ipc.RelayOff:
+		r.add("data-path", Pass, "到网关隧道的会话正常，网关没有开启中继（直连一旦失效将没有可用数据路径）。"+strings.Join(parts, "；"), "")
 	default:
-		r.add("data-path", Pass, "到网关隧道的会话正常。"+strings.Join(parts, "；"), "")
+		r.add("data-path", Pass, "到网关隧道的会话正常，可经网关中继。"+strings.Join(parts, "；"), "")
 	}
 }
 
@@ -455,6 +466,10 @@ func (r *Report) checkProof(st *ipc.Status, now time.Time) {
 		r.add("state-proof", Fail, "业务访问全部暂停："+st.Halt, "按原因校正本机时钟（NTP），或腾出本机库所在磁盘；恢复后自动放开")
 	case st.Unfinished != "":
 		r.add("state-proof", Fail, "最近一次规则下发未完成，相关范围保持阻断："+st.Unfinished, "查看 qiaod 日志；问题消除后自动重试")
+	case st.Signer == ipc.SignerLate:
+		r.add("state-proof", Fail, ipc.SignerLateText(st, now)+fmt.Sprintf("（提交序号 %d）", st.ProofSequence), fix)
+	case st.Control == ipc.ControlOffline:
+		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效（提交序号 %d）；控制面离线，无法续取：%s", st.ProofSequence, ipc.SafeDeadline(st, now)), "")
 	default:
 		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效，还剩 %s（提交序号 %d）；到期前由同步自动续取", left.Round(time.Second), st.ProofSequence), "")
 	}

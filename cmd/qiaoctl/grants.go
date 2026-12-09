@@ -188,7 +188,14 @@ func card(st *ipc.Status, r *ipc.Row) {
 	}
 	for _, p := range st.Peers {
 		if p.DeviceID == r.Peer {
-			fmt.Printf("  数据路径　　%s（%s）\n", pathText[p.Path], pathSince(p))
+			why := ""
+			if p.Path == "none" && p.Reason != "" {
+				why = "：" + p.Reason
+				if r := ipc.RetryText(p); r != "" {
+					why += "，" + r
+				}
+			}
+			fmt.Printf("  数据路径　　%s（%s）%s\n", pathText[p.Path], pathSince(p), why)
 		}
 	}
 	if r.Service != nil {

@@ -62,6 +62,13 @@ type daemon struct {
 	// renewSyncs：本机已领到续证后的新证书、尚未换上时，此后成功同步的轮数（满 renewWait 轮才换，等对端得知新指纹）。
 	renewSyncs int
 
+	// retry：没有可用数据路径的对端的退避重试进度与最近的失败原因（规格 L328）；relayOff：网关在同步应答里说不提供中继。
+	// proofIssued、proofExpires：最近一次接受的证明的签发与截止时间——证明过期后 LoadWorld 不再给出，
+	// 仍要据此显示“签名器已多久没有续签”（故障表第 4 行）。三者只用于显示。
+	retry                     map[string]*retryState
+	relayOff                  atomic.Bool
+	proofIssued, proofExpires int64
+
 	// 时钟可信（POL-05）：clockBad 非空时业务全部暂停；clockGen 每判一次失信加一，syncGen 是在途同步开始时的 clockGen，
 	// 只有失信之后才开始的同步取得了有效证明，才算重新取得可信状态。
 	clock    clockWatch
@@ -86,6 +93,17 @@ type daemon struct {
 	sendBusy bool
 	sendMore bool
 }
+
+// retryState 是到一个对端的退避重试（规格 L328）：间隔从探测周期起每次翻倍，到 --retry-interval-max 为止。
+type retryState struct {
+	ip      netip.Addr
+	next    time.Time
+	every   time.Duration
+	certBad bool // 对端出示过与登记不符的证书，会话被拆除
+}
+
+// controlOfflineAfter：连续这么多次同步失败即判“控制面离线”，与同步失败事件同一个阈值。
+const controlOfflineAfter = 3
 
 type certSeen struct {
 	fp    string
@@ -151,6 +169,9 @@ func (d *daemon) reload() {
 	}
 	d.loaded = l
 	d.names = l.Names
+	if l.ProofIssuedAt > 0 {
+		d.proofIssued, d.proofExpires = l.ProofIssuedAt, l.ProofExpiresAt
+	}
 }
 
 // online 把网关上报的最近同步时间换成在线状态。它只是提示：来源是网关，不参与任何判定。
@@ -482,6 +503,9 @@ func (d *daemon) startSync(ctx context.Context) {
 			err = endpoint.Accept(d.o.dir, d.en, resp, now)
 		}
 		if err == nil {
+			if !resp.Recovering {
+				d.relayOff.Store(resp.RelayOff)
+			}
 			d.ackSent = ackFor // 只在同步协程写、主循环在 syncBusy 为假时读
 			// 网关落后于本机已确认的审计批次（从备份恢复）：把留存的那些重新排队上传（AUD-03）。
 			if resp.AuditReceived != nil {
@@ -651,10 +675,21 @@ func (d *daemon) probe(ctx context.Context) {
 			busy[ins[i].Peer] = true
 		}
 	}
+	nowT := time.Now()
+	keep := map[string]bool{}
 	for _, p := range d.loaded.Peers {
-		path := d.tn.Path(p.IP).State
+		pi := d.tn.Path(p.IP)
+		path := pi.State
+		if path != tunnel.PathNone {
+			delete(d.retry, p.DeviceID)
+		}
 		if !p.Wide || busy[p.DeviceID] {
-			d.tn.Probe(p.IP)
+			if path == tunnel.PathNone {
+				keep[p.DeviceID] = true
+				d.retryPeer(p.DeviceID, p.IP, !pi.CertOK, nowT) // 不可达：按退避间隔重试，不是每个探测周期都建连
+			} else {
+				d.tn.Probe(p.IP)
+			}
 		} else if path == tunnel.PathNone {
 			ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint, Related: true,
 				Path: ipc.PathIdle}
@@ -666,6 +701,9 @@ func (d *daemon) probe(ctx context.Context) {
 		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint, Related: true,
 			Path: string(path), Since: now}
 		ps.Online, ps.OnlineAt = d.online(p.DeviceID, now)
+		if s := d.retry[p.DeviceID]; s != nil {
+			ps.Reason, ps.Retry = d.whyNone(s), int(s.every/time.Second)
+		}
 		old, ok := d.since[p.DeviceID]
 		if ok && old.Path == ps.Path {
 			ps.Since = old.Since
@@ -682,6 +720,11 @@ func (d *daemon) probe(ctx context.Context) {
 		d.since[p.DeviceID] = ps
 		d.st.Peers = append(d.st.Peers, ps)
 	}
+	for id := range d.retry {
+		if !keep[id] {
+			delete(d.retry, id) // 已不是对端，或不再主动连它
+		}
+	}
 	// 成员目录里与本机没有规则的设备：只列出身份，不探测、不建隧道，也拿不到它们的真实地址。
 	for _, p := range d.loaded.Directory {
 		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint}
@@ -694,6 +737,44 @@ func (d *daemon) probe(ctx context.Context) {
 	}
 	d.kickSend(ctx)
 	d.conditions(ctx)
+}
+
+// retryPeer 到了重试时刻就对没有可用数据路径的对端发起一次建连（一次建连本身按握手参数重发若干次），
+// 并把下一次排在翻倍后的间隔之后。探测周期与每秒的检查都调用它。
+func (d *daemon) retryPeer(id string, ip netip.Addr, certBad bool, now time.Time) {
+	s := d.retry[id]
+	if s == nil {
+		s = &retryState{ip: ip}
+		d.retry[id] = s
+	}
+	s.certBad = s.certBad || certBad
+	if now.Before(s.next) {
+		return
+	}
+	d.tn.Probe(ip)
+	s.every = backoff(s.every, d.o.probeEvery, d.o.retryMax)
+	s.next = now.Add(s.every)
+}
+
+// backoff 给出下一次重试的间隔：第一次取 base，之后每次翻倍，不超过 max。
+func backoff(every, base, max time.Duration) time.Duration {
+	if every == 0 {
+		return min(base, max)
+	}
+	return min(2*every, max)
+}
+
+// whyNone 给出到一个对端没有可用数据路径的最近原因（故障表第 3 行“最近失败原因和重试状态”）。
+func (d *daemon) whyNone(s *retryState) string {
+	switch {
+	case s.certBad:
+		return "对端出示的证书与登记的不符，会话已拆除"
+	case d.st.Gateway != "connected":
+		return "直连没有建立；到网关隧道不通，无法中继"
+	case d.relayOff.Load():
+		return "直连没有建立；网关没有开启中继"
+	}
+	return "直连与经网关中继都没有建立（对端可能不在线）"
 }
 
 // noteLinks 把各对端隧道的建立、断开与路径切换记进本机连接日志（勘误 D1、D2）。
@@ -779,6 +860,11 @@ func (d *daemon) tick(ctx context.Context) {
 		if err := d.book.ProbeWrite(ctx, false); err == nil {
 			d.log.Info("本机库已可写，恢复业务")
 			d.storageBad, d.wallHigh = "", now
+		}
+	}
+	for id, s := range d.retry {
+		if !now.Before(s.next) {
+			d.retryPeer(id, s.ip, false, now)
 		}
 	}
 	if d.book.Held() > 0 {

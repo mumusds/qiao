@@ -162,6 +162,13 @@ func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time
 	for _, p := range st.Peers {
 		if p.DeviceID == r.Peer {
 			field("路径", fmt.Sprintf("%s %s", pathText[p.Path], s.Dim(pathSince(p))))
+			if p.Path == "none" && p.Reason != "" {
+				why := p.Reason
+				if r := ipc.RetryText(p); r != "" {
+					why += " · " + r
+				}
+				field("    ", s.Dim(why))
+			}
 		}
 	}
 	if r.Service != nil {
@@ -205,17 +212,45 @@ func doctorTTY(w io.Writer, s cli.Style, r *doctor.Report) {
 func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 	clock := func(unix int64) string { return time.Unix(unix, 0).Local().Format("15:04:05") }
 	fmt.Fprintf(w, "%s  %s  %s\n", s.Bold(nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID)), s.Dim(dash(st.Self.IP)), s.Dim("本机"))
-	fmt.Fprintf(w, "  %s  %s\n", s.Dim("身份指纹"), st.Self.Fingerprint)
+	fmt.Fprintf(w, "  %s  %s\n", s.Dim(cli.Pad("身份指纹", 8)), st.Self.Fingerprint)
+	label := func(text string) string { return s.Dim(cli.Pad(text, 8)) }
 	gw := s.OK("已连接")
 	if st.Gateway != "connected" {
 		gw = s.Bad("不通")
 	}
-	fmt.Fprintf(w, "  %s  %s %s  %s\n", s.Dim("网关隧道"), gw, s.Dim("本机观察"), s.Dim(fmt.Sprintf("· 策略版本 %d", st.PolicyVersion)))
+	relay := map[string]string{ipc.RelayAvailable: s.Dim("· 可经网关中继"), ipc.RelayOff: s.Warn("· 网关没有开启中继"),
+		ipc.RelayUnreachable: s.Bad("· 无法中继")}[st.Relay]
+	fmt.Fprintf(w, "  %s  %s %s %s %s\n", label("网关隧道"), gw, s.Dim("本机观察"), relay, s.Dim(fmt.Sprintf("· 策略版本 %d", st.PolicyVersion)))
+	switch st.Control {
+	case ipc.ControlOnline:
+		fmt.Fprintf(w, "  %s  %s %s\n", label("控制面"), s.OK("在线"), s.Dim("本机观察 · 最后同步 "+clock(st.LastSyncOK)))
+	case ipc.ControlOffline:
+		last := "从未同步"
+		if st.LastSyncOK > 0 {
+			last = "最后同步 " + clock(st.LastSyncOK)
+		}
+		line := s.Bad("离线") + " " + s.Dim("本机观察 · "+last)
+		if t := ipc.SafeDeadline(st, now); t != "" {
+			line += " · " + s.Warn(t)
+		}
+		fmt.Fprintf(w, "  %s  %s\n", label("控制面"), line)
+	default:
+		fmt.Fprintf(w, "  %s  %s\n", label("控制面"), s.Dim("尚未同步"))
+	}
 	if st.ProofValidUntil == 0 || st.ProofProblem != "" {
-		fmt.Fprintf(w, "  %s  %s\n", s.Dim("状态证明"), s.Bad("不可用："+dash(st.ProofProblem)+"。业务访问全部暂停。"))
+		fmt.Fprintf(w, "  %s  %s\n", label("状态证明"), s.Bad("不可用："+dash(st.ProofProblem)+"。业务访问全部暂停。"))
+	} else {
+		fmt.Fprintf(w, "  %s  %s %s\n", label("状态证明"), s.OK("有效至 "+clock(st.ProofValidUntil)), s.Dim("签名器签署"))
+		if st.Signer == ipc.SignerLate {
+			fmt.Fprintf(w, "  %s  %s\n", label(""), s.Warn(ipc.SignerLateText(st, now)))
+		}
+	}
+	if st.NoDataPath {
+		fmt.Fprintf(w, "  %s  %s\n", label("数据路径"), s.Bad(ipc.NoDataPathText+"。"))
+		fmt.Fprintf(w, "  %s  %s\n", label(""), s.Dim("→ "+ipc.NoDataPathFix))
 	}
 	if st.Halt != "" {
-		fmt.Fprintf(w, "  %s  %s\n", s.Dim("业务访问"), s.Bad("全部暂停："+st.Halt+"。"))
+		fmt.Fprintf(w, "  %s  %s\n", label("业务访问"), s.Bad("全部暂停："+st.Halt+"。"))
 	}
 	fmt.Fprintln(w)
 	if len(st.Peers) == 0 {
@@ -240,6 +275,13 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 				path = s.OK(path)
 			}
 			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("路径"), path, s.Dim(pathSince(p)))
+			if p.Path == "none" && p.Reason != "" {
+				why := p.Reason
+				if r := ipc.RetryText(p); r != "" {
+					why += " · " + r
+				}
+				fmt.Fprintf(w, "  %s  %s\n", s.Dim("原因"), s.Dim(why))
+			}
 		} else {
 			fmt.Fprintf(w, "  %s  %s\n", s.Dim("路径"), s.Dim("仅在成员目录里：与本机之间没有中央规则，不能申请"))
 		}

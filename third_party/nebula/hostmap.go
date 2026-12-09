@@ -695,6 +695,11 @@ func (hm *HostMap) unlockedInnerAddHostInfo(vpnAddr netip.Addr, hostinfo *HostIn
 	list = append([]*HostInfo{hostinfo}, list...)
 	hm.unlockedSetHostsForAddr(vpnAddr, list)
 
+	// qiao：经中继的会话顶替了直连会话，等同失去直连，开始回切冷却（qiao_promote.go）
+	if f != nil && existing.GetRemote().IsValid() && !hostinfo.GetRemote().IsValid() {
+		f.qiaoPromote.directLost(vpnAddr, time.Now())
+	}
+
 	// Enforce the per-address cap by fully retiring the oldest hostinfo once we exceed it.
 	// Deleting it removes it from all of its addresses and the index maps, matching prior behavior.
 	if len(list) > MaxHostInfosPerVpnIp {
@@ -731,6 +736,9 @@ func (i *HostInfo) TryPromoteBest(preferredRanges []netip.Prefix, ifce *Interfac
 	c := i.promoteCounter.Add(1)
 	if c%ifce.tryPromoteEvery.Load() == 0 {
 		remote := i.GetRemote()
+		if remote.IsValid() {
+			ifce.qiaoPromote.direct(i.vpnAddrs[0]) // qiao：已是直连，忘掉冷却与退避（qiao_promote.go）
+		}
 
 		// return early if we are already on a preferred remote
 		if remote.IsValid() {
@@ -742,15 +750,18 @@ func (i *HostInfo) TryPromoteBest(preferredRanges []netip.Prefix, ifce *Interfac
 			}
 		}
 
-		i.remotes.ForEach(preferredRanges, func(addr netip.AddrPort, preferred bool) {
-			if remote.IsValid() && (!addr.IsValid() || !preferred) {
-				return
-			}
+		// qiao：经中继的会话向候选地址发测试包，受回切冷却与探测间隔约束（qiao_promote.go）
+		if remote.IsValid() || ifce.qiaoPromote.allow(i.vpnAddrs[0], time.Now()) {
+			i.remotes.ForEach(preferredRanges, func(addr netip.AddrPort, preferred bool) {
+				if remote.IsValid() && (!addr.IsValid() || !preferred) {
+					return
+				}
 
-			// Try to send a test packet to that host, this should
-			// cause it to detect a roaming event and switch remotes
-			ifce.sendTo(header.Test, header.TestRequest, i.ConnectionState, i, addr, []byte(""), make([]byte, 12, 12), make([]byte, mtu))
-		})
+				// Try to send a test packet to that host, this should
+				// cause it to detect a roaming event and switch remotes
+				ifce.sendTo(header.Test, header.TestRequest, i.ConnectionState, i, addr, []byte(""), make([]byte, 12, 12), make([]byte, mtu))
+			})
+		}
 	}
 
 	// Re query our lighthouses for new remotes occasionally
