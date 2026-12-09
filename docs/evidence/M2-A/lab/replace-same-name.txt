@@ -1,0 +1,1 @@
+qiao-install：网关返回 name_taken：名称 "node-c" 已被占用，可改用 "node-c 2"

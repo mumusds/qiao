@@ -31,7 +31,10 @@ type fakeNet struct {
 	events  []gwsync.AuditEvent
 	gaps    []gwsync.AuditGap
 	rejects []gwsync.AuditReject
+	revoked []gwsync.Device
 }
+
+func (f *fakeNet) RevokedDevices() []gwsync.Device { return f.revoked }
 
 func (f *fakeNet) Devices(context.Context) ([]gwsync.Device, error)   { return f.devs, nil }
 func (f *fakeNet) Grants(context.Context) ([]gwsync.GrantView, error) { return f.grants, nil }
@@ -265,6 +268,13 @@ func TestGrantsAndDeviceEvents(t *testing.T) {
 	}
 	_, page, _ = u.get("/audit")
 	want(t, page, "日志不完整", "第 2～4 批没有收到", "拒收", "签名不符", "乙", "批准", "tcp/22")
+	// 已撤销的设备单列一节；没有时不出现这一节。
+	if _, page, _ = u.get("/devices"); strings.Contains(page, "已撤销的设备") {
+		t.Error("没有被撤销的设备时不应出现这一节")
+	}
+	s.net.revoked = []gwsync.Device{{DeviceID: "d9", Name: "<i>旧机</i>", IP: "10.77.0.9", Fingerprint: "SHA256:ffff"}}
+	_, page, _ = u.get("/devices")
+	want(t, page, "已撤销的设备", "&lt;i&gt;旧机&lt;/i&gt;", "10.77.0.9", "原有的授权不会继承")
 }
 
 // WEB-04、T14：只读角色改策略、管账号一律 403 并留痕；受限操作者不能管账号。

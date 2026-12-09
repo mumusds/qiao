@@ -23,7 +23,18 @@
 </div>
 <p class="mute">名称可以改，也可能重名；<b>身份指纹</b>才代表一台设备，续发证书不会改变它，<b>证书指纹</b>随每次续证变化。名称下面的小字是设备编号。在线状态是网关的记录：{{.StaleAfter}}内来同步过算“近期在线”，超过只说明“状态陈旧”，不是设备的声明，也不能据此断定设备已经断开。</p>
 </div>
-<h2>待审批的入网申请</h2>
+{{if .Revoked}}<h2>已撤销的设备</h2>
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>名称</th><th>组网地址</th><th>身份指纹</th><th>证书指纹</th><th>状态 <span class="src">签名器签署</span></th></tr></thead>
+<tbody>{{range .Revoked}}<tr>
+<td><b>{{.Name}}</b><br><span class="mute mono id" title="设备编号">{{.DeviceID}}</span></td>
+<td class="mono">{{.IP}}</td><td class="mono fp">{{.Fingerprint}}</td><td class="mono fp">{{.CertFingerprint}}</td>
+<td class="state"><span class="chip bad">已撤销</span></td>
+</tr>{{end}}</tbody>
+</table></div>
+<p class="mute">这些设备已被管理员在签发端撤销：网关不再让任何成员发现它们，也不把它们列给别的设备；各成员收到新状态后拒绝与它们通信。撤销不能在网站上做，也不能撤回；设备要回来须重新入网并重新审批，原有的授权不会继承。</p>
+</div>
+{{end}}<h2>待审批的入网申请</h2>
 <div class="card">
 {{if .Pending}}<div class="tablewrap"><table>
 <thead><tr><th>申请的名称</th><th>候选地址</th><th>身份指纹</th><th>提交时间</th><th>申请号</th></tr></thead>

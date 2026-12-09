@@ -208,8 +208,9 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		Total      int
 		Rows       []deviceRow
 		Pending    []enroll.Enrollment
+		Revoked    []gwsync.Device
 		StaleAfter string
-	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, control.DurationText(s.cfg.StaleAfter)})
+	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, s.cfg.Net.RevokedDevices(), control.DurationText(s.cfg.StaleAfter)})
 }
 
 // ---------- 访问策略 ----------

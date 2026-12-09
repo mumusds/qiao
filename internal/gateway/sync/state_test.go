@@ -625,3 +625,62 @@ func TestWildcardRulesDiscovery(t *testing.T) {
 		t.Error("收回通配规则后的发现过滤不对")
 	}
 }
+
+// 撤销由签名器的那组对象带到网关（T07）。默认规则下也一样：被撤销的设备不再被发现、不在别人的对端与目录里，
+// 设备接口只剩同步，且同步只拿到说明它已被撤销的那组对象。
+func TestGatewayAbsorbsRevocation(t *testing.T) {
+	w := newWorld(t)
+	a, b, c := w.enrollDevice("甲"), w.enrollDevice("乙"), w.enrollDevice("丙")
+	w.adminPolicy(admin.PolicyRule{Src: "*", Dst: "*", Proto: "any", Port: core.RulePortAny})
+	sg := w.signer()
+	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+		t.Fatal(err)
+	}
+	if !w.syn.Allowed(a.ip, c.ip) || !hasPeers(w.sync(c), a, b) {
+		t.Fatal("撤销前丙应当是成员")
+	}
+	if err := w.adm.Revoke(ctx, c.id); err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(time.Minute)
+	if err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+		t.Fatal(err)
+	}
+	if w.syn.Allowed(a.ip, c.ip) || w.syn.Allowed(c.ip, a.ip) || w.syn.Allowed(c.ip, b.ip) {
+		t.Error("撤销后网关仍允许丙与成员互相发现")
+	}
+	if ra := w.sync(a); !hasPeers(ra, b) || len(ra.Directory) != 0 {
+		t.Errorf("撤销后甲的对端 %d 个、目录 %d 个", len(ra.Peers), len(ra.Directory))
+	}
+	rc := w.sync(c)
+	if len(rc.Peers) != 0 || len(rc.Directory) != 0 || len(rc.Names) != 0 || len(rc.Presence) != 0 {
+		t.Errorf("被撤销的丙仍拿到对端 %d、目录 %d、名称 %d、在线 %d", len(rc.Peers), len(rc.Directory), len(rc.Names), len(rc.Presence))
+	}
+	if rc.Proof == nil || rc.Revocation == nil {
+		t.Error("被撤销的丙应当拿到说明它已被撤销的那组对象")
+	}
+	// 其余设备接口一律拒绝。
+	if _, err := w.syn.AuditUpload(ctx, w.auth(c, func(r *core.DeviceRequest) { r.Action = control.ActionAuditUpload }), [][]byte{{1}}); !errors.Is(err, gwsync.ErrDeviceAuth) {
+		t.Errorf("被撤销的丙上传审计: %v", err)
+	}
+	// 网站：丙不在设备列表里，在“已撤销”里。
+	devs, err := w.syn.Devices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range devs {
+		if d.DeviceID == c.id {
+			t.Error("被撤销的丙仍在设备列表里")
+		}
+	}
+	if rv := w.syn.RevokedDevices(); len(rv) != 1 || rv[0].DeviceID != c.id {
+		t.Errorf("已撤销的设备: %+v", rv)
+	}
+	// 重新从库里算视图（网关重启）结果不变。
+	if err := w.syn.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w.syn.Allowed(a.ip, c.ip) {
+		t.Error("刷新后丙又能被发现")
+	}
+}

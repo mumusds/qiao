@@ -79,6 +79,23 @@ func (s *Service) PublishedVersion(ctx context.Context) (uint64, error) {
 	return p.Version, nil
 }
 
+// RevokedDevices 列出已被撤销的设备，按名称排序。只有网关自己的登记项；它们不再被发现，也拿不到对端。
+func (s *Service) RevokedDevices() []Device {
+	v := s.cur.Load()
+	out := make([]Device, 0, len(v.revoked))
+	for _, m := range v.revoked {
+		out = append(out, Device{DeviceID: m.deviceID, Name: m.name, IP: m.ip.String(), Fingerprint: core.KeyFingerprint(m.authKey),
+			CertFingerprint: m.certFP, CertNotAfter: m.notAfter, IssuedAt: m.issuedAt, Presence: PresenceUnknown})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].DeviceID < out[j].DeviceID
+	})
+	return out
+}
+
 // Devices 列出已入网设备，按名称排序。
 func (s *Service) Devices(ctx context.Context) ([]Device, error) {
 	v := s.cur.Load()

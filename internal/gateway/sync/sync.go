@@ -99,12 +99,16 @@ type member struct {
 	certFP   string
 	notAfter int64
 	issuedAt int64
+	// revoked：在签名器交来的撤销名单上。这样的设备不在 byID、byKeyID 与发现范围里，只留在 view.revoked。
+	revoked bool
 }
 
 // view 是从库里算出的只读快照：成员表与“谁和谁之间有规则”。
 type view struct {
 	byID    map[string]*member
 	byKeyID map[string]*member // 授权公钥的密钥 ID → 成员
+	// revoked：已被撤销的设备，按授权公钥的密钥 ID。只用来让它们同步到“自己已被撤销”这一结果，以及在网站上列出。
+	revoked map[string]*member
 	pairs   map[[2]netip.Addr]struct{}
 	// 通配规则（ADR 0016）不展开成 N×N：all 是存在 * → * 的规则；wide 是与任意设备都有规则的成员；ips 是全部成员地址。
 	all     bool
@@ -172,9 +176,29 @@ func NewService(ctx context.Context, db *store.DB, trust *core.TrustBundle, now 
 
 // Refresh 重新从库里算出视图。发布策略后、以及定期（新设备签发后）调用。
 func (s *Service) Refresh(ctx context.Context) error {
-	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{},
+	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, revoked: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{},
 		wide: map[netip.Addr]struct{}{}, ips: map[netip.Addr]struct{}{}}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
+		// 撤销名单取自签名器交来的那组对象（入库时已随证明验过，这里再验一次）。
+		// 网关自己的 enrollments 表没有“已撤销”状态：不看这份名单，被撤销的设备会继续通过设备鉴权、继续被发现。
+		revID, revFP := map[string]struct{}{}, map[string]struct{}{}
+		var rawRev []byte
+		if e := tx.QueryRowContext(ctx, `select revocation from state_bundle where id = 1`).Scan(&rawRev); e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		if rawRev != nil {
+			var rev core.RevocationState
+			if err := core.Verify(rawRev, s.trust.NetworkID, s.trust.Resolver(), &rev); err != nil {
+				// 库里的撤销名单验不过：无从知道谁已被撤销，视图留空（谁也不算成员），不按“没有人被撤销”处理。
+				return nil
+			}
+			for _, id := range rev.RevokedDeviceIDs {
+				revID[id] = struct{}{}
+			}
+			for _, fp := range rev.RevokedCertFingerprints {
+				revFP[fp] = struct{}{}
+			}
+		}
 		rows, err := tx.QueryContext(ctx, `select binding, name, name_obj, updated_at from enrollments where state = 'issued'`)
 		if err != nil {
 			return err
@@ -204,6 +228,13 @@ func (s *Service) Refresh(ctx context.Context) error {
 			var dn core.DeviceName
 			if nameObj != nil && core.Verify(nameObj, s.trust.NetworkID, s.trust.Resolver(), &dn) == nil && dn.DeviceID == b.DeviceID && dn.NameVersion >= b.NameVersion {
 				m.nameObj = nameObj
+			}
+			_, r1 := revID[b.DeviceID]
+			_, r2 := revFP[b.CertFingerprint]
+			if r1 || r2 {
+				m.revoked = true
+				v.revoked[string(core.KeyID(core.PurposeDeviceAuth, b.AuthPublicKey))] = m
+				continue
 			}
 			v.byID[b.DeviceID] = m
 			v.byKeyID[string(core.KeyID(core.PurposeDeviceAuth, b.AuthPublicKey))] = m
@@ -326,6 +357,18 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 	}
 	now := s.now()
 	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}}
+	if who.revoked {
+		// 被撤销的设备只拿到签名器的那组对象（它据此得知自己已被撤销），没有对端、目录、名称与在线提示，
+		// 网关也不为它记“已送达”。
+		b, err := s.bundle(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		if b != nil {
+			resp.Policy, resp.Proof, resp.Membership, resp.Revocation = b.Policy, b.Proof, b.Membership, b.Revocation
+		}
+		return resp, who.deviceID, nil
+	}
 	dir := s.directory.Load()
 	var visible []string
 	for _, m := range v.byID {
@@ -416,7 +459,8 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) error {
 	if err := s.Publish(ctx, b.Policy); err != nil && !errors.Is(err, ErrStale) {
 		return err
 	}
-	return nil
+	// 策略版本没变时 Publish 不刷新视图，但撤销名单可能变了。
+	return s.Refresh(ctx)
 }
 
 // bundle 取出签名器最近交来的一组对象；没有时返回 nil。
@@ -687,6 +731,9 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 	resolver := func(id []byte) (core.TrustedKey, bool) {
 		m := v.byKeyID[string(id)]
 		if m == nil {
+			m = v.revoked[string(id)]
+		}
+		if m == nil {
 			return core.TrustedKey{}, false
 		}
 		who = m
@@ -709,6 +756,10 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 	}
 	if d := now.Sub(time.Unix(r.IssuedAt, 0)); d > RequestSkew || d < -RequestSkew {
 		return nil, nil, fmt.Errorf("%w: 不在有效时间窗口内（请检查本机时钟）", ErrDeviceAuth)
+	}
+	// 被撤销的设备只能同步（拿到说明它已被撤销的那组对象），其余设备接口一律拒绝。
+	if who.revoked && action != control.ActionSync {
+		return nil, nil, fmt.Errorf("%w: 设备已被撤销", ErrDeviceAuth)
 	}
 	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `delete from device_nonces where seen_at < ?`, now.Add(-2*RequestSkew).Unix()); err != nil {

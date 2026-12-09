@@ -39,6 +39,7 @@ type MailStatus interface {
 // 网站经它只能读状态、提交或撤回草稿；它没有任何签名或发布策略的入口。
 type Network interface {
 	Devices(ctx context.Context) ([]gwsync.Device, error)
+	RevokedDevices() []gwsync.Device
 	Policy(ctx context.Context) (*gwsync.PolicyView, error)
 	DraftHead(ctx context.Context) (gwsync.Head, error)
 	ParseDraft(body []byte) ([]control.DraftRule, error)

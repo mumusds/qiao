@@ -1,0 +1,3 @@
+dev-3d41ee53e7a636977af7b36a	10.77.0.2	active	node-a	SHA256:f6c0-d224-557b-21dd-a715-5cdf-4caf-0c05-480f-e047-694b-dd18-ddac-dad7-43c7-fa7f
+dev-310b9ad2287bdf106d0e8b44	10.77.0.3	active	node-b	SHA256:5f83-b65b-d20e-4c69-5739-fccf-6d9a-147f-6a3e-da0c-523e-cc1b-d0dc-72f8-e7d1-0a89
+dev-279a0b0ebe15ebe916d5aa39	10.77.0.4	revoked	node-c	SHA256:0a89-3d75-a8c7-3c25-d6f1-ba89-f44c-8d35-7e07-b7ab-6ba9-89bf-123f-ec5f-97ab-a956

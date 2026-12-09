@@ -110,6 +110,8 @@ paths:
         认证：device-request（动作 sync，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网设备。
         返回当前策略快照原文，以及与请求者有规则的对端的设备绑定原文；与请求者没有规则的成员不出现。
         设备须自行验证每个对象的签名，不以本接口的转述为依据。不返回任何真实网络地址。
+        已被撤销的设备仍可调用本接口，但只得到状态签名器的那组对象（据此得知自己已被撤销），
+        没有对端、目录、名称与在线提示；它调用其余设备接口一律 401。
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/SyncRequest"}}}
