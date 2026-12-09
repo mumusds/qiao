@@ -1,0 +1,183 @@
+# qiaod 本机受限接口 v1（CL-03、OPS-02、OPS-03；ADR 0012）。
+# 传输：Unix 域流套接字（默认 /run/qiao/qiaod.sock）上的 HTTP/1.1 + JSON。不监听任何网络端口。
+# 认证：每个连接的内核凭据（SO_PEERCRED）。角色由调用者的 uid 及其所属组决定：
+#   read    —— qiao 组；operate —— qiao-operator 组、root、运行 qiaod 的账户。其他账户一律 403。
+# 带 Origin 头的请求一律 403。请求体上限 16 KiB。被拒的调用记入服务日志与本机事件。
+# 所有调用在 qiaod 的主循环里串行执行；落盘并完成数据面变更后才应答。
+openapi: 3.1.0
+info:
+  title: qiao local API
+  version: 1.0.0-m1d
+  license: {name: Apache-2.0, identifier: Apache-2.0}
+paths:
+  /v1/status:
+    get:
+      summary: 本机运行状态、对端与两栏（入口 / 出口）
+      description: 角色：read。幂等。不含秘密，不含任何设备的真实地址。CLI 与托盘使用同一份字段。
+      responses:
+        "200": {description: 当前状态, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+  /v1/events:
+    get:
+      summary: 本机事件（新的访问申请、异常、越权尝试），支持长轮询
+      description: 角色：read。返回序号大于 after 的事件（新增或刚恢复的）；没有时最多等 wait 秒（上限 60）。
+      parameters:
+        - {name: after, in: query, schema: {type: integer, minimum: 0}}
+        - {name: wait, in: query, schema: {type: integer, minimum: 0, maximum: 60}}
+      responses:
+        "200":
+          description: 事件列表（可能为空）
+          content: {application/json: {schema: {type: object, required: [events], properties: {events: {type: array, items: {$ref: "#/components/schemas/Event"}}}}}}
+        "403": {$ref: "#/components/responses/Error"}
+  /v1/ops:
+    post:
+      summary: 执行一次本机操作（申请、编辑、取消、批准、拒绝、撤回、删除）
+      description: >
+        角色：operate。approve 必须带 expect_revision 与 expect_digest（操作者所见申请的修订号与摘要），
+        不符返回 409；deny、withdraw、edit 可以不带，带了就必须相符。
+        幂等性：request / draft 每次新建一条；其余操作重复执行得到相同终态或 409。
+        deny / withdraw 的顺序固定：先在数据面封住，再落盘决定与待发通知，再读回核对。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Op"}}}
+      responses:
+        "200": {description: 已完成, content: {application/json: {schema: {type: object, required: [request_id], properties: {request_id: {type: string}}}}}}
+        "400": {$ref: "#/components/responses/Error"}   # bad_request
+        "403": {$ref: "#/components/responses/Error"}   # forbidden
+        "404": {$ref: "#/components/responses/Error"}   # not_found
+        "409": {$ref: "#/components/responses/Error"}   # conflict：申请已变化或状态不允许
+        "422": {$ref: "#/components/responses/Error"}   # failed：已受理但未能完成（如规则未生效，未签回执）
+        "503": {$ref: "#/components/responses/Error"}   # unavailable
+  /v1/check:
+    post:
+      summary: 对一条出口授权做一次连接检查（服务是否应答）
+      description: >
+        角色：operate（会从本机向对端发起一次 TCP 连接）。限频：同一行在间隔内（默认 10 秒）返回上次结果。
+        结果只说明服务此刻是否应答，不改变任何授权字段。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [id], properties: {id: {type: string}}}}}
+      responses:
+        "200": {description: 检查结果, content: {application/json: {schema: {$ref: "#/components/schemas/Service"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  responses:
+    Error:
+      description: 错误
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, enum: [bad_request, forbidden, not_found, conflict, failed, unavailable]}
+        message: {type: string}
+    Op:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: {type: string, enum: [request, draft, submit, edit, cancel, approve, deny, withdraw, delete]}
+        id: {type: string, description: 申请编号（request / draft 之外都需要）}
+        direction: {type: string, enum: [in, out], description: delete 用}
+        peer: {type: string, description: 对端的设备编号、组网地址或名称（request / draft）}
+        proto: {type: string, enum: [tcp, udp]}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        seconds: {type: integer, minimum: 0, description: "时长：3600、28800、86400；0 = 永久（直到撤回）"}
+        expect_revision: {type: integer}
+        expect_digest: {type: string, description: 申请原文的 SHA-256，十六进制}
+    Service:
+      type: object
+      required: [state, at]
+      properties:
+        state: {type: string, enum: [open, refused, timeout, no_path, not_allowed, unsupported, checking]}
+        at: {type: integer, description: 检查时间（Unix 秒）；来源是本机发起的检查}
+    Self:
+      type: object
+      properties:
+        device_id: {type: string}
+        name: {type: string}
+        ip: {type: string}
+        fingerprint: {type: string, description: 身份（授权公钥）指纹，不随续证变化}
+        cert_fingerprint: {type: string, description: 当前隧道证书指纹，随续证变化}
+    Peer:
+      type: object
+      properties:
+        device_id: {type: string}
+        name: {type: string}
+        ip: {type: string}
+        fingerprint: {type: string}
+        cert_fingerprint: {type: string}
+        related: {type: boolean, description: 与本机之间有中央规则；为假的只是成员目录条目}
+        path: {type: string, enum: [direct, relay, none], description: 来源：本机观察}
+        since: {type: integer}
+        online: {type: string, enum: [online, stale, unknown], description: 来源：网关上报，仅提示，不参与授权}
+        online_at: {type: integer}
+    Row:
+      type: object
+      description: 两栏里的一行。许可、所处阶段、本机判定、服务连通性分开表达。
+      properties:
+        request_id: {type: string}
+        revision: {type: integer}
+        digest: {type: string}
+        direction: {type: string, enum: [in, out]}
+        peer: {type: string, description: 对端设备编号}
+        peer_name: {type: string}
+        peer_ip: {type: string}
+        peer_fingerprint: {type: string}
+        proto: {type: string}
+        port: {type: integer}
+        seconds: {type: integer}
+        rule_id: {type: string}
+        grant_generation: {type: integer}
+        state: {type: string, enum: [draft, requested, allowed, pending, approved, denied, withdrawn, cancelled, expired]}
+        stage: {type: string, enum: [draft, queued, wait_peer, wait_me, apply_failed, wait_notify, allowed, suspended, ended]}
+        stage_text: {type: string}
+        effective: {type: boolean, description: 本机此刻是否放行}
+        reason: {type: string}
+        applied: {type: boolean}
+        not_before: {type: integer}
+        not_after: {type: integer, description: 0 = 永久}
+        expires: {type: integer}
+        cap_seconds: {type: integer}
+        has_rule: {type: boolean}
+        service: {$ref: "#/components/schemas/Service"}
+        created: {type: integer}
+        updated: {type: integer}
+    Status:
+      type: object
+      properties:
+        updated_at: {type: integer}
+        self: {$ref: "#/components/schemas/Self"}
+        gateway: {type: string, enum: [connected, unreachable]}
+        policy_version: {type: integer}
+        last_sync_ok: {type: integer}
+        last_sync_error: {type: string}
+        peers: {type: array, items: {$ref: "#/components/schemas/Peer"}}
+        proof_valid_until: {type: integer, description: 0 = 没有可用的状态证明，业务全部拒绝}
+        proof_sequence: {type: integer}
+        proof_problem: {type: string}
+        outbound: {type: array, items: {$ref: "#/components/schemas/Row"}}
+        inbound: {type: array, items: {$ref: "#/components/schemas/Row"}}
+        pending_in: {type: integer}
+        pending_out: {type: integer}
+        unfinished: {type: string}
+        event_seq: {type: integer}
+        drop_out_dst: {type: integer}
+        drop_out_src: {type: integer}
+        drop_in_src: {type: integer}
+        caller: {type: string, enum: [read, operate]}
+    Event:
+      type: object
+      properties:
+        id: {type: integer}
+        seq: {type: integer}
+        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied]}
+        key: {type: string}
+        subject: {type: string}
+        detail: {type: string}
+        count: {type: integer}
+        created: {type: integer}
+        updated: {type: integer}
+        resolved: {type: integer}

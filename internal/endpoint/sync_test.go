@@ -19,7 +19,6 @@ import (
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/freshness"
-	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/keystore"
 )
 
@@ -1416,52 +1415,4 @@ func TestSignAck(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestStatusRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	if s, err := LoadStatus(dir); !errors.Is(err, os.ErrNotExist) || s != nil {
-		t.Errorf("没有状态文件时: %+v %v", s, err)
-	}
-	want := &Status{
-		UpdatedAt: 1_800_000_000, Gateway: "connected", PolicyVersion: 42, LastSyncOK: 1_799_999_990, LastSyncError: "网关返回 stale_version",
-		Peers:           []PeerStatus{{DeviceID: "dev-b", IP: "10.77.0.3", Path: "direct", Since: 1_799_999_000}, {DeviceID: "dev-c", IP: "10.77.0.4", Path: "relay", Since: 1}},
-		ProofValidUntil: 1_800_000_600, ProofSequence: 9, ProofProblem: "状态证明不可用",
-		Outbound:   []GrantRow{{Row: grants.Row{}, PeerName: "10.77.0.3", Effective: true}},
-		Inbound:    []GrantRow{{Row: grants.Row{}, PeerName: "10.77.0.4", Effective: false, Reason: "等待本机批准"}},
-		Unfinished: "下发规则失败",
-		DropOutDst: 1, DropOutSrc: 2, DropInSrc: 1<<63 + 5,
-	}
-	if err := SaveStatus(dir, want); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadStatus(dir)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("读回 %+v %v", got, err)
-	}
-	// 所有本机用户可读、只有属主可写；目录里不留临时文件。
-	fi, err := os.Stat(filepath.Join(dir, fileStatus))
-	if err != nil || fi.Mode().Perm() != 0o644 {
-		t.Errorf("权限 %v %v", fi.Mode().Perm(), err)
-	}
-	if got := files(t, dir); len(got) != 1 {
-		t.Errorf("目录里有 %d 个文件，预期只有状态文件", len(got))
-	}
-
-	// 覆盖写：读到的是新的一份；“没有可用证明”用 0 表示。
-	next := &Status{UpdatedAt: want.UpdatedAt + 5, Gateway: "unreachable", Peers: []PeerStatus{}, Outbound: []GrantRow{}, Inbound: []GrantRow{}}
-	if err := SaveStatus(dir, next); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := LoadStatus(dir); err != nil || !reflect.DeepEqual(got, next) || got.ProofValidUntil != 0 {
-		t.Errorf("覆盖后读回 %+v %v", got, err)
-	}
-
-	// 损坏的状态文件报错。
-	if err := os.WriteFile(filepath.Join(dir, fileStatus), []byte("{not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadStatus(dir); err == nil {
-		t.Error("损坏的状态文件没有报错")
-	}
 }

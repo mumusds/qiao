@@ -89,6 +89,27 @@ CREATE TABLE intents (
   result TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL
 );
+`}, {Version: 2, SQL: `
+-- M1-D：本机操作改经本机受限接口（internal/ipc），意图表不再使用。
+DROP TABLE intents;
+-- hidden = 被操作者从列表里删除时的修订号 + 1（0 = 未删除）。同一申请出现新修订时自动重新显示。
+ALTER TABLE outbound ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE inbound ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+-- 本机事件（OPS-04）：新申请、异常、越权尝试。seq 在新增与恢复时递增，供界面增量读取。
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  key TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  count INTEGER NOT NULL DEFAULT 1,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  resolved INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX events_key ON events (key);
+CREATE INDEX events_seq ON events (seq);
 `}}
 
 // 行状态。
@@ -195,8 +216,12 @@ type Row struct {
 	Applied   bool   `json:"applied"`   // 入口：批准已在本机数据面生效并签了回执
 	Created   int64  `json:"created"`
 	Updated   int64  `json:"updated"`
+	// Digest 是本行所依据的签名申请原文的 SHA-256（十六进制）。本机批准时须回传它与修订号，
+	// 保证批准的就是操作者看到的那一份（OPS-02）。草稿没有原文，为空。
+	Digest string `json:"digest,omitempty"`
 
 	requestRaw, noticeRaw []byte
+	hidden                uint64
 }
 
 // Book 是一台设备的授权库。
@@ -211,7 +236,7 @@ type Book struct {
 	synced map[string]bool
 }
 
-// Open 打开授权库。signer 为 nil 时只能读和提交本机操作意图（给 qiaoctl 用）。
+// Open 打开授权库。signer 为 nil 时只能读。
 func Open(ctx context.Context, path string, signer core.Signer, now func() time.Time) (*Book, error) {
 	if signer != nil && signer.Purpose() != core.PurposeDeviceAuth {
 		return nil, errors.New("grants: 需要授权签名密钥")
@@ -228,15 +253,22 @@ func Open(ctx context.Context, path string, signer core.Signer, now func() time.
 
 func (b *Book) Close() error { return b.db.Close() }
 
-const rowCols = `request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, seq, not_before, not_after, expires, created, updated, request_raw, notice_raw`
+const rowCols = `request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, seq, not_before, not_after, expires, created, updated, request_raw, notice_raw, hidden`
 
 func scanRow(sc interface{ Scan(...any) error }, r *Row, applied *int) error {
 	dst := []any{&r.RequestID, &r.Revision, &r.Peer, &r.Proto, &r.Port, &r.Seconds, &r.RuleID, &r.GrantGen, &r.State, &r.Seq,
-		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw}
+		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw, &r.hidden}
 	if applied != nil {
 		dst = append(dst, applied)
 	}
-	return sc.Scan(dst...)
+	if err := sc.Scan(dst...); err != nil {
+		return err
+	}
+	if r.requestRaw != nil {
+		d := core.Digest(r.requestRaw)
+		r.Digest = hex.EncodeToString(d[:])
+	}
+	return nil
 }
 
 func getRow(tx *sql.Tx, table, id string) (*Row, error) {
@@ -282,15 +314,64 @@ func listRows(tx *sql.Tx, table string) ([]Row, error) {
 	return out, rows.Err()
 }
 
-// Outbound 与 Inbound 列出两栏。
+// Outbound 与 Inbound 列出两栏（不含操作者已从列表里删除的行）。
 func (b *Book) Outbound(ctx context.Context) (out []Row, err error) {
 	err = b.db.View(ctx, func(tx *sql.Tx) error { out, err = listRows(tx, "outbound"); return err })
-	return
+	return visible(out), err
 }
 
 func (b *Book) Inbound(ctx context.Context) (out []Row, err error) {
 	err = b.db.View(ctx, func(tx *sql.Tx) error { out, err = listRows(tx, "inbound"); return err })
-	return
+	return visible(out), err
+}
+
+func visible(rows []Row) []Row {
+	out := rows[:0]
+	for _, r := range rows {
+		if r.hidden != r.Revision+1 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Ended 报告一行是否已是终态（不再可能放行）。
+func Ended(state string) bool {
+	switch state {
+	case StDenied, StWithdrawn, StCancelled, StExpired:
+		return true
+	}
+	return false
+}
+
+// Hide 把一条已结束的行从列表里删除（UX-07）。记录本身保留：它的序号水位仍用来拒绝旧对象。
+// 仍可能放行的行不能删，须先撤回或取消。
+func (b *Book) Hide(ctx context.Context, inbound bool, id string) error {
+	table := "outbound"
+	if inbound {
+		table = "inbound"
+	}
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, table, id)
+		if err != nil {
+			return err
+		}
+		if !Ended(r.State) && r.State != StDraft {
+			return ErrState
+		}
+		_, err = tx.Exec(`UPDATE `+table+` SET hidden = ? WHERE request_id = ?`, r.Revision+1, id)
+		return err
+	})
+}
+
+// Queued 给出待发队列里还没送达对端的申请编号（界面据此区分“已送达”与“待送达”）。
+func (b *Book) Queued(ctx context.Context) (map[string]bool, error) {
+	items, err := b.PendingFor(ctx, "")
+	out := make(map[string]bool, len(items))
+	for _, o := range items {
+		out[o.RequestID] = true
+	}
+	return out, err
 }
 
 func newID() string {
@@ -1048,75 +1129,6 @@ func (b *Book) Sweep(ctx context.Context) error {
 	})
 }
 
-// ---------- 本机操作意图（qiaoctl → qiaod）----------
-
-// Intent 是本机管理员经 qiaoctl 提交、由持有密钥的 qiaod 执行的一次操作。
-// 状态目录只有 root 可写，所以写得进这张表就等于本机管理员的意思；M1-D 换成本机受限接口。
-type Intent struct {
-	ID     int64
-	Kind   string
-	Args   string // JSON
-	Status string // new / done / failed
-	Result string
-}
-
-func (b *Book) AddIntent(ctx context.Context, kind, args string) (id int64, err error) {
-	err = b.db.Update(ctx, func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT INTO intents (kind, args, created) VALUES (?,?,?)`, kind, args, b.now().Unix())
-		if err != nil {
-			return err
-		}
-		id, err = res.LastInsertId()
-		return err
-	})
-	return
-}
-
-func (b *Book) NewIntents(ctx context.Context) (out []Intent, err error) {
-	err = b.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT id, kind, args, status, result FROM intents WHERE status = 'new' ORDER BY id`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it Intent
-			if err := rows.Scan(&it.ID, &it.Kind, &it.Args, &it.Status, &it.Result); err != nil {
-				return err
-			}
-			out = append(out, it)
-		}
-		return rows.Err()
-	})
-	return
-}
-
-func (b *Book) FinishIntent(ctx context.Context, id int64, ok bool, result string) error {
-	status := "done"
-	if !ok {
-		status = "failed"
-	}
-	return b.db.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE intents SET status=?, result=? WHERE id=?`, status, result, id); err != nil {
-			return err
-		}
-		// 只留最近的结果，旧的清掉。
-		_, err := tx.Exec(`DELETE FROM intents WHERE status <> 'new' AND id < ? - 200`, id)
-		return err
-	})
-}
-
-func (b *Book) IntentResult(ctx context.Context, id int64) (it Intent, err error) {
-	err = b.db.View(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRow(`SELECT id, kind, args, status, result FROM intents WHERE id = ?`, id).Scan(&it.ID, &it.Kind, &it.Args, &it.Status, &it.Result)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	})
-	return
-}
-
 // InRow / OutRow 取单行（给调用方在收紧前定位范围用）。
 func (b *Book) InRow(ctx context.Context, id string) (r *Row, err error) {
 	err = b.db.View(ctx, func(tx *sql.Tx) error { r, err = getRow(tx, "inbound", id); return err })
@@ -1126,4 +1138,13 @@ func (b *Book) InRow(ctx context.Context, id string) (r *Row, err error) {
 func (b *Book) OutRow(ctx context.Context, id string) (r *Row, err error) {
 	err = b.db.View(ctx, func(tx *sql.Tx) error { r, err = getRow(tx, "outbound", id); return err })
 	return
+}
+
+// Cap 给出中央策略对这次访问的上限时长。ok 为假：没有覆盖它的规则。seconds 为 0：允许永久。
+func (w *World) Cap(src, dst, proto string, port uint16) (seconds uint64, ok bool) {
+	r := w.rule(src, dst, proto, port)
+	if r == nil {
+		return 0, false
+	}
+	return r.MaxSeconds, true
 }

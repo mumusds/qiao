@@ -21,6 +21,10 @@ const (
 	ExitUsage    = 2 // 参数错误
 	ExitPending  = 3 // 入网申请已提交，等待签发端批准
 	ExitConflict = 4 // 预检发现组网网段与本机已有网络重叠
+	// 本机接口（qiaoctl）：
+	ExitForbidden   = 5 // 当前 OS 账户没有这项权限
+	ExitStale       = 6 // 申请已变化或状态不允许：重新查看后再操作
+	ExitUnavailable = 7 // 本机服务 qiaod 没有运行
 )
 
 // 默认状态目录。部署时可用 --dir 改到别处，见 docs/dev/10。

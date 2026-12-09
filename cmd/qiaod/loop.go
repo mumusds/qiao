@@ -2,23 +2,20 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"net/netip"
-	"os"
-	"os/signal"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/endpoint"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/hostnet"
+	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/peerctl"
 	"github.com/mumusds/qiao/internal/tunnel"
@@ -38,8 +35,14 @@ type daemon struct {
 	self netip.Addr
 
 	loaded     *endpoint.Loaded
-	st         *endpoint.Status
-	since      map[string]endpoint.PeerStatus
+	st         *ipc.Status
+	since      map[string]ipc.Peer
+	checks     map[string]ipc.Service // 出口行最近一次连接检查的结果
+	syncFails  int
+	calls      chan func()
+	names      map[string]string // 对端设备编号 → 已验签的显示名
+	alerts     map[string]bool   // 持续性异常事件的当前状态
+	alertSeen  map[string]bool
 	lastKey    string // 最近一次成功下发的规则集
 	unfinished string // 非空：最近一次下发失败，相关范围保持阻断
 	ack        []byte // 待随下次同步上交的策略应用确认
@@ -198,151 +201,6 @@ func (d *daemon) recompute(ctx context.Context) {
 	}
 }
 
-// ---------- 本机操作（qiaoctl 经授权库的意图表交来）----------
-
-type intentArgs struct {
-	ID      string `json:"id,omitempty"`
-	Peer    string `json:"peer,omitempty"`
-	Proto   string `json:"proto,omitempty"`
-	Port    int    `json:"port,omitempty"`
-	Seconds uint64 `json:"seconds"`
-}
-
-func (d *daemon) resolvePeer(s string) (string, error) {
-	for _, p := range d.loaded.Peers {
-		if p.DeviceID == s || p.IP.String() == s {
-			return p.DeviceID, nil
-		}
-	}
-	return "", fmt.Errorf("没有这个对端（须是与本机有中央规则的设备编号或组网地址）：%s", s)
-}
-
-func (d *daemon) intents(ctx context.Context) {
-	its, err := d.book.NewIntents(ctx)
-	if err != nil {
-		d.log.Warn("读取本机操作失败", "error", err)
-		return
-	}
-	for _, it := range its {
-		res, err := d.doIntent(ctx, it)
-		if err != nil {
-			res = err.Error()
-		}
-		if ferr := d.book.FinishIntent(ctx, it.ID, err == nil, res); ferr != nil {
-			d.log.Warn("记录本机操作结果失败", "error", ferr)
-		}
-		d.log.Info("本机操作", "kind", it.Kind, "ok", err == nil, "result", res)
-	}
-	if len(its) > 0 {
-		d.kickSend(ctx)
-		d.writeStatus(ctx)
-	}
-}
-
-func (d *daemon) doIntent(ctx context.Context, it grants.Intent) (string, error) {
-	var a intentArgs
-	if err := json.Unmarshal([]byte(it.Args), &a); err != nil {
-		return "", errors.New("参数格式不对")
-	}
-	w := d.world()
-	rule := func(r *grants.Row) (tunnel.Rule, bool) {
-		ip, err := netip.ParseAddr(w.Peers[r.Peer].VirtualIP)
-		return tunnel.Rule{Peer: ip, Proto: r.Proto, Port: r.Port}, err == nil
-	}
-	switch it.Kind {
-	case "draft", "request":
-		peer, err := d.resolvePeer(a.Peer)
-		if err != nil {
-			return "", err
-		}
-		if a.Port == d.o.controlPort && a.Proto == "tcp" {
-			return "", errors.New("这个端口保留给对端控制消息，不能申请")
-		}
-		if a.Port < 1 || a.Port > 65535 {
-			return "", grants.ErrBadRequest
-		}
-		id, err := d.book.Draft(ctx, peer, a.Proto, uint16(a.Port), a.Seconds)
-		if err != nil {
-			return "", err
-		}
-		if it.Kind == "draft" {
-			return id, nil
-		}
-		if err := d.book.Submit(ctx, w, id); err != nil {
-			return "", fmt.Errorf("草稿 %s 已建立但未能提交：%w", id, err)
-		}
-		return id, nil
-	case "edit":
-		if a.Port < 1 || a.Port > 65535 || (a.Port == d.o.controlPort && a.Proto == "tcp") {
-			return "", grants.ErrBadRequest
-		}
-		// 改动已发出的申请会产生新修订：旧修订上的批准随之作废，所以先封出站再改。
-		sent := false
-		if r, err := d.book.OutRow(ctx, a.ID); err == nil {
-			sent = r.Revision > 0
-			if tr, ok := rule(r); ok {
-				d.tn.Block(false, tr)
-			}
-		}
-		err := d.book.Edit(ctx, a.ID, a.Proto, uint16(a.Port), a.Seconds)
-		if err == nil && sent {
-			// 已发出过的申请改动后立即作为新修订重新提交：目的端据此作废旧范围上的批准，不留下没人用的入站口子。
-			err = d.book.Submit(ctx, w, a.ID)
-		}
-		d.recompute(ctx)
-		return a.ID, err
-	case "submit":
-		err := d.book.Submit(ctx, w, a.ID)
-		d.recompute(ctx)
-		return a.ID, err
-	case "cancel":
-		r, err := d.book.OutRow(ctx, a.ID)
-		if err != nil {
-			return "", err
-		}
-		if tr, ok := rule(r); ok {
-			d.tn.Block(false, tr) // 先封
-		}
-		err = d.book.Cancel(ctx, w, a.ID)
-		d.recompute(ctx)
-		return a.ID, err
-	case "approve":
-		if err := d.book.Approve(ctx, w, a.ID, a.Seconds); err != nil {
-			return "", err
-		}
-		d.recompute(ctx)
-		r, err := d.book.InRow(ctx, a.ID)
-		if err != nil {
-			return "", err
-		}
-		if !r.Applied {
-			return "", fmt.Errorf("批准已记录，但规则尚未生效（%s）；生效前不会签发回执，来源端不会显示已允许", d.unfinished)
-		}
-		return a.ID, nil
-	case "deny", "withdraw":
-		r, err := d.book.InRow(ctx, a.ID)
-		if err != nil {
-			return "", err
-		}
-		// 顺序（POL-04）：先在闸门上封住——新旧流此刻起不再交付；再把决定与待发通知同事务落盘；
-		// 然后下发完整规则并读回。通知对端是最后一步，不影响本机已经生效的阻断。
-		tr, ok := rule(r)
-		if ok {
-			d.tn.Block(true, tr)
-		}
-		if err := d.book.Refuse(ctx, w, a.ID); err != nil {
-			d.recompute(ctx) // 没改成：按库里的实际状态恢复
-			return "", err
-		}
-		d.recompute(ctx)
-		if ok && d.tn.IsOpen(true, tr) {
-			return "", errors.New("决定已记录，但数据面读回仍显示放行：请检查服务日志")
-		}
-		return a.ID, nil
-	}
-	return "", fmt.Errorf("不认识的操作：%s", it.Kind)
-}
-
 // ---------- 对端消息 ----------
 
 func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
@@ -362,7 +220,9 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 	}
 	m.resp <- peerResp{status: peerctl.StatusOK, reply: reply, replyKind: rk}
 	d.kickSend(ctx)
-	d.writeStatus(ctx)
+	if m.kind == grants.KindRequest {
+		d.noteRequests(ctx) // 新申请不改变数据面（changed 为假），但要让操作者知道
+	}
 }
 
 func rejectStatus(err error) int {
@@ -452,9 +312,6 @@ func (d *daemon) onSent(ctx context.Context, results []sendResult) {
 	if changed {
 		d.recompute(ctx)
 	}
-	if len(results) > 0 {
-		d.writeStatus(ctx)
-	}
 	if d.sendMore {
 		d.sendMore = false
 		d.kickSend(ctx)
@@ -487,8 +344,10 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 		if len(d.st.LastSyncError) > 200 {
 			d.st.LastSyncError = d.st.LastSyncError[:200]
 		}
+		d.syncFails++
 	} else {
 		d.st.LastSyncOK, d.st.LastSyncError = time.Now().Unix(), ""
+		d.syncFails = 0
 	}
 	d.reload()
 	d.recompute(ctx)
@@ -533,7 +392,8 @@ func (d *daemon) probe(ctx context.Context) {
 	resynced := false
 	for _, p := range d.loaded.Peers {
 		d.tn.Probe(p.IP)
-		ps := endpoint.PeerStatus{DeviceID: p.DeviceID, IP: p.IP.String(), Path: string(d.tn.Path(p.IP).State), Since: now}
+		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint, Related: true,
+			Path: string(d.tn.Path(p.IP).State), Since: now}
 		old, ok := d.since[p.DeviceID]
 		if ok && old.Path == ps.Path {
 			ps.Since = old.Since
@@ -554,37 +414,7 @@ func (d *daemon) probe(ctx context.Context) {
 		d.recompute(ctx)
 	}
 	d.kickSend(ctx)
-	d.writeStatus(ctx)
-}
-
-func (d *daemon) writeStatus(ctx context.Context) {
-	now := time.Now()
-	w := d.world()
-	st := d.st
-	st.UpdatedAt, st.PolicyVersion = now.Unix(), d.loaded.PolicyVersion
-	st.ProofSequence, st.ProofProblem, st.Unfinished = d.loaded.ProofSequence, d.loaded.ProofProblem, d.unfinished
-	st.ProofValidUntil = 0
-	if !w.ValidUntil.IsZero() {
-		st.ProofValidUntil = w.ValidUntil.Unix()
-		if !now.Before(w.ValidUntil) {
-			st.ProofProblem = "状态证明已过截止时间"
-		}
-	}
-	rows := func(list []grants.Row, judge func(*grants.World, *grants.Row, time.Time) (bool, string)) []endpoint.GrantRow {
-		out := make([]endpoint.GrantRow, 0, len(list))
-		for i := range list {
-			ok, why := judge(w, &list[i], now)
-			out = append(out, endpoint.GrantRow{Row: list[i], PeerName: w.Peers[list[i].Peer].VirtualIP, Effective: ok, Reason: why})
-		}
-		return out
-	}
-	outs, _ := d.book.Outbound(ctx)
-	ins, _ := d.book.Inbound(ctx)
-	st.Outbound, st.Inbound = rows(outs, d.book.JudgeOut), rows(ins, d.book.JudgeIn)
-	st.DropOutDst, st.DropOutSrc, st.DropInSrc, _ = d.tn.Drops()
-	if err := endpoint.SaveStatus(d.o.dir, st); err != nil {
-		d.log.Warn("写状态文件失败", "error", err)
-	}
+	d.conditions(ctx)
 }
 
 // jitter 给周期加上 ±10% 的抖动，避免全网设备同一时刻同步（POL-05）。
@@ -603,8 +433,6 @@ func (d *daemon) loop(ctx context.Context) error {
 	defer syncT.Stop()
 	defer probeT.Stop()
 	defer tick.Stop()
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
 	lastSweep := time.Now()
 	for {
 		select {
@@ -616,14 +444,13 @@ func (d *daemon) loop(ctx context.Context) error {
 			syncT.Reset(jitter(d.o.syncEvery))
 		case err := <-d.synced:
 			d.onSynced(ctx, err)
-		case <-hup: // qiaoctl 提交了本机操作
-			d.intents(ctx)
+		case fn := <-d.calls: // 本机接口（qiaoctl、托盘）交来的调用
+			fn()
 		case m := <-d.msgs:
 			d.onPeerMsg(ctx, m)
 		case rs := <-d.sent:
 			d.onSent(ctx, rs)
 		case <-probeT.C:
-			d.intents(ctx) // 信号丢失时的兜底
 			d.probe(ctx)
 		case <-tick.C:
 			// 截止时间到点即停：授权、证书、状态证明任何一个到期，下一秒规则就收回（POL-05、UX-06）。

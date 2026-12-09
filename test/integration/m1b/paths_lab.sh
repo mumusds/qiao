@@ -106,6 +106,7 @@ bctl() { local c="$1"; shift; in_ns "$B" "$BIN/qiaoctl" "$c" --dir "$W/b" "$@"; 
 rowf() { python3 -c 'import json,sys
 for r in json.load(sys.stdin):
     if r["request_id"]==sys.argv[1]: print(str(r[sys.argv[2]]).lower() if isinstance(r[sys.argv[2]],bool) else r[sys.argv[2]])' "$1" "$2" 2>/dev/null || true; }
+bapprove() { local id="$1"; shift; bctl approve --id "$id" --expect "$(bctl inbox --json | rowf "$id" revision):$(bctl inbox --json | rowf "$id" digest)" "$@"; }  # 编号 [参数]
 wait_in() { for _ in $(seq 150); do [ "$(bctl inbox --json 2>/dev/null | rowf "$1" state)" = "$2" ] && return 0; sleep 0.1; done; return 1; }   # 编号 状态
 wait_out() { for _ in $(seq 150); do [ "$(actl request --json 2>/dev/null | rowf "$1" effective)" = "$2" ] && return 0; sleep 0.1; done; return 1; } # 编号 true|false
 say "  设备：A=${VIP[a]} B=${VIP[b]} C=${VIP[c]}"
@@ -157,7 +158,7 @@ ID80="$(actl request --to "${DEV[b]}" --port 8080 --json | jget request_id)"
 ID81="$(actl request --to "${DEV[b]}" --port 8081 --json | jget request_id)"
 wait_in "$ID80" pending && wait_in "$ID81" pending && ok "策略与状态证明已到两端；A 的两条申请到达 B，等 B 在本机处理" || bad "B 的入口没有出现待处理申请"
 send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "B 未批准却连通" || ok "中央策略允许、B 本机未批准：不通"
-bctl approve --id "$ID80" --for permanent >/dev/null
+bapprove "$ID80" --for permanent >/dev/null
 wait_out "$ID80" true || bad "A 没有收到 8080 的生效回执"
 
 say "== 1 直连"
@@ -207,7 +208,7 @@ block_ab; wait_path "$A" a "${VIP[b]}" relay 40 >/dev/null || true; wait_send "$
 bctl withdraw --id "$ID80" >/dev/null
 send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "B 撤回后（中继路径）仍连通" || ok "B 在本机撤回：中继路径上新连接立即不通"
 wait_out "$ID80" false && ok "撤回通知经中继路径送达 A" || bad "A 没有收到撤回通知"
-actl request --submit "$ID80" >/dev/null; wait_in "$ID80" pending; bctl approve --id "$ID80" --for permanent >/dev/null
+actl request --submit "$ID80" >/dev/null; wait_in "$ID80" pending; bapprove "$ID80" --for permanent >/dev/null
 wait_out "$ID80" true; wait_send "$A" "${VIP[b]}" 8080 20 >/dev/null && ok "A 重新申请、B 重新批准后恢复（仍在中继路径上）" || bad "重新批准后未恢复"
 
 say "== 5a 只停中继（网关控制服务与发现仍在；A↔B 仍被切断直连）"
@@ -305,9 +306,10 @@ say "== 12 秘密不外泄"
 leak=0
 for p in "${PIDS[@]}"; do [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' <"/proc/$p/cmdline" | grep -qF -- "$(cat "$W/unlock")" && leak=1; done
 grep -qF -- "$(cat "$W/unlock")" "$W"/*.log "$LOG" && leak=1
-grep -q "PRIVATE KEY" "$W"/*.log "$W"/*/status.json 2>/dev/null && leak=1
+for n in a b c; do in_ns "$(lab_ns $n)" "$BIN/qiaoctl" peers --dir "$W/$n" --json >"$W/$n/status-dump.json" 2>/dev/null || true; done
+grep -q "PRIVATE KEY" "$W"/*.log "$W"/*/status-dump.json 2>/dev/null && leak=1
 [ "$leak" = 0 ] && ok "进程参数、服务日志、状态文件里没有解锁秘密与私钥" || bad "发现秘密外泄"
-grep -q "$AIP\|$BIP\|$CIP" "$W"/*/status.json && bad "状态文件里出现了对端真实地址" || ok "状态文件不含任何对端的真实地址"
+grep -q "$AIP\|$BIP\|$CIP" "$W"/*/status-dump.json && bad "本机接口的状态里出现了对端真实地址" || ok "本机接口的状态不含任何对端的真实地址"
 
 say ""
 if [ "$FAILS" = 0 ]; then say "结果：全部通过"; else say "结果：$FAILS 项未通过"; exit 1; fi

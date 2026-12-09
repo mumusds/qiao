@@ -1,0 +1,426 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/grants"
+	"github.com/mumusds/qiao/internal/hostnet"
+	"github.com/mumusds/qiao/internal/ipc"
+	"github.com/mumusds/qiao/internal/tunnel"
+)
+
+// 本文件是本机受限接口背后的实现（ipc.Backend）。接口的处理协程不直接碰任何状态：
+// 每个调用都包成一个函数交给主循环执行，所以本机操作、对端消息、到期核对之间始终是串行的。
+
+// call 把 fn 交给主循环执行并等它做完。
+func (d *daemon) call(ctx context.Context, fn func()) error {
+	done := make(chan struct{})
+	wrapped := func() { defer close(done); fn() }
+	t := time.NewTimer(10 * time.Second)
+	defer t.Stop()
+	select {
+	case d.calls <- wrapped:
+	case <-ctx.Done():
+		return ipc.Errf(ipc.CodeUnavailable, "调用已取消")
+	case <-t.C:
+		return ipc.Errf(ipc.CodeUnavailable, "本机服务繁忙，请稍后再试")
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ipc.Errf(ipc.CodeUnavailable, "调用已取消；操作可能已经执行，请查看当前状态")
+	}
+}
+
+// Status 给出此刻的运行状态与两栏。
+func (d *daemon) Status(ctx context.Context) (st *ipc.Status, err error) {
+	if cerr := d.call(ctx, func() { st, err = d.buildStatus(ctx) }); cerr != nil {
+		return nil, cerr
+	}
+	return
+}
+
+func (d *daemon) peerInfo(id string) (name, ip, fp string) {
+	b, ok := d.world().Peers[id]
+	if !ok {
+		return d.names[id], "", ""
+	}
+	return d.names[id], b.VirtualIP, core.KeyFingerprint(b.AuthPublicKey)
+}
+
+func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
+	now := time.Now()
+	w := d.world()
+	st := *d.st
+	st.UpdatedAt, st.PolicyVersion = now.Unix(), d.loaded.PolicyVersion
+	st.Self = ipc.Self{DeviceID: d.en.Binding.DeviceID, Name: d.en.State.Name, IP: d.en.Binding.VirtualIP,
+		Fingerprint: core.KeyFingerprint(d.en.Binding.AuthPublicKey), CertFingerprint: d.en.Binding.CertFingerprint}
+	st.ProofSequence, st.ProofProblem, st.Unfinished = d.loaded.ProofSequence, d.loaded.ProofProblem, d.unfinished
+	st.ProofValidUntil = 0
+	if !w.ValidUntil.IsZero() {
+		st.ProofValidUntil = w.ValidUntil.Unix()
+		if !now.Before(w.ValidUntil) {
+			st.ProofProblem = "状态证明已过截止时间"
+		}
+	}
+	st.Peers = make([]ipc.Peer, len(d.st.Peers))
+	for i, p := range d.st.Peers {
+		p.Name = d.names[p.DeviceID]
+		st.Peers[i] = p
+	}
+	queued, err := d.book.Queued(ctx)
+	if err != nil {
+		return nil, err
+	}
+	self := d.en.Binding.DeviceID
+	rows := func(list []grants.Row, inbound bool) []ipc.Row {
+		out := make([]ipc.Row, 0, len(list))
+		for i := range list {
+			r := &list[i]
+			row := ipc.Row{Row: *r, Direction: "out"}
+			src, dst := self, r.Peer
+			if inbound {
+				row.Direction, src, dst = "in", r.Peer, self
+				row.Effective, row.Reason = d.book.JudgeIn(w, r, now)
+			} else {
+				row.Effective, row.Reason = d.book.JudgeOut(w, r, now)
+				if c, ok := d.checks[r.RequestID]; ok {
+					row.Service = &c
+				}
+			}
+			row.PeerName, row.PeerIP, row.PeerFingerprint = d.peerInfo(r.Peer)
+			row.CapSeconds, row.HasRule = w.Cap(src, dst, r.Proto, r.Port)
+			row.Stage, row.StageText = ipc.Classify(inbound, r, row.Effective, queued[r.RequestID])
+			if row.Stage == ipc.StageApplyFailed && d.unfinished != "" {
+				row.Reason = d.unfinished
+			}
+			switch row.Stage {
+			case ipc.StageWaitMe:
+				st.PendingIn++
+			case ipc.StageQueued, ipc.StageWaitPeer:
+				st.PendingOut++
+			}
+			out = append(out, row)
+		}
+		return out
+	}
+	outs, err := d.book.Outbound(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ins, err := d.book.Inbound(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st.PendingIn, st.PendingOut = 0, 0
+	st.Outbound, st.Inbound = rows(outs, false), rows(ins, true)
+	st.EventSeq, _ = d.book.EventSeq(ctx)
+	st.DropOutDst, st.DropOutSrc, st.DropInSrc, _ = d.tn.Drops()
+	return &st, nil
+}
+
+// Events 列出序号大于 after 的事件。
+func (d *daemon) Events(ctx context.Context, after int64) (evs []grants.Event, err error) {
+	if cerr := d.call(ctx, func() { evs, err = d.book.Events(ctx, after, 0) }); cerr != nil {
+		return nil, cerr
+	}
+	return
+}
+
+// Denied 把一次越权调用记为本机事件（T24）。同一账户对同一动作的重复尝试合并计数。
+func (d *daemon) Denied(ctx context.Context, c ipc.Caller, action, object string) {
+	d.call(ctx, func() {
+		key := fmt.Sprintf("ipc/%d/%s", c.UID, action)
+		detail := fmt.Sprintf("本机账户 uid %d 试图执行“%s”，已拒绝", c.UID, action)
+		if _, err := d.book.AddEvent(ctx, grants.EvIPCDenied, key, object, detail, false); err != nil {
+			d.log.Warn("记录越权事件失败", "error", err)
+		}
+	})
+}
+
+// Do 执行一次本机操作。
+func (d *daemon) Do(ctx context.Context, c ipc.Caller, op ipc.Op) (res *ipc.OpResult, err error) {
+	if cerr := d.call(ctx, func() {
+		var id string
+		if id, err = d.doOp(ctx, op); err == nil {
+			res = &ipc.OpResult{RequestID: id}
+		}
+		d.kickSend(ctx)
+	}); cerr != nil {
+		return nil, cerr
+	}
+	return
+}
+
+func (d *daemon) resolvePeer(s string) (string, error) {
+	var byName []string
+	for _, p := range d.loaded.Peers {
+		if p.DeviceID == s || p.IP.String() == s {
+			return p.DeviceID, nil
+		}
+		if n := d.names[p.DeviceID]; n != "" && n == s {
+			byName = append(byName, p.DeviceID)
+		}
+	}
+	if len(byName) == 1 {
+		return byName[0], nil
+	}
+	return "", ipc.Errf(ipc.CodeBadRequest, "没有这个对端（须是与本机有中央规则的设备的编号、组网地址或名称）：%s", s)
+}
+
+// expect 核对操作者所见的修订与摘要（OPS-02）。must 为真时两者必须给出。
+func expect(r *grants.Row, op ipc.Op, must bool) error {
+	if op.ExpectDigest == "" && op.ExpectRevision == 0 {
+		if must {
+			return ipc.Errf(ipc.CodeBadRequest, "批准须带上所见申请的修订号与摘要")
+		}
+		return nil
+	}
+	if op.ExpectRevision != r.Revision || !strings.EqualFold(op.ExpectDigest, r.Digest) {
+		return ipc.Errf(ipc.CodeConflict, "这条申请在你查看之后已经变化（当前修订 %d）：请重新查看后再操作", r.Revision)
+	}
+	return nil
+}
+
+func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
+	w := d.world()
+	rule := func(r *grants.Row) (tunnel.Rule, bool) {
+		ip, err := netip.ParseAddr(w.Peers[r.Peer].VirtualIP)
+		return tunnel.Rule{Peer: ip, Proto: r.Proto, Port: r.Port}, err == nil
+	}
+	portOK := func() error {
+		if op.Port == d.o.controlPort && op.Proto == "tcp" {
+			return ipc.Errf(ipc.CodeBadRequest, "这个端口保留给对端控制消息，不能申请")
+		}
+		if op.Port < 1 || op.Port > 65535 {
+			return grants.ErrBadRequest
+		}
+		return nil
+	}
+	switch op.Kind {
+	case ipc.OpDraft, ipc.OpRequest:
+		peer, err := d.resolvePeer(op.Peer)
+		if err != nil {
+			return "", err
+		}
+		if err := portOK(); err != nil {
+			return "", err
+		}
+		id, err := d.book.Draft(ctx, peer, op.Proto, uint16(op.Port), op.Seconds)
+		if err != nil {
+			return "", err
+		}
+		if op.Kind == ipc.OpDraft {
+			return id, nil
+		}
+		if err := d.book.Submit(ctx, w, id); err != nil {
+			return "", fmt.Errorf("草稿 %s 已建立但未能提交：%w", id, err)
+		}
+		return id, nil
+	case ipc.OpEdit:
+		if err := portOK(); err != nil {
+			return "", err
+		}
+		// 改动已发出的申请会产生新修订：旧修订上的批准随之作废，所以先封出站再改。
+		r, err := d.book.OutRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if err := expect(r, op, false); err != nil {
+			return "", err
+		}
+		sent := r.Revision > 0
+		if tr, ok := rule(r); ok {
+			d.tn.Block(false, tr)
+		}
+		err = d.book.Edit(ctx, op.ID, op.Proto, uint16(op.Port), op.Seconds)
+		if err == nil && sent {
+			// 已发出过的申请改动后立即作为新修订重新提交：目的端据此作废旧范围上的批准，不留下没人用的入站口子。
+			err = d.book.Submit(ctx, w, op.ID)
+		}
+		delete(d.checks, op.ID)
+		d.recompute(ctx)
+		return op.ID, err
+	case ipc.OpSubmit:
+		err := d.book.Submit(ctx, w, op.ID)
+		d.recompute(ctx)
+		return op.ID, err
+	case ipc.OpCancel:
+		r, err := d.book.OutRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if tr, ok := rule(r); ok {
+			d.tn.Block(false, tr) // 先封
+		}
+		err = d.book.Cancel(ctx, w, op.ID)
+		delete(d.checks, op.ID)
+		d.recompute(ctx)
+		return op.ID, err
+	case ipc.OpApprove:
+		r, err := d.book.InRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if err := expect(r, op, true); err != nil {
+			return "", err
+		}
+		if err := d.book.Approve(ctx, w, op.ID, op.Seconds); err != nil {
+			return "", err
+		}
+		d.recompute(ctx)
+		if r, err = d.book.InRow(ctx, op.ID); err != nil {
+			return "", err
+		}
+		if !r.Applied {
+			return "", ipc.Errf(ipc.CodeFailed, "批准已记录，但规则尚未生效（%s）；生效前不会签发回执，来源端不会显示已允许", d.unfinished)
+		}
+		return op.ID, nil
+	case ipc.OpDeny, ipc.OpWithdraw:
+		r, err := d.book.InRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if err := expect(r, op, false); err != nil {
+			return "", err
+		}
+		// 顺序（POL-04）：先在闸门上封住——新旧流此刻起不再交付；再把决定与待发通知同事务落盘；
+		// 然后下发完整规则并读回。通知对端是最后一步，不影响本机已经生效的阻断。
+		tr, ok := rule(r)
+		if ok {
+			d.tn.Block(true, tr)
+		}
+		if err := d.book.Refuse(ctx, w, op.ID); err != nil {
+			d.recompute(ctx) // 没改成：按库里的实际状态恢复
+			return "", err
+		}
+		d.recompute(ctx)
+		if ok && d.tn.IsOpen(true, tr) {
+			return "", ipc.Errf(ipc.CodeFailed, "决定已记录，但数据面读回仍显示放行：请检查服务日志")
+		}
+		return op.ID, nil
+	case ipc.OpDelete:
+		switch op.Direction {
+		case "in", "out":
+		default:
+			return "", ipc.Errf(ipc.CodeBadRequest, "删除须指明 direction 为 in 或 out")
+		}
+		if err := d.book.Hide(ctx, op.Direction == "in", op.ID); err != nil {
+			if errors.Is(err, grants.ErrState) {
+				return "", ipc.Errf(ipc.CodeConflict, "这一行仍可能放行，不能直接删除：入口先撤回，出口先取消")
+			}
+			return "", err
+		}
+		delete(d.checks, op.ID)
+		return op.ID, nil
+	}
+	return "", ipc.Errf(ipc.CodeBadRequest, "不认识的操作：%s", op.Kind)
+}
+
+// Check 对一条出口行做一次连接检查：本机此刻放行、路径可用时，向目的地址与端口发起一次 TCP 连接，
+// 区分“有服务应答 / 对端主机拒绝 / 无响应”。同一行在 checkEvery 之内不重复发起（限频）。
+func (d *daemon) Check(ctx context.Context, id string) (*ipc.Service, error) {
+	var target netip.AddrPort
+	var res *ipc.Service
+	var err error
+	now := time.Now()
+	if cerr := d.call(ctx, func() {
+		var r *grants.Row
+		if r, err = d.book.OutRow(ctx, id); err != nil {
+			return
+		}
+		if c, ok := d.checks[id]; ok && now.Sub(time.Unix(c.At, 0)) < d.o.checkEvery {
+			res = &c
+			return
+		}
+		ok, _ := d.book.JudgeOut(d.world(), r, now)
+		ip, perr := netip.ParseAddr(d.world().Peers[r.Peer].VirtualIP)
+		switch {
+		case !ok || perr != nil:
+			res = &ipc.Service{State: "not_allowed", At: now.Unix()}
+		case r.Proto != "tcp":
+			res = &ipc.Service{State: "unsupported", At: now.Unix()}
+		case d.tn.Path(ip).State == tunnel.PathNone:
+			res = &ipc.Service{State: "no_path", At: now.Unix()}
+		default:
+			target = netip.AddrPortFrom(ip, r.Port)
+			d.checks[id] = ipc.Service{State: "checking", At: now.Unix()} // 占位：检查期间的重复请求不再发起
+			return
+		}
+		d.checks[id] = *res
+	}); cerr != nil {
+		return nil, cerr
+	}
+	if err != nil || res != nil {
+		return res, err
+	}
+	state := "open"
+	c, derr := hostnet.DialTCPOnDevice(ctx, d.o.tun, d.self, target, 3*time.Second)
+	switch {
+	case derr == nil:
+		c.Close()
+	case errors.Is(derr, syscall.ECONNREFUSED):
+		state = "refused"
+	default:
+		state = "timeout"
+	}
+	res = &ipc.Service{State: state, At: time.Now().Unix()}
+	d.call(context.WithoutCancel(ctx), func() { d.checks[id] = *res })
+	return res, nil
+}
+
+// noteRequests 为每条新的待处理入站申请记一次事件（OPS-04：一次性请求只通知一次）。
+func (d *daemon) noteRequests(ctx context.Context) {
+	ins, err := d.book.Inbound(ctx)
+	if err != nil {
+		return
+	}
+	for _, r := range ins {
+		if r.State != grants.StPending {
+			continue
+		}
+		key := fmt.Sprintf("request/%s/%d", r.RequestID, r.Revision)
+		_, ip, _ := d.peerInfo(r.Peer)
+		detail := fmt.Sprintf("%s 申请访问本机 %s/%d", ip, r.Proto, r.Port)
+		if _, err := d.book.AddEvent(ctx, grants.EvRequestNew, key, r.RequestID, detail, true); err != nil {
+			d.log.Warn("记录事件失败", "error", err)
+		}
+	}
+}
+
+// conditions 把持续性的异常记为事件，恢复时标记已恢复（OPS-04：同类故障合并）。
+func (d *daemon) conditions(ctx context.Context) {
+	now := time.Now()
+	set := func(on bool, kind, key, subject, detail string) {
+		if d.alerts[key] == on && d.alertSeen[key] {
+			return // 状态没变：未恢复期间不重复计数
+		}
+		var err error
+		if on {
+			_, err = d.book.AddEvent(ctx, kind, key, subject, detail, false)
+		} else {
+			_, err = d.book.ResolveEvent(ctx, key) // 含上次运行留下的未恢复事件
+		}
+		if err != nil {
+			d.log.Warn("记录事件失败", "error", err)
+			return
+		}
+		d.alerts[key], d.alertSeen[key] = on, true
+	}
+	proofBad := d.loaded.ProofProblem != "" || d.world().ValidUntil.IsZero() || !now.Before(d.world().ValidUntil)
+	set(proofBad && d.loaded.PolicyVersion > 0, grants.EvProof, "proof", "", "没有有效的中央状态证明，业务访问全部暂停")
+	set(d.unfinished != "", grants.EvApplyFailed, "apply", "", "规则下发未完成，相关范围保持阻断")
+	set(d.syncFails >= 3, grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
+	for _, p := range d.st.Peers {
+		down := p.Path == string(tunnel.PathNone) && now.Sub(time.Unix(p.Since, 0)) >= d.o.alertAfter
+		set(down, grants.EvPathDown, "path/"+p.DeviceID, p.DeviceID, p.IP+" 持续没有可用数据路径")
+	}
+}

@@ -6,6 +6,8 @@ lab_require_root
 
 W="$(mktemp -d)"
 BIN="$W/bin"
+SOCKS="$(mktemp -d /tmp/qlab.XXXXXX)"; chmod 755 "$SOCKS"   # 本机接口套接字：目录对所有账户可进入，鉴权靠内核凭据
+QIAOD_ARGS=(${QIAOD_ARGS:-})
 export GOTOOLCHAIN=auto
 for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
 
@@ -26,9 +28,10 @@ jget() { python3 -c 'import json,sys;d=json.load(sys.stdin)
 for k in sys.argv[1].split("."): d=d[int(k)] if k.isdigit() else d[k]
 print(d)' "$1"; }
 ms() { date +%s%3N; }
-ctl() { local n="$1"; shift; local cmd="$1"; shift; in_ns "${NSOF[$n]}" "$BIN/qiaoctl" "$cmd" --dir "$W/$n" "$@"; }  # 节点 命令 参数…
+ctl() { local n="$1"; shift; local cmd="$1"; shift; in_ns "${NSOF[$n]}" "$BIN/qiaoctl" "$cmd" --dir "$W/$n" --socket "$SOCKS/$n.sock" "$@"; }  # 节点 命令 参数…
 
 lab_cleanup() {
+  rm -rf "$SOCKS"/*.sock 2>/dev/null || true
   for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null || true; done
   ip link set "qlab-g" up 2>/dev/null || true
   for ns in "$A" "$B" "$C" "$G"; do
@@ -78,7 +81,7 @@ enroll() { # 节点
 }
 start_qiaod() { # 节点
   local n="$1" ns="${NSOF[$1]}"
-  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" --unlock-file "$W/unlock" --listen "$(lab_ip "$n"):4242" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s 2>>"$W/$n.qiaod.log" >/dev/null &
+  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" --unlock-file "$W/unlock" --listen "$(lab_ip "$n"):4242" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>>"$W/$n.qiaod.log" >/dev/null &
   QPID[$n]=$!; PIDS+=(${QPID[$n]}); echo "${QPID[$n]}" >"$W/$n.pid"
   for _ in $(seq 50); do in_ns "$ns" ip link show qiao0 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
 }
@@ -111,12 +114,17 @@ wait_row() { # 节点 out|in 编号 字段 期望 最长秒
   for _ in $(seq $(( $6 * 10 ))); do [ "$(row "$1" "$2" "$3" "$4")" = "$5" ] && return 0; sleep 0.1; done
   return 1
 }
+approve() { # 节点 编号 [其他参数]：按当前所见的修订与摘要批准（非交互批准必须带 --expect，OPS-02）
+  local n="$1" id="$2"; shift 2
+  ctl "$n" approve --id "$id" --expect "$(row "$n" in "$id" revision):$(row "$n" in "$id" digest)" "$@"
+}
+dump_status() { for n in a b c; do ctl "$n" peers --json >"$W/$n/status-dump.json" 2>/dev/null || true; done; }  # 本机接口给出的完整状态，供泄漏检查
 request() { ctl "$1" request --to "$2" --port "$3" --json "${@:4}" | jget request_id; }  # 来源节点 目的设备 端口 [其他参数] → 申请编号
 # grant：来源申请、目的批准、来源收到回执。成功时打印申请编号。
 grant() { # 来源节点 目的节点 端口 [批准时长]
   local id; id="$(request "$1" "${DEV[$2]}" "$3" --for "${4:-8h}")"
   wait_row "$2" in "$id" state pending 15 || { echo "$id"; return 1; }
-  ctl "$2" approve --id "$id" --for "${4:-8h}" >/dev/null || { echo "$id"; return 1; }
+  approve "$2" "$id" --for "${4:-8h}" >/dev/null || { echo "$id"; return 1; }
   wait_row "$1" out "$id" effective true 15 || { echo "$id"; return 1; }
   echo "$id"
 }

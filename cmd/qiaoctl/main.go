@@ -1,6 +1,7 @@
 // qiaoctl：端点命令行（OPS-02）。状态、自检，以及端口授权的申请、批准、拒绝与立即阻断（POL-02、POL-04）。
 //
-// 退出码稳定：0 正常；1 有检查未通过或操作失败；2 参数错误；3 入网等待批准。
+// 退出码稳定：0 正常；1 有检查未通过或操作失败；2 参数错误；3 入网等待批准；
+// 5 当前 OS 账户无权限；6 申请已变化；7 本机服务未运行。
 package main
 
 import (
@@ -9,30 +10,44 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/doctor"
 	"github.com/mumusds/qiao/internal/endpoint"
+	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/version"
 )
 
 const program = "qiaoctl"
 
-const usage = `用法：qiaoctl <命令> [--dir 目录] [--tun 接口] [--json]
+const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--json] [--non-interactive]
 
   status   显示本机入网状态与指纹
-  peers    显示有规则的对端与当前数据路径（直连 / 经自有网关中继 / 无可用路径）
-  request  出口：申请访问另一台设备的端口
-             --to 设备编号或组网地址 --port 端口 [--proto tcp|udp] [--for 1h|8h|24h|permanent] [--draft]
-             --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消；不带参数时列出
-  inbox    入口：列出别的设备对本机的访问申请与现状
-  approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]（实际时长取申请、所选、中央上限中最短的）
-  deny     拒绝一条待处理的入站申请：--id 编号
-  withdraw 立即阻断一条已批准的入站访问：--id 编号（新旧连接立即停止，不依赖网关或对端）
+  peers    显示对端（名称、组网地址、指纹）与当前数据路径（直连 / 经自有网关中继 / 无可用路径）
+  out      出口策略 · 我可访问谁：[--filter all|pending|allowed|ended]
+  in       入口策略 · 谁可访问我：[--filter all|pending|allowed|ended]
+  show     显示一条申请的卡片（双方名称、地址、完整指纹、方向、端口、时长、修订与摘要）：--id 编号
+  request  申请访问另一台设备的端口
+             --to 设备编号、组网地址或名称 --port 端口 [--proto tcp|udp] [--for 1h|8h|24h|permanent] [--draft]
+             --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消
+  approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]
+             交互时先显示卡片并要求输入 yes；非交互须给 --expect 修订号:摘要
+             --from-file 文件 从权限受限的文件导入事先批准的精确范围
+  deny     拒绝一条待处理的入站申请：--id 编号 [--delete]
+  withdraw 立即阻断一条已批准的入站访问：--id 编号 [--delete]（新旧连接立即停止，不依赖网关或对端）
+  delete   从列表删除一条已结束的记录：--id 编号 --direction in|out
+  check    对一条已允许的出口做连接检查（区分服务未监听、无响应、路径不通）：--id 编号
+  events   本机事件（新申请、异常、越权尝试）：[--follow]
   rules    显示与本机有关的规则、此刻是否放行及理由
-  simulate 判定一次访问此刻能否通过：--direction out|in --peer 设备编号或组网地址 --port 端口 [--proto tcp|udp]
-  doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达
+  simulate 判定一次访问此刻能否通过：--direction out|in --peer 对端 --port 端口 [--proto tcp|udp]
+  doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达、对外暴露
+
+授权相关命令经本机服务 qiaod 的受限接口执行：查看需属于 qiao 组，操作需属于 qiao-operator 组或为 root。
+退出码：0 成功；1 失败；2 参数错误；3 入网待批准；5 当前账户无权限；6 申请已变化，请重新查看；7 本机服务未运行。
 `
 
 func main() {
@@ -45,6 +60,8 @@ func main() {
 	dir := fs.String("dir", cli.DefaultClientDir, "端点状态目录")
 	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
 	asJSON := fs.Bool("json", false, "输出 JSON")
+	socket := fs.String("socket", "", "qiaod 本机接口的套接字路径")
+	client := func() *ipc.Client { return ipc.NewClient(ipc.SocketFor(*dir, cli.DefaultClientDir, *socket)) }
 	switch cmd {
 	case "--version", "version":
 		fmt.Println(version.String(program))
@@ -66,8 +83,20 @@ func main() {
 			os.Exit(cli.ExitFailed)
 		}
 	case "doctor":
+		meshOnly := fs.String("mesh-only", "", "声明仅组网可达的本机 TCP 端口，逗号分隔；它们在其他接口也可达时自检不通过")
 		fs.Parse(os.Args[2:])
-		r := doctor.Run(context.Background(), doctor.Options{Dir: *dir, Tun: *tun, Now: time.Now()})
+		var ports []uint16
+		for _, f := range strings.Split(*meshOnly, ",") {
+			if f = strings.TrimSpace(f); f == "" {
+				continue
+			}
+			p, err := strconv.ParseUint(f, 10, 16)
+			if err != nil || p == 0 {
+				cli.Die(program, cli.ExitUsage, fmt.Errorf("--mesh-only 须为逗号分隔的端口号：%q", f))
+			}
+			ports = append(ports, uint16(p))
+		}
+		r := doctor.Run(context.Background(), doctor.Options{Dir: *dir, Socket: *socket, Tun: *tun, Now: time.Now(), MeshOnly: ports})
 		if *asJSON {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
@@ -86,40 +115,40 @@ func main() {
 		}
 	case "peers":
 		fs.Parse(os.Args[2:])
-		st, err := endpoint.LoadStatus(*dir)
+		st, err := client().Status(context.Background())
 		if err != nil {
-			cli.Die(program, cli.ExitFailed, fmt.Errorf("读不到 qiaod 的状态（服务未运行？）：%w", err))
+			cli.Die(program, exitFor(err), err)
 		}
-		stale := time.Since(time.Unix(st.UpdatedAt, 0)) > endpoint.StatusFreshFor
 		if *asJSON {
 			json.NewEncoder(os.Stdout).Encode(st)
-		} else {
-			pathText := map[string]string{"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径"}
-			fmt.Printf("网关隧道：%s　策略版本：%d\n", map[string]string{"connected": "已连接", "unreachable": "不通"}[st.Gateway], st.PolicyVersion)
-			for _, p := range st.Peers {
-				fmt.Printf("%s\t%s\t%s\n", p.IP, p.DeviceID, pathText[p.Path])
-			}
-			if len(st.Peers) == 0 {
-				fmt.Println("没有对端：策略里没有涉及本机的规则。")
-			}
-			if st.ProofValidUntil == 0 || st.ProofProblem != "" {
-				fmt.Printf("中央状态证明不可用：%s。业务访问全部暂停。\n", dash(st.ProofProblem))
-			}
-			for _, r := range st.Inbound {
-				if r.State == "pending" {
-					fmt.Printf("待本机处理：%s 申请访问本机 %s/%d（qiaoctl inbox）\n", r.PeerName, r.Proto, r.Port)
-				}
-			}
-			if stale {
-				fmt.Println("注意：以上状态已超过 30 秒未更新，qiaod 可能没有运行。")
-			}
+			return
 		}
-		if stale {
-			os.Exit(cli.ExitFailed)
+		fmt.Printf("本机：%s　指纹 %s\n", nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID), core.ShortFingerprint(st.Self.Fingerprint))
+		fmt.Printf("网关隧道：%s（本机观察）　策略版本：%d\n", map[string]string{"connected": "已连接", "unreachable": "不通"}[st.Gateway], st.PolicyVersion)
+		for _, p := range st.Peers {
+			line := fmt.Sprintf("%s\t%s\t指纹 %s", nameOf(p.Name, p.IP, p.DeviceID), p.DeviceID, core.ShortFingerprint(p.Fingerprint))
+			if p.Related {
+				line += fmt.Sprintf("\t%s（本机观察，自 %s）", pathText[p.Path], time.Unix(p.Since, 0).Local().Format("15:04:05"))
+			} else {
+				line += "\t（成员目录；与本机之间没有中央规则）"
+			}
+			if p.Online != "" {
+				line += fmt.Sprintf("\t%s（网关上报于 %s）", map[string]string{"online": "在线", "stale": "状态陈旧", "unknown": "未知"}[p.Online], time.Unix(p.OnlineAt, 0).Local().Format("15:04:05"))
+			}
+			fmt.Println(line)
 		}
-	case "request", "inbox", "approve", "deny", "withdraw", "rules", "simulate":
-		if err := grantCmd(cmd, fs, dir, asJSON); err != nil {
-			cli.Die(program, cli.ExitFailed, err)
+		if len(st.Peers) == 0 {
+			fmt.Println("没有对端：策略里没有涉及本机的规则。")
+		}
+		if st.ProofValidUntil == 0 || st.ProofProblem != "" {
+			fmt.Printf("中央状态证明不可用：%s。业务访问全部暂停。\n", dash(st.ProofProblem))
+		}
+		if st.PendingIn > 0 {
+			fmt.Printf("有 %d 条访问申请待本机处理（qiaoctl in --filter pending）\n", st.PendingIn)
+		}
+	case "request", "out", "inbox", "in", "show", "approve", "deny", "withdraw", "delete", "check", "events", "rules", "simulate":
+		if err := grantCmd(cmd, fs, client, asJSON); err != nil {
+			cli.Die(program, exitFor(err), err)
 		}
 	default:
 		fmt.Fprint(os.Stderr, usage)

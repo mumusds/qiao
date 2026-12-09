@@ -83,7 +83,7 @@ ID22="$(request a "${DEV[b]}" 22 --for 8h)"
 wait_row b in "$ID22" state pending 15 && ok "A 提交申请，B 的入口出现待处理" || bad "B 没有收到申请"
 [ "$(state a out "$ID22")" = requested ] && [ "$(eff a out "$ID22")" = false ] && ok "B 批准之前 A 显示“已申请”，不显示已允许" || bad "批准前 A 的状态是 $(state a out "$ID22")"
 "${SSH[@]}" true 2>/dev/null && bad "B 未批准却能 SSH" || ok "B 未批准：SSH 不通"
-ctl b approve --id "$ID22" --for 8h >/dev/null
+approve b "$ID22" --for 8h >/dev/null
 wait_row a out "$ID22" effective true 15 && ok "B 批准并生效后，A 验证回执并显示已允许" || bad "A 没有变为已允许：$(ctl a request)"
 out="$("${SSH[@]}" 'echo qiao-ssh-ok' 2>&1 || true)"
 [ "$out" = qiao-ssh-ok ] && ok "真实 SSH：A 登录 B（tcp/22）并执行命令成功" || bad "SSH 失败：$out"
@@ -103,9 +103,9 @@ ID9002="$(request a "${DEV[b]}" 9002)"; wait_row b in "$ID9002" state pending 15
 ctl b deny --id "$ID9002" >/dev/null
 wait_row a out "$ID9002" state denied 15 && [ "$(eff a out "$ID9002")" = false ] && ok "B 拒绝：A 显示已拒绝" || bad "拒绝后 A 的状态是 $(state a out "$ID9002")"
 send a "${VIP[b]}" 9002 x 1 >/dev/null 2>&1 && bad "被拒后连通" || ok "被拒的端口不通"
-[ "$(rc ctl b approve --id "$ID9002")" != 0 ] && ok "已拒绝的修订不能再批准（须由来源端重新提交）" || bad "已拒绝的修订被批准"
+[ "$(rc approve b "$ID9002")" != 0 ] && ok "已拒绝的修订不能再批准（须由来源端重新提交）" || bad "已拒绝的修订被批准"
 ctl a request --submit "$ID9002" >/dev/null; wait_row b in "$ID9002" state pending 15 || bad "重新提交未到 B"
-ctl b approve --id "$ID9002" --for permanent >/dev/null; wait_row a out "$ID9002" effective true 15 && send a "${VIP[b]}" 9002 x 2 >/dev/null && ok "来源端重新提交、B 重新批准后连通" || bad "重新提交后未连通"
+approve b "$ID9002" --for permanent >/dev/null; wait_row a out "$ID9002" effective true 15 && send a "${VIP[b]}" 9002 x 2 >/dev/null && ok "来源端重新提交、B 重新批准后连通" || bad "重新提交后未连通"
 
 say "== 3 G 停机时 B 在本机阻断（T06）"
 IDF="$(grant a b 9100 permanent)" || bad "9100 授权失败"
@@ -138,7 +138,7 @@ for i in $(seq "$ROUNDS"); do
   echo "$i,$(( (t1 - t0) / 1000000 )),$after" >>"$OUT/block-latency.csv"
   ctl a request --submit "$IDF" >/dev/null
   wait_row b in "$IDF" state pending 10 || { fail_round=$((fail_round+1)); continue; }
-  ctl b approve --id "$IDF" --for permanent >/dev/null || fail_round=$((fail_round+1))
+  approve b "$IDF" --for permanent >/dev/null || fail_round=$((fail_round+1))
 done
 python3 - "$OUT/block-latency.csv" >"$W/p95.out" <<'PY'
 import csv,sys
@@ -170,7 +170,7 @@ wait_row a out "$IDF" state withdrawn 15 && ok "通知留在 B 的待发队列�
 ip link set qlab-g up; start_gw; sleep 2
 
 say "== 4 A 离线期间 B 阻断并重启；旧回执重放（T06）"
-ctl a request --submit "$IDF" >/dev/null; wait_row b in "$IDF" state pending 10; ctl b approve --id "$IDF" --for permanent >/dev/null
+ctl a request --submit "$IDF" >/dev/null; wait_row b in "$IDF" state pending 10; approve b "$IDF" --for permanent >/dev/null
 wait_row a out "$IDF" effective true 10 && wait_flow 10 || bad "重新授权 9100 失败"
 python3 - "$W/a/grants.db" "$IDF" >"$W/old-receipt.hex" <<'PY'
 import sqlite3,sys
@@ -203,10 +203,10 @@ flow_stopped 1 && ok "以上重放之后流量仍未恢复" || bad "重放后流
 
 say "== 5 时长交集与到期（T28、UX-06）"
 ID9001="$(request a "${DEV[b]}" 9001 --for 8h)"; wait_row b in "$ID9001" state pending 10
-ctl b approve --id "$ID9001" --for 1h >/dev/null; wait_row a out "$ID9001" effective true 10 || bad "9001 未生效"
+approve b "$ID9001" --for 1h >/dev/null; wait_row a out "$ID9001" effective true 10 || bad "9001 未生效"
 nb="$(row a out "$ID9001" not_before)"; na="$(row a out "$ID9001" not_after)"
 [ $((na - nb)) = 20 ] && ok "A 申请 8 小时、B 选 1 小时、中央上限 20 秒：实际截止取三者最短（$((na - nb)) 秒；上限为便于实测设为 20 秒）" || bad "截止间隔 $((na - nb)) 秒"
-[ "$(rc ctl b approve --id "$ID9001" --for permanent)" = 0 ] && [ "$(row b in "$ID9001" not_after)" = "$na" ] && ok "重复批准不重置截止时间" || bad "重复批准改变了截止"
+[ "$(rc approve b "$ID9001" --for permanent)" = 0 ] && [ "$(row b in "$ID9001" not_after)" = "$na" ] && ok "重复批准不重置截止时间" || bad "重复批准改变了截止"
 send a "${VIP[b]}" 9001 x 2 >/dev/null && ok "到期前连通" || bad "到期前不通"
 while [ "$(date +%s)" -lt "$na" ]; do sleep 0.2; done; sleep 1.2
 send a "${VIP[b]}" 9001 x 1 >/dev/null 2>&1 && bad "到期后仍连通" || ok "截止时间过后 1.2 秒内已不通"
@@ -218,7 +218,7 @@ ID9000="$(request a "${DEV[b]}" 9000 --for permanent)"; wait_row b in "$ID9000" 
 incons=0
 for i in $(seq 12); do
   # 两个进程同时对同一条申请下相反的指令；谁先到主循环谁生效，另一条按当时的状态处理。
-  ( ctl b approve --id "$ID9000" --for permanent >/dev/null 2>&1 || true ) & p1=$!
+  ( approve b "$ID9000" --for permanent >/dev/null 2>&1 || true ) & p1=$!
   ( ctl b withdraw --id "$ID9000" >/dev/null 2>&1 || true ) & p2=$!
   wait $p1 $p2; sleep 1.2
   sb="$(state b in "$ID9000")"; eb="$(eff b in "$ID9000")"; ea="$(eff a out "$ID9000")"
@@ -233,7 +233,7 @@ done
 ctl b deny --id "$ID9000" >/dev/null 2>&1 || true
 
 say "== 6 状态签名器停机（T28、T30；POL-05）"
-ctl a request --submit "$IDF" >/dev/null; wait_row b in "$IDF" state pending 10; ctl b approve --id "$IDF" --for permanent >/dev/null
+ctl a request --submit "$IDF" >/dev/null; wait_row b in "$IDF" state pending 10; approve b "$IDF" --for permanent >/dev/null
 wait_row a out "$IDF" effective true 10 && wait_flow 10 || bad "重新授权 9100 失败"
 stop_signer; SIGNER_ARGS=(--lifetime 20s --interval 5s); start_signer
 for _ in $(seq 100); do v="$(ctl b rules --json | jget proof_valid_until)"; [ $((v - $(date +%s))) -le 20 ] && [ $((v - $(date +%s))) -gt 0 ] && break; sleep 0.2; done
@@ -259,7 +259,7 @@ wait_flow 30 && ok "签名器恢复：设备取得新证明后，未撤回的永
 send a "${VIP[b]}" 9002 x 1 >/dev/null 2>&1 && bad "期间撤回的 9002 随证明恢复了" || ok "期间被撤回的 9002 没有随之恢复"
 
 say "== 7 中央规则删除后重建（T30、POL-03）"
-ctl a request --submit "$ID9002" >/dev/null; wait_row b in "$ID9002" state pending 10; ctl b approve --id "$ID9002" --for permanent >/dev/null
+ctl a request --submit "$ID9002" >/dev/null; wait_row b in "$ID9002" state pending 10; approve b "$ID9002" --for permanent >/dev/null
 wait_row a out "$ID9002" effective true 10 || bad "9002 重新授权失败"
 seq_before="$(row b in "$IDF" seq)"; c0="$(flow_count)"
 policy without9002
@@ -271,7 +271,7 @@ sleep 6
 [ "$(eff a out "$ID9002")" = false ] && [ "$(eff b in "$ID9002")" = false ] && ok "规则按原样重建：旧同意不复用（$(ctl a rules | grep "$ID9002" | sed 's/.*← //')）" || bad "重建后旧同意被复用"
 send a "${VIP[b]}" 9002 x 1 >/dev/null 2>&1 && bad "重建后未经重新申请就连通" || ok "重建后不通，直到重新申请"
 "${ADM[@]}" policy "${AF[@]}" | grep 9002 | grep -q "授权世代 2" && ok "管理端显示重建的规则授权世代为 2" || bad "授权世代未递增"
-ctl a request --submit "$ID9002" >/dev/null; wait_row b in "$ID9002" state pending 10 && ctl b approve --id "$ID9002" --for permanent >/dev/null
+ctl a request --submit "$ID9002" >/dev/null; wait_row b in "$ID9002" state pending 10 && approve b "$ID9002" --for permanent >/dev/null
 wait_row a out "$ID9002" effective true 10 && send a "${VIP[b]}" 9002 x 2 >/dev/null && ok "重新申请、重新批准后连通" || bad "重新申请后未连通"
 
 say "== 8 策略三态（X03、GW-03）"
@@ -314,9 +314,10 @@ done
 leak=0
 for p in "${PIDS[@]}"; do [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' <"/proc/$p/cmdline" | grep -qF -- "$(cat "$W/unlock")" && leak=1; done
 grep -qF -- "$(cat "$W/unlock")" "$W"/*.log "$LOG" && leak=1
-grep -q "PRIVATE KEY" "$W"/*.log "$W"/*/status.json 2>/dev/null && leak=1
+dump_status
+grep -q "PRIVATE KEY" "$W"/*.log "$W"/*/status-dump.json 2>/dev/null && leak=1
 [ "$leak" = 0 ] && ok "进程参数、服务日志、状态文件里没有解锁秘密与私钥" || bad "发现秘密外泄"
-grep -q "$AIP\|$BIP\|$CIP" "$W"/*/status.json && bad "状态文件里出现了对端真实地址" || ok "状态文件不含任何对端的真实地址"
+grep -q "$AIP\|$BIP\|$CIP" "$W"/*/status-dump.json && bad "本机接口的状态里出现了对端真实地址" || ok "本机接口的状态不含任何对端的真实地址"
 cp "$W/b.qiaod.log" "$OUT/qiaod-b.log"; cp "$W/a.qiaod.log" "$OUT/qiaod-a.log"; cp "$W/signer.log" "$OUT/signer.log"
 
 say ""

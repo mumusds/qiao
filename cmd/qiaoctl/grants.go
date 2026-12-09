@@ -1,27 +1,31 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/mumusds/qiao/internal/endpoint"
+	"golang.org/x/sys/unix"
+
+	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/grants"
+	"github.com/mumusds/qiao/internal/ipc"
 )
 
-// 授权相关的命令不持有密钥：读状态用 qiaod 写出的状态文件；改状态时把操作写进授权库的意图表，
-// 通知 qiaod，由它用本机授权密钥执行并写回结果。写得进状态目录（root）即本机管理员。
-// M1-D 的本机受限接口到位后，这条通路由它取代。
+// 授权相关的命令不持有密钥，也不直接读写状态目录：全部经 qiaod 的本机受限接口（Unix 套接字）。
+// 能做什么由 qiaod 按调用者的 OS 账户决定（CL-03、OPS-02）；托盘用的是同一个接口与同一份字段。
 
 var durations = map[string]uint64{"1h": 3600, "8h": 8 * 3600, "24h": 24 * 3600, "permanent": 0}
+var durationOrder = []string{"1h", "8h", "24h", "permanent"}
 
 func parseFor(s string) (uint64, error) {
 	v, ok := durations[s]
@@ -32,192 +36,556 @@ func parseFor(s string) (uint64, error) {
 }
 
 func forText(sec uint64) string {
-	for k, v := range durations {
-		if v == sec {
-			return k
+	switch sec {
+	case 0:
+		return "永久（直到撤回）"
+	case 3600:
+		return "1 小时"
+	case 8 * 3600:
+		return "8 小时"
+	case 24 * 3600:
+		return "24 小时"
+	}
+	return (time.Duration(sec) * time.Second).String()
+}
+
+// allowedDurations 给出在中央上限与申请时长之内可批准的选项（UX-06）。
+func allowedDurations(r *ipc.Row) (ok []string, note string) {
+	limit := r.Seconds // 0 = 永久
+	if r.HasRule && r.CapSeconds != 0 && (limit == 0 || r.CapSeconds < limit) {
+		limit = r.CapSeconds
+		note = "中央策略上限 " + forText(r.CapSeconds)
+	} else if r.Seconds != 0 {
+		note = "对方申请 " + forText(r.Seconds)
+	}
+	for _, k := range durationOrder {
+		if v := durations[k]; limit == 0 || (v != 0 && v <= limit) {
+			ok = append(ok, k)
 		}
 	}
-	return fmt.Sprintf("%ds", sec)
+	if note != "" && len(ok) < len(durationOrder) {
+		note = "更长的选项不可选：" + note
+	} else {
+		note = ""
+	}
+	return
 }
 
-var stateText = map[string]string{
-	grants.StDraft: "草稿", grants.StRequested: "已申请，等对端批准", grants.StAllowed: "已允许",
-	grants.StPending: "待本机处理", grants.StApproved: "已批准", grants.StDenied: "已拒绝",
-	grants.StWithdrawn: "已撤回", grants.StCancelled: "已取消", grants.StExpired: "已过期",
+var services = map[uint16]string{22: "SSH", 80: "HTTP", 443: "HTTPS", 3389: "远程桌面", 5432: "PostgreSQL", 3306: "MySQL", 6379: "Redis", 8080: "HTTP", 11434: "模型服务"}
+
+func target(proto string, port uint16) string {
+	s := fmt.Sprintf("%s %d", strings.ToUpper(proto), port)
+	if n, ok := services[port]; ok && proto == "tcp" {
+		return n + " · " + s
+	}
+	return s
 }
 
-// submit 提交一个本机操作并等 qiaod 的执行结果。
-func submit(dir, kind string, args map[string]any) (string, error) {
-	ctx := context.Background()
-	pidData, err := os.ReadFile(filepath.Join(dir, "qiaod.pid"))
-	if err != nil {
-		return "", errors.New("qiaod 没有运行：授权操作需要它来签名和执行")
+func nameOf(name, ip, id string) string {
+	switch {
+	case name != "" && ip != "":
+		return fmt.Sprintf("%s（%s）", name, ip)
+	case ip != "":
+		return ip
+	case name != "":
+		return name
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(pidData)))
-	if err != nil || pid <= 1 {
-		return "", errors.New("qiaod 的进程号文件不对")
-	}
-	book, err := grants.Open(ctx, filepath.Join(dir, "grants.db"), nil, time.Now)
-	if err != nil {
-		return "", fmt.Errorf("打不开授权库（需要 root）：%w", err)
-	}
-	defer book.Close()
-	enc, _ := json.Marshal(args)
-	id, err := book.AddIntent(ctx, kind, string(enc))
-	if err != nil {
-		return "", err
-	}
-	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
-		return "", fmt.Errorf("通知 qiaod 失败：%w", err)
-	}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		it, err := book.IntentResult(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		switch it.Status {
-		case "done":
-			return it.Result, nil
-		case "failed":
-			return "", errors.New(it.Result)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return "", errors.New("qiaod 在 15 秒内没有给出结果；操作仍在队列里，请用 qiaoctl rules 查看实际状态")
+	return id
 }
 
-func loadFresh(dir string) (*endpoint.Status, error) {
-	st, err := endpoint.LoadStatus(dir)
-	if err != nil {
-		return nil, fmt.Errorf("读不到 qiaod 的状态（服务未运行？）：%w", err)
-	}
-	if time.Since(time.Unix(st.UpdatedAt, 0)) > endpoint.StatusFreshFor {
-		return nil, errors.New("qiaod 的状态已超过 30 秒未更新：服务可能没有运行，此时本机不放行任何访问")
-	}
-	return st, nil
-}
-
-func until(r endpoint.GrantRow) string {
+// span 同时给出“剩余多久”和“到哪个时间”（本机时区，UX-06）。
+func span(r *ipc.Row, now time.Time) string {
 	switch {
 	case r.NotBefore == 0:
 		return "—"
 	case r.NotAfter == 0:
-		return "永久（仍受证书与中央状态截止约束）"
+		return "永久（直到撤回；仍受证书与中央状态截止约束）"
 	}
-	return time.Unix(r.NotAfter, 0).Format(time.RFC3339)
+	end := time.Unix(r.NotAfter, 0)
+	if !end.After(now) {
+		return "已于 " + end.Local().Format("2006-01-02 15:04:05 MST") + " 到期"
+	}
+	return fmt.Sprintf("剩余 %s（至 %s）", end.Sub(now).Round(time.Second), end.Local().Format("2006-01-02 15:04:05 MST"))
 }
 
-func printRows(title string, rows []endpoint.GrantRow, arrow string) {
-	fmt.Println(title)
+var serviceText = map[string]string{"open": "有服务应答", "refused": "对端主机拒绝连接（该端口没有服务在监听）", "timeout": "无响应（对端未放行、服务挂起或被对端防火墙丢弃）",
+	"no_path": "没有可用数据路径", "not_allowed": "本机此刻不放行，未检查", "unsupported": "这种协议不支持连接检查", "checking": "检查中"}
+
+var pathText = map[string]string{"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径"}
+
+// card 打印授权卡片（UX-02）：批准前核对用，CLI 与托盘显示同一组字段。
+func card(st *ipc.Status, r *ipc.Row) {
+	now := time.Now()
+	me := nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID)
+	peer := nameOf(r.PeerName, r.PeerIP, r.Peer)
+	if r.Direction == "in" {
+		fmt.Printf("%s 申请访问本机 %s 的 %s，申请 %s\n", peer, me, target(r.Proto, r.Port), forText(r.Seconds))
+		fmt.Printf("  方向　　　　入口（对方访问本机）\n  来源设备　　%s　编号 %s\n  来源身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
+	} else {
+		fmt.Printf("本机 %s 申请访问 %s 的 %s，申请 %s\n", me, peer, target(r.Proto, r.Port), forText(r.Seconds))
+		fmt.Printf("  方向　　　　出口（本机访问对方）\n  目的设备　　%s　编号 %s\n  目的身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
+	}
+	fmt.Printf("  申请编号　　%s　修订 %d\n", r.RequestID, r.Revision)
+	if r.Digest != "" {
+		fmt.Printf("  申请摘要　　%s\n", r.Digest)
+	}
+	switch {
+	case !r.HasRule:
+		fmt.Println("  中央策略　　没有覆盖这次访问的规则（不会放行）")
+	case r.CapSeconds == 0:
+		fmt.Printf("  中央策略　　规则 %s，不限时长\n", dash(r.RuleID))
+	default:
+		fmt.Printf("  中央策略　　规则 %s，上限 %s\n", dash(r.RuleID), forText(r.CapSeconds))
+	}
+	fmt.Printf("  阶段　　　　%s\n", r.StageText)
+	if r.NotBefore != 0 {
+		fmt.Printf("  有效期　　　%s\n", span(r, now))
+	}
+	if r.Effective {
+		fmt.Println("  本机此刻　　放行")
+	} else {
+		fmt.Printf("  本机此刻　　不放行：%s\n", dash(r.Reason))
+	}
+	if r.Stage == ipc.StageWaitMe && r.Expires != 0 {
+		fmt.Printf("  待处理截止　%s\n", time.Unix(r.Expires, 0).Local().Format("2006-01-02 15:04:05 MST"))
+	}
+	for _, p := range st.Peers {
+		if p.DeviceID == r.Peer {
+			fmt.Printf("  数据路径　　%s（本机观察，自 %s）\n", pathText[p.Path], time.Unix(p.Since, 0).Local().Format("15:04:05"))
+		}
+	}
+	if r.Service != nil {
+		fmt.Printf("  服务连通　　%s（本机检查于 %s；授权有效不代表服务在运行）\n", serviceText[r.Service.State], time.Unix(r.Service.At, 0).Local().Format("15:04:05"))
+	}
+	fmt.Printf("  最近更新　　%s\n", time.Unix(r.Updated, 0).Local().Format("2006-01-02 15:04:05 MST"))
+}
+
+func match(filter string, r *ipc.Row) bool {
+	switch filter {
+	case "", "all":
+		return true
+	case "pending":
+		return r.Stage == ipc.StageWaitMe || r.Stage == ipc.StageWaitPeer || r.Stage == ipc.StageQueued || r.Stage == ipc.StageDraft || r.Stage == ipc.StageApplyFailed
+	case "allowed":
+		return r.Stage == ipc.StageAllowed || r.Stage == ipc.StageSuspended || r.Stage == ipc.StageWaitNotify
+	case "ended":
+		return r.Stage == ipc.StageEnded
+	}
+	return false
+}
+
+func filterRows(rows []ipc.Row, filter string) ([]ipc.Row, error) {
+	switch filter {
+	case "", "all", "pending", "allowed", "ended":
+	default:
+		return nil, usageErr("--filter 须为 all、pending、allowed 或 ended")
+	}
+	out := []ipc.Row{}
+	for i := range rows {
+		if match(filter, &rows[i]) {
+			out = append(out, rows[i])
+		}
+	}
+	return out, nil
+}
+
+func printRows(title string, rows []ipc.Row, arrow string, pending int) {
+	fmt.Printf("%s（待处理 %d）\n", title, pending)
 	if len(rows) == 0 {
 		fmt.Println("  （无）")
 	}
-	for _, r := range rows {
-		mark := "✗"
-		if r.Effective {
-			mark = "✓"
+	now := time.Now()
+	for i := range rows {
+		r := &rows[i]
+		fmt.Printf("  %s  %s %s  %s  指纹 %s  %s", r.RequestID, arrow, nameOf(r.PeerName, r.PeerIP, r.Peer), target(r.Proto, r.Port), dash(core.ShortFingerprint(r.PeerFingerprint)), r.StageText)
+		if r.NotBefore != 0 && r.Stage != ipc.StageEnded {
+			fmt.Printf("  %s", span(r, now))
+		} else if r.Stage != ipc.StageEnded {
+			fmt.Printf("  申请 %s", forText(r.Seconds))
 		}
-		fmt.Printf("  %s %s  %s %s %s/%d  %s  申请时长 %s  截止 %s", mark, r.RequestID, arrow, dashStr(r.PeerName, r.Peer), r.Proto, r.Port, stateText[r.State], forText(r.Seconds), until(r))
-		if !r.Effective && r.Reason != "" {
+		if !r.Effective && r.Reason != "" && r.Stage != ipc.StageEnded {
 			fmt.Printf("  ← %s", r.Reason)
+		}
+		if r.Service != nil {
+			fmt.Printf("  〔服务：%s〕", serviceText[r.Service.State])
 		}
 		fmt.Println()
 	}
 }
 
-func dashStr(a, b string) string {
-	if a == "" {
-		return b
+type usageError struct{ msg string }
+
+func (e usageError) Error() string { return e.msg }
+func usageErr(s string) error      { return usageError{s} }
+
+// exitFor 把错误归到稳定的退出码上（OPS-02）。
+func exitFor(err error) int {
+	var u usageError
+	if errors.As(err, &u) {
+		return cli.ExitUsage
 	}
-	return a
+	var e *ipc.Error
+	if errors.As(err, &e) {
+		switch e.Code {
+		case ipc.CodeForbidden:
+			return cli.ExitForbidden
+		case ipc.CodeConflict:
+			return cli.ExitStale
+		case ipc.CodeUnavailable:
+			return cli.ExitUnavailable
+		case ipc.CodeBadRequest:
+			return cli.ExitUsage
+		}
+	}
+	return cli.ExitFailed
 }
 
-func grantCmd(cmd string, fs *flag.FlagSet, dir *string, asJSON *bool) error {
+func findRow(rows []ipc.Row, id string) *ipc.Row {
+	for i := range rows {
+		if rows[i].RequestID == id {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+// isTTY 报告 f 是否是终端。/dev/null 之类的字符设备不算：要能真的向人提问。
+func isTTY(f *os.File) bool {
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	return err == nil
+}
+
+// parseExpect 解析 --expect “修订:摘要”。摘要可以只给前 16 位以上，由本命令对照当前申请补全。
+func parseExpect(s string, r *ipc.Row) error {
+	rev, dig, ok := strings.Cut(s, ":")
+	n, err := strconv.ParseUint(rev, 10, 64)
+	if !ok || err != nil || len(dig) < 16 {
+		return usageErr("--expect 须为“修订号:申请摘要”（摘要至少前 16 位），取自 qiaoctl show 或 in --json")
+	}
+	if n != r.Revision || !strings.HasPrefix(r.Digest, strings.ToLower(dig)) {
+		return ipc.Errf(ipc.CodeConflict, "这条申请与 --expect 给出的修订或摘要不符（当前修订 %d）：请重新查看后再操作", r.Revision)
+	}
+	return nil
+}
+
+type approval struct {
+	Peer  string `json:"peer"` // 来源设备编号
+	Proto string `json:"proto"`
+	Port  uint16 `json:"port"`
+	For   string `json:"for"`
+}
+
+// loadApprovals 读取事先批准的精确范围（OPS-02）。文件须只有属主可写，且属主是 root 或当前账户。
+func loadApprovals(path string) ([]approval, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%s 可被属主以外的账户改写：请先 chmod go-w", path)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != os.Geteuid() {
+		return nil, fmt.Errorf("%s 的属主既不是 root 也不是当前账户", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var list []approval
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&list); err != nil {
+		return nil, fmt.Errorf("%s 格式不对：须为 [{\"peer\":设备编号,\"proto\":\"tcp\",\"port\":22,\"for\":\"8h\"}]", path)
+	}
+	for _, a := range list {
+		if _, err := parseFor(a.For); err != nil || a.Peer == "" || a.Port == 0 || (a.Proto != "tcp" && a.Proto != "udp") {
+			return nil, fmt.Errorf("%s 里有不完整的条目：每条须写明 peer（设备编号）、proto、port、for，不支持通配", path)
+		}
+	}
+	return list, nil
+}
+
+func eventText(e grants.Event) string {
+	kind := map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
+		grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试"}[e.Kind]
+	s := fmt.Sprintf("%s  [%s] %s", time.Unix(e.Created, 0).Local().Format("01-02 15:04:05"), kind, e.Detail)
+	if e.Subject != "" {
+		s += "（" + e.Subject + "）"
+	}
+	if e.Count > 1 {
+		s += fmt.Sprintf("　×%d", e.Count)
+	}
+	if e.Resolved != 0 {
+		s += "　已恢复于 " + time.Unix(e.Resolved, 0).Local().Format("15:04:05")
+	}
+	return s
+}
+
+func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool) error {
+	ctx := context.Background()
 	id := fs.String("id", "", "申请编号")
 	dur := fs.String("for", "", "时长：1h、8h、24h 或 permanent")
 	proto := fs.String("proto", "tcp", "tcp 或 udp")
 	port := fs.Int("port", 0, "端口")
-	var to, subm, edit, cancel, direction, peer *string
-	var draft *bool
+	nonInteractive := fs.Bool("non-interactive", false, "不提问；批准须同时给 --expect")
+	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile *string
+	var draft, yes, del, follow *bool
 	switch cmd {
-	case "request":
-		to = fs.String("to", "", "目的设备编号或组网地址")
+	case "request", "out":
+		to = fs.String("to", "", "目的设备的编号、组网地址或名称")
 		draft = fs.Bool("draft", false, "只建草稿，不发出")
 		subm = fs.String("submit", "", "提交这条草稿")
 		edit = fs.String("edit", "", "修改这条申请（已发出的会作为新修订重新提交，原批准作废）")
 		cancel = fs.String("cancel", "", "取消这条申请")
+		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
+	case "inbox", "in":
+		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
+	case "approve":
+		expect = fs.String("expect", "", "所见申请的“修订号:摘要”；非交互批准必须给")
+		yes = fs.Bool("yes", false, "已核对卡片，不再提问（仍须 --expect）")
+		fromFile = fs.String("from-file", "", "从权限受限的文件导入事先批准的精确范围")
+	case "deny", "withdraw":
+		expect = fs.String("expect", "", "所见申请的“修订号:摘要”（可选；给了就必须相符）")
+		del = fs.Bool("delete", false, "同时从列表里删除")
+	case "delete":
+		direction = fs.String("direction", "", "in 或 out")
 	case "simulate":
 		direction = fs.String("direction", "out", "out：本机访问对端；in：对端访问本机")
-		peer = fs.String("peer", "", "对端设备编号或组网地址")
+		peer = fs.String("peer", "", "对端设备编号、组网地址或名称")
+	case "events":
+		follow = fs.Bool("follow", false, "持续等待新事件")
 	}
 	fs.Parse(os.Args[2:])
 	seconds := uint64(grants.DefaultSeconds)
 	if *dur != "" {
 		var err error
 		if seconds, err = parseFor(*dur); err != nil {
-			return err
+			return usageErr(err.Error())
 		}
 	}
-	done := func(res string, err error) error {
+	c := cl()
+	done := func(res *ipc.OpResult, err error) error {
 		if err != nil {
 			return err
 		}
 		if *asJSON {
-			json.NewEncoder(os.Stdout).Encode(map[string]string{"request_id": res})
+			json.NewEncoder(os.Stdout).Encode(res)
 		} else {
-			fmt.Printf("已完成：%s\n", res)
+			fmt.Printf("已完成：%s\n", res.RequestID)
+		}
+		return nil
+	}
+	need := func() error {
+		if *id == "" {
+			return usageErr("需要 --id")
 		}
 		return nil
 	}
 	switch cmd {
-	case "request":
+	case "request", "out":
 		switch {
 		case *subm != "":
-			return done(submit(*dir, "submit", map[string]any{"id": *subm}))
+			return done(c.Do(ctx, ipc.Op{Kind: ipc.OpSubmit, ID: *subm}))
 		case *cancel != "":
-			return done(submit(*dir, "cancel", map[string]any{"id": *cancel}))
+			return done(c.Do(ctx, ipc.Op{Kind: ipc.OpCancel, ID: *cancel}))
 		case *edit != "":
-			return done(submit(*dir, "edit", map[string]any{"id": *edit, "proto": *proto, "port": *port, "seconds": seconds}))
+			return done(c.Do(ctx, ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: *proto, Port: *port, Seconds: seconds}))
 		case *to != "":
-			kind := "request"
+			kind := ipc.OpRequest
 			if *draft {
-				kind = "draft"
+				kind = ipc.OpDraft
 			}
-			return done(submit(*dir, kind, map[string]any{"peer": *to, "proto": *proto, "port": *port, "seconds": seconds}))
+			return done(c.Do(ctx, ipc.Op{Kind: kind, Peer: *to, Proto: *proto, Port: *port, Seconds: seconds}))
 		}
-		st, err := loadFresh(*dir)
+		st, err := c.Status(ctx)
+		if err != nil {
+			return err
+		}
+		rows, err := filterRows(st.Outbound, *filter)
 		if err != nil {
 			return err
 		}
 		if *asJSON {
-			return json.NewEncoder(os.Stdout).Encode(st.Outbound)
+			return json.NewEncoder(os.Stdout).Encode(rows)
 		}
-		printRows("出口（本机访问别人）：", st.Outbound, "→")
-	case "inbox":
-		st, err := loadFresh(*dir)
+		printRows("出口策略 · 我可访问谁", rows, "→", st.PendingOut)
+	case "inbox", "in":
+		st, err := c.Status(ctx)
+		if err != nil {
+			return err
+		}
+		rows, err := filterRows(st.Inbound, *filter)
 		if err != nil {
 			return err
 		}
 		if *asJSON {
-			return json.NewEncoder(os.Stdout).Encode(st.Inbound)
+			return json.NewEncoder(os.Stdout).Encode(rows)
 		}
-		printRows("入口（别人访问本机）：", st.Inbound, "←")
+		printRows("入口策略 · 谁可访问我", rows, "←", st.PendingIn)
+	case "show":
+		if err := need(); err != nil {
+			return err
+		}
+		st, err := c.Status(ctx)
+		if err != nil {
+			return err
+		}
+		r := findRow(st.Inbound, *id)
+		if r == nil {
+			r = findRow(st.Outbound, *id)
+		}
+		if r == nil {
+			return ipc.Errf(ipc.CodeNotFound, "没有这条记录：%s", *id)
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(r)
+		}
+		card(st, r)
 	case "approve":
-		if *id == "" {
-			return errors.New("需要 --id")
+		st, err := c.Status(ctx)
+		if err != nil {
+			return err
+		}
+		if *fromFile != "" {
+			list, err := loadApprovals(*fromFile)
+			if err != nil {
+				return err
+			}
+			n := 0
+			for i := range st.Inbound {
+				r := &st.Inbound[i]
+				if r.Stage != ipc.StageWaitMe {
+					continue
+				}
+				for _, a := range list {
+					if a.Peer != r.Peer || a.Proto != r.Proto || a.Port != r.Port {
+						continue
+					}
+					if _, err := c.Do(ctx, ipc.Op{Kind: ipc.OpApprove, ID: r.RequestID, Seconds: durations[a.For], ExpectRevision: r.Revision, ExpectDigest: r.Digest}); err != nil {
+						return fmt.Errorf("批准 %s 失败：%w", r.RequestID, err)
+					}
+					n++
+					if !*asJSON {
+						fmt.Printf("已批准：%s　%s → 本机 %s，%s\n", r.RequestID, nameOf(r.PeerName, r.PeerIP, r.Peer), target(r.Proto, r.Port), forText(durations[a.For]))
+					}
+					break
+				}
+			}
+			if *asJSON {
+				return json.NewEncoder(os.Stdout).Encode(map[string]int{"approved": n})
+			}
+			fmt.Printf("共批准 %d 条；文件里没有列出的申请未动。\n", n)
+			return nil
+		}
+		if err := need(); err != nil {
+			return err
+		}
+		r := findRow(st.Inbound, *id)
+		if r == nil {
+			return ipc.Errf(ipc.CodeNotFound, "入口里没有这条申请：%s", *id)
 		}
 		if *dur == "" {
 			seconds = 3600 // 批准默认取最短的一档；要更长须明确选择
 		}
-		return done(submit(*dir, "approve", map[string]any{"id": *id, "seconds": seconds}))
-	case "deny", "withdraw":
-		if *id == "" {
-			return errors.New("需要 --id")
+		interactive := !*nonInteractive && !*yes && *expect == "" && isTTY(os.Stdin)
+		switch {
+		case *expect != "":
+			if err := parseExpect(*expect, r); err != nil {
+				return err
+			}
+		case !interactive:
+			return usageErr("非交互批准须给 --expect 修订号:摘要（取自 qiaoctl show --id " + *id + "），以确认批准的就是你核对过的那一份")
 		}
-		return done(submit(*dir, cmd, map[string]any{"id": *id}))
+		if interactive {
+			card(st, r)
+			opts, note := allowedDurations(r)
+			fmt.Printf("  可批准时长　%s", strings.Join(opts, "、"))
+			if note != "" {
+				fmt.Printf("（%s）", note)
+			}
+			fmt.Printf("\n将批准 %s。核对来源名称、地址与指纹无误后输入 yes：", forText(seconds))
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if strings.TrimSpace(line) != "yes" {
+				return errors.New("未批准")
+			}
+		}
+		return done(c.Do(ctx, ipc.Op{Kind: ipc.OpApprove, ID: *id, Seconds: seconds, ExpectRevision: r.Revision, ExpectDigest: r.Digest}))
+	case "deny", "withdraw":
+		if err := need(); err != nil {
+			return err
+		}
+		op := ipc.Op{Kind: cmd, ID: *id}
+		if *expect != "" {
+			st, err := c.Status(ctx)
+			if err != nil {
+				return err
+			}
+			r := findRow(st.Inbound, *id)
+			if r == nil {
+				return ipc.Errf(ipc.CodeNotFound, "入口里没有这条申请：%s", *id)
+			}
+			if err := parseExpect(*expect, r); err != nil {
+				return err
+			}
+			op.ExpectRevision, op.ExpectDigest = r.Revision, r.Digest
+		}
+		res, err := c.Do(ctx, op)
+		if err == nil && *del {
+			_, err = c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: "in"})
+		}
+		return done(res, err)
+	case "delete":
+		if err := need(); err != nil {
+			return err
+		}
+		return done(c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: *direction}))
+	case "check":
+		if err := need(); err != nil {
+			return err
+		}
+		res, err := c.Check(ctx, *id)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			json.NewEncoder(os.Stdout).Encode(res)
+		} else {
+			fmt.Printf("服务连通：%s（本机检查于 %s）。这只说明服务此刻是否应答，不改变授权。\n", serviceText[res.State], time.Unix(res.At, 0).Local().Format("15:04:05"))
+		}
+		if res.State != "open" {
+			os.Exit(cli.ExitFailed)
+		}
+	case "events":
+		var after int64
+		for first := true; ; first = false {
+			wait := 30 * time.Second
+			if first {
+				wait = 0
+			}
+			evs, err := c.Events(ctx, after, wait)
+			if err != nil {
+				return err
+			}
+			if *asJSON && !*follow {
+				return json.NewEncoder(os.Stdout).Encode(evs)
+			}
+			for _, e := range evs {
+				after = max(after, e.Seq)
+				if *asJSON {
+					json.NewEncoder(os.Stdout).Encode(e)
+				} else {
+					fmt.Println(eventText(e))
+				}
+			}
+			if !*follow {
+				if len(evs) == 0 {
+					fmt.Println("没有事件。")
+				}
+				return nil
+			}
+		}
 	case "rules":
-		st, err := loadFresh(*dir)
+		st, err := c.Status(ctx)
 		if err != nil {
 			return err
 		}
@@ -229,17 +597,17 @@ func grantCmd(cmd string, fs *flag.FlagSet, dir *string, asJSON *bool) error {
 		if st.ProofValidUntil == 0 || st.ProofProblem != "" {
 			fmt.Printf("中央状态证明不可用（%s）：业务访问全部暂停。\n", st.ProofProblem)
 		} else {
-			fmt.Printf("中央状态证明有效至 %s。\n", time.Unix(st.ProofValidUntil, 0).Format(time.RFC3339))
+			fmt.Printf("中央状态证明有效至 %s。\n", time.Unix(st.ProofValidUntil, 0).Local().Format("2006-01-02 15:04:05 MST"))
 		}
 		if st.Unfinished != "" {
 			fmt.Printf("未完成：%s（相关范围保持阻断）\n", st.Unfinished)
 		}
-		printRows("出口（本机访问别人）：", st.Outbound, "→")
-		printRows("入口（别人访问本机）：", st.Inbound, "←")
-		fmt.Println("✓ 表示此刻放行。只显示与本机有关的规则；实际能否连通还取决于对端一侧。")
+		printRows("出口策略 · 我可访问谁", st.Outbound, "→", st.PendingOut)
+		printRows("入口策略 · 谁可访问我", st.Inbound, "←", st.PendingIn)
+		fmt.Println("“✓ 已允许”表示本机此刻放行。只显示与本机有关的规则；服务是否在运行另见 qiaoctl check。")
 	case "simulate":
-		// 与真实判定用的是同一份结果：qiaod 对每一行调用同一个判定函数并写进状态文件（X05）。
-		st, err := loadFresh(*dir)
+		// 与真实判定用的是同一份结果：qiaod 对每一行调用同一个判定函数（X05）。
+		st, err := c.Status(ctx)
 		if err != nil {
 			return err
 		}
@@ -247,12 +615,12 @@ func grantCmd(cmd string, fs *flag.FlagSet, dir *string, asJSON *bool) error {
 		if *direction == "in" {
 			rows = st.Inbound
 		} else if *direction != "out" {
-			return errors.New("--direction 须为 out 或 in")
+			return usageErr("--direction 须为 out 或 in")
 		}
 		res := map[string]any{"allowed": false, "reason": "没有对应的申请记录（先由来源端 qiaoctl request）"}
 		for _, r := range rows {
-			if (r.Peer == *peer || r.PeerName == *peer) && r.Proto == *proto && int(r.Port) == *port {
-				res = map[string]any{"allowed": r.Effective, "reason": r.Reason, "request_id": r.RequestID, "state": r.State}
+			if (r.Peer == *peer || r.PeerIP == *peer || (r.PeerName != "" && r.PeerName == *peer)) && r.Proto == *proto && int(r.Port) == *port {
+				res = map[string]any{"allowed": r.Effective, "reason": r.Reason, "request_id": r.RequestID, "state": r.State, "stage": r.Stage}
 				if r.Effective {
 					break
 				}
@@ -266,7 +634,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, dir *string, asJSON *bool) error {
 			fmt.Printf("不放行：%s\n", res["reason"])
 		}
 		if res["allowed"] != true {
-			os.Exit(1)
+			os.Exit(cli.ExitFailed)
 		}
 	}
 	return nil

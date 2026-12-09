@@ -1,7 +1,7 @@
 // qiaod：端点系统服务（CL-01、CL-02、GW-02、NET-01）。
 //
 // 启动顺序固定：验证身份 → 装出站保护并读回 → 建隧道接口、配上本机组网地址 → 起隧道数据面
-// → 打开授权库、在隧道接口上监听对端控制端口 → 周期性向网关同步中央状态、按六项判定换算规则（loop.go）。
+// → 打开授权库、在隧道接口上监听对端控制端口、建立本机受限接口（Unix 套接字）→ 周期性向网关同步中央状态、按六项判定换算规则（loop.go）。
 // 启动时数据面一条业务规则都没有：每条授权都要重新验证后才开放（POL-04）。数据路径由数据面自动选择：直连优先，直连不通时经自有网关
 // 中继，直连恢复后自动切回；没有手动开关。
 //
@@ -27,6 +27,7 @@ import (
 	"github.com/mumusds/qiao/internal/endpoint"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/hostnet"
+	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/peerctl"
 	"github.com/mumusds/qiao/internal/preflight"
@@ -41,6 +42,8 @@ type options struct {
 	mtu                          int
 	syncEvery, probeEvery        time.Duration
 	controlPort                  int
+	socket, readGroup, opGroup   string
+	checkEvery, alertAfter       time.Duration
 }
 
 func main() {
@@ -58,7 +61,13 @@ func main() {
 	fs.DurationVar(&o.syncEvery, "sync-interval", 15*time.Second, "向网关同步策略的间隔")
 	fs.DurationVar(&o.probeEvery, "probe-interval", 5*time.Second, "检查各对端数据路径的间隔")
 	fs.IntVar(&o.controlPort, "control-port", peerctl.DefaultPort, "组网地址上保留给对端控制消息（申请、决定、回执）的 TCP 端口；全网须一致")
+	fs.StringVar(&o.socket, "socket", "", "本机接口的 Unix 套接字路径（默认 "+ipc.DefaultSocket+"；--dir 非默认时为目录内的 qiaod.sock）")
+	fs.StringVar(&o.readGroup, "read-group", ipc.DefaultReadGroup, "可经本机接口查看状态的 OS 组")
+	fs.StringVar(&o.opGroup, "operator-group", ipc.DefaultOperatorGroup, "可经本机接口申请、批准、撤回的 OS 组（root 始终可以）")
+	fs.DurationVar(&o.checkEvery, "check-interval", 10*time.Second, "同一条授权两次连接检查的最小间隔（UX-04：限频）")
+	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件（OPS-04）")
 	fs.Parse(os.Args[1:])
+	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if err := run(o); err != nil {
 		cli.Die(program, cli.ExitFailed, err)
 	}
@@ -140,12 +149,6 @@ func run(o options) error {
 	defer tn.Stop()
 	log.Info("端点已就绪", "device", en.Binding.DeviceID, "name", en.State.Name, "addr", ip.String(), "overlay", overlay.String(), "tun", o.tun)
 
-	pidFile := filepath.Join(o.dir, "qiaod.pid")
-	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644); err != nil {
-		log.Warn("写进程号文件失败", "error", err)
-	}
-	defer os.Remove(pidFile)
-
 	book, err := grants.Open(ctx, filepath.Join(o.dir, "grants.db"), authKey, time.Now)
 	if err != nil {
 		return err
@@ -156,8 +159,22 @@ func run(o options) error {
 		return fmt.Errorf("监听对端控制端口失败：%w", err)
 	}
 	d := &daemon{o: o, log: log, en: en, auth: authKey, gw: gw, tn: tn, book: book, self: ip,
-		st:    &endpoint.Status{Gateway: "unreachable", Peers: []endpoint.PeerStatus{}},
-		since: map[string]endpoint.PeerStatus{}, msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
+		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
+		since: map[string]ipc.Peer{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
+		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
+	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。
+	os.Remove(filepath.Join(o.dir, "status.json")) // M1-C 及更早版本留下的全员可读状态文件
+	sock, err := hostnet.ListenUnix(o.socket)
+	if err != nil {
+		return fmt.Errorf("建立本机接口失败：%w", err)
+	}
+	defer os.Remove(o.socket)
+	local := &ipc.Server{Backend: d, Log: log, Auth: &ipc.Authorizer{ReadGroup: o.readGroup, OperatorGroup: o.opGroup, SelfUID: uint32(os.Geteuid())}}
+	go func() {
+		if err := local.Serve(ctx, sock); err != nil && ctx.Err() == nil {
+			log.Error("本机接口停止服务", "error", err)
+		}
+	}()
 	go func() {
 		if err := peerctl.Serve(ctx, ln, d.onPeerConn); err != nil && ctx.Err() == nil {
 			log.Error("对端控制端口停止服务", "error", err)

@@ -1,0 +1,232 @@
+package ipc
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/mumusds/qiao/internal/grants"
+)
+
+// DefaultSocket 是本机接口套接字的默认路径（docs/dev/03）。
+const DefaultSocket = "/run/qiao/qiaod.sock"
+
+// SocketFor 给出状态目录对应的套接字路径：默认目录用系统路径；其他目录（测试、实验网里
+// 同一台机器上的多个实例）用目录内的路径。显式给了 flag 时以它为准。
+func SocketFor(dir, defaultDir, flag string) string {
+	if flag != "" {
+		return flag
+	}
+	if dir == defaultDir {
+		return DefaultSocket
+	}
+	return dir + "/qiaod.sock"
+}
+
+// 状态的来源（UX-04：在线、许可、路径、服务连通性各自注明来源和时间）。
+const (
+	SourceLocal   = "local"   // 本机观察
+	SourceGateway = "gateway" // 网关上报：只是提示，网关可以伪造，不参与任何授权判定
+	SourcePeer    = "peer"    // 对端签名的对象
+)
+
+// Self 是本机身份。
+type Self struct {
+	DeviceID        string `json:"device_id"`
+	Name            string `json:"name"`
+	IP              string `json:"ip"`
+	Fingerprint     string `json:"fingerprint"`      // 身份（授权公钥）指纹，不随续证变化
+	CertFingerprint string `json:"cert_fingerprint"` // 当前隧道证书指纹，随续证变化
+}
+
+// Peer 是一台对端及到它的数据路径。不含对端的真实地址。
+type Peer struct {
+	DeviceID        string `json:"device_id"`
+	Name            string `json:"name,omitempty"` // 已验签的显示名；没有时界面显示组网地址
+	IP              string `json:"ip"`
+	Fingerprint     string `json:"fingerprint"`
+	CertFingerprint string `json:"cert_fingerprint,omitempty"`
+	// Related：与本机之间有中央规则（可以申请访问）。为假的只是成员目录里的条目。
+	Related bool `json:"related"`
+	// Path：direct 直连；relay 经自有网关中继；none 没有可用数据路径。来源是本机观察。
+	Path  string `json:"path,omitempty"`
+	Since int64  `json:"since,omitempty"`
+	// Online：网关上报的在线状态（online / stale / unknown）及其时间；没有资料时为 unknown。
+	Online   string `json:"online,omitempty"`
+	OnlineAt int64  `json:"online_at,omitempty"`
+}
+
+// 一行所处的阶段（UX-03）。许可、等待谁、执行失败分别表达，不合并成一个“状态”。
+const (
+	StageDraft       = "draft"        // 草稿，尚未发出
+	StageQueued      = "queued"       // 已申请，尚未送达对端（对端不在线或路径不通，排队重送）
+	StageWaitPeer    = "wait_peer"    // 已送达，待对端批准
+	StageWaitMe      = "wait_me"      // 待本机处理
+	StageApplyFailed = "apply_failed" // 本机已同意，规则未能生效：未签回执，来源端不会显示已允许
+	StageWaitNotify  = "wait_notify"  // 本机已生效，回执或通知尚未送达对端
+	StageAllowed     = "allowed"      // 已允许且此刻放行
+	StageSuspended   = "suspended"    // 已允许，但此刻不放行（原因见 reason：证明过期、待与对端核对等）
+	StageEnded       = "ended"        // 已拒绝 / 已取消 / 已撤回 / 已过期
+)
+
+// Service 是对已授权目标做的一次连接检查的结果。端口获得授权不等于服务正在监听（UX-04）。
+type Service struct {
+	// State：open 有服务应答；refused 对端主机拒绝（没有服务在监听）；timeout 无响应；
+	// no_path 没有可用数据路径；not_allowed 此刻不放行，未检查；unsupported 不支持检查（UDP）。
+	State string `json:"state"`
+	At    int64  `json:"at"`
+}
+
+// Row 是两栏里的一行：授权库里的记录加上本机此刻的真实判定与显示所需的对端资料。
+type Row struct {
+	grants.Row
+	Direction       string `json:"direction"` // in：别人访问本机；out：本机访问别人
+	PeerName        string `json:"peer_name,omitempty"`
+	PeerIP          string `json:"peer_ip"`
+	PeerFingerprint string `json:"peer_fingerprint,omitempty"`
+	Effective       bool   `json:"effective"`        // 本机此刻是否放行
+	Reason          string `json:"reason,omitempty"` // 不放行的理由
+	Stage           string `json:"stage"`
+	StageText       string `json:"stage_text"` // 同一段文字供 CLI、托盘共用
+	// CapSeconds 是中央策略对这条访问的上限；HasRule 为假表示中央没有覆盖它的规则。0 = 允许永久。
+	CapSeconds uint64   `json:"cap_seconds"`
+	HasRule    bool     `json:"has_rule"`
+	Service    *Service `json:"service,omitempty"`
+}
+
+// Status 是本机服务的运行状态。CLI、托盘使用同一份字段。不含秘密，不含真实地址。
+type Status struct {
+	UpdatedAt     int64  `json:"updated_at"`
+	Self          Self   `json:"self"`
+	Gateway       string `json:"gateway"` // connected / unreachable：到网关隧道（发现与中继）的会话，本机观察
+	PolicyVersion uint64 `json:"policy_version"`
+	LastSyncOK    int64  `json:"last_sync_ok"`
+	LastSyncError string `json:"last_sync_error,omitempty"`
+	Peers         []Peer `json:"peers"`
+	// 状态证明：截止时间（0 = 没有可用证明，业务全部拒绝）、提交序号、不可用的原因。
+	ProofValidUntil int64  `json:"proof_valid_until"`
+	ProofSequence   uint64 `json:"proof_sequence"`
+	ProofProblem    string `json:"proof_problem,omitempty"`
+	Outbound        []Row  `json:"outbound"`
+	Inbound         []Row  `json:"inbound"`
+	// 待办数：入口待本机处理的、出口仍在等对端的。
+	PendingIn  int `json:"pending_in"`
+	PendingOut int `json:"pending_out"`
+	// Unfinished 非空：最近一次下发规则失败，相关范围保持阻断（POL-04）。
+	Unfinished string `json:"unfinished,omitempty"`
+	EventSeq   int64  `json:"event_seq"` // 最新事件序号
+	// 闸门丢弃计数：发往未获准地址的出站包、源地址不是本机的出站包、来自未获准来源的入站包。
+	DropOutDst uint64 `json:"drop_out_dst"`
+	DropOutSrc uint64 `json:"drop_out_src"`
+	DropInSrc  uint64 `json:"drop_in_src"`
+	// Caller 是服务端按内核凭据认定的调用者角色：read 或 operate。
+	Caller string `json:"caller"`
+}
+
+// 操作种类。
+const (
+	OpRequest  = "request"  // 出口：新建并发出申请
+	OpDraft    = "draft"    // 出口：只建草稿
+	OpSubmit   = "submit"   // 出口：发出草稿
+	OpEdit     = "edit"     // 出口：修改（已发出的成为新修订，原批准作废）
+	OpCancel   = "cancel"   // 出口：取消
+	OpApprove  = "approve"  // 入口：批准
+	OpDeny     = "deny"     // 入口：拒绝待处理的申请
+	OpWithdraw = "withdraw" // 入口：立即阻断已批准的访问
+	OpDelete   = "delete"   // 从列表删除已结束的行
+)
+
+// Op 是一次本机操作。
+type Op struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id,omitempty"`
+	Direction string `json:"direction,omitempty"` // delete 用：in / out
+	Peer      string `json:"peer,omitempty"`      // 设备编号、组网地址或显示名
+	Proto     string `json:"proto,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	Seconds   uint64 `json:"seconds"`
+	// 批准必须带：操作者所见申请的修订号与摘要。拒绝与撤回可以不带（收紧不应被拦住）；带了就必须相符。
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectDigest   string `json:"expect_digest,omitempty"`
+}
+
+// OpResult 是操作结果。
+type OpResult struct {
+	RequestID string `json:"request_id"`
+}
+
+// 错误码。CLI 的退出码与之一一对应。
+const (
+	CodeBadRequest  = "bad_request"
+	CodeForbidden   = "forbidden" // 调用者的 OS 账户无此权限
+	CodeNotFound    = "not_found"
+	CodeConflict    = "conflict"    // 申请已变化或状态不允许：重新查看后再操作
+	CodeFailed      = "failed"      // 已受理但未能完成（例如规则未生效）
+	CodeUnavailable = "unavailable" // 服务未运行或繁忙
+)
+
+// Error 是接口返回的错误。
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Errf 构造一个带错误码的错误。
+func Errf(code, format string, a ...any) *Error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+// AsError 把后端返回的错误归到错误码上。
+func AsError(err error) *Error {
+	var e *Error
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &e):
+		return e
+	case errors.Is(err, grants.ErrNotFound):
+		return &Error{CodeNotFound, err.Error()}
+	case errors.Is(err, grants.ErrBadRequest), errors.Is(err, grants.ErrDuration), errors.Is(err, grants.ErrNoPeer), errors.Is(err, grants.ErrNoRule):
+		return &Error{CodeBadRequest, err.Error()}
+	case errors.Is(err, grants.ErrState), errors.Is(err, grants.ErrStale), errors.Is(err, grants.ErrMismatch):
+		return &Error{CodeConflict, err.Error()}
+	}
+	return &Error{CodeFailed, err.Error()}
+}
+
+var stageText = map[string]string{
+	StageDraft: "草稿", StageQueued: "已申请 · 待送达对端", StageWaitPeer: "已送达 · 待对端批准", StageWaitMe: "待本机处理",
+	StageApplyFailed: "已同意 · 待生效（本机执行未完成）", StageWaitNotify: "已生效 · 待通知对端", StageAllowed: "✓ 已允许",
+	StageSuspended: "已允许 · 当前不放行",
+}
+
+var endedText = map[string]string{grants.StDenied: "已拒绝", grants.StWithdrawn: "已撤回", grants.StCancelled: "已取消", grants.StExpired: "已过期"}
+
+// Classify 由一行的记录状态、本机判定与是否仍在待发队列，得出它所处的阶段与显示文字。
+// 绿勾（StageAllowed）只在“记录为已允许/已批准且已生效，且本机此刻判定放行”时出现（T27）。
+func Classify(inbound bool, r *grants.Row, effective, queued bool) (stage, text string) {
+	switch {
+	case grants.Ended(r.State):
+		return StageEnded, endedText[r.State]
+	case r.State == grants.StDraft:
+		stage = StageDraft
+	case r.State == grants.StRequested && queued:
+		stage = StageQueued
+	case r.State == grants.StRequested:
+		stage = StageWaitPeer
+	case r.State == grants.StPending:
+		stage = StageWaitMe
+	case r.State == grants.StApproved && !r.Applied:
+		stage = StageApplyFailed
+	case !effective:
+		stage = StageSuspended
+	case inbound && queued:
+		stage = StageWaitNotify
+	case r.State == grants.StApproved || r.State == grants.StAllowed:
+		stage = StageAllowed
+	default:
+		return StageEnded, r.State
+	}
+	return stage, stageText[stage]
+}

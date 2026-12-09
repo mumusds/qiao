@@ -17,9 +17,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/endpoint"
 	"github.com/mumusds/qiao/internal/hostnet"
+	"github.com/mumusds/qiao/internal/ipc"
+	"github.com/mumusds/qiao/internal/peerctl"
 	"github.com/mumusds/qiao/internal/preflight"
 )
 
@@ -55,11 +58,14 @@ type Report struct {
 
 // Options 是自检的输入。
 type Options struct {
-	Dir     string
-	Tun     string
-	Now     time.Time
-	Nft     hostnet.Runner // 默认 hostnet.ExecNft
-	Timeout time.Duration  // 访问网关的超时，默认 5 秒
+	Dir    string
+	Socket string // qiaod 本机接口的套接字；空则按 Dir 推出
+	// MeshOnly 是操作者声明“仅组网可达”的本机 TCP 端口：它们若在其他接口上也可达，自检不通过（T14）。
+	MeshOnly []uint16
+	Tun      string
+	Now      time.Time
+	Nft      hostnet.Runner // 默认 hostnet.ExecNft
+	Timeout  time.Duration  // 访问网关的超时，默认 5 秒
 }
 
 func (r *Report) add(id string, st Status, detail, fix string) {
@@ -120,8 +126,11 @@ func Run(ctx context.Context, o Options) *Report {
 	tunOK := r.checkTun(o.Tun, ip, overlay)
 	r.checkGuard(ctx, o.Nft, o.Tun, overlay)
 	r.checkRoutes(o.Tun, overlay, tunOK)
-	r.checkDataPath(o.Dir, o.Now)
-	r.checkProof(o.Dir, o.Now)
+	sock := ipc.SocketFor(o.Dir, cli.DefaultClientDir, o.Socket)
+	live, _ := ipc.NewClient(sock).Status(ctx) // 连不上时为 nil：两项检查各自说明
+	r.checkDataPath(live)
+	r.checkProof(live, o.Now)
+	r.checkExposure(live, ip, o.MeshOnly, peerctl.DefaultPort)
 	return r.finish()
 }
 
@@ -355,10 +364,9 @@ func (r *Report) checkRoutes(tun string, overlay netip.Prefix, tunOK bool) {
 
 // 数据路径（NET-01）：到网关隧道的会话，以及到每个有规则的对端的路径。
 // 任何一个对端既不能直连也不能经网关中继时，明确报告“没有可用数据路径”。
-func (r *Report) checkDataPath(dir string, now time.Time) {
-	st, err := endpoint.LoadStatus(dir)
-	if err != nil || now.Sub(time.Unix(st.UpdatedAt, 0)) > endpoint.StatusFreshFor {
-		r.add("data-path", Fail, "读不到 qiaod 的最新状态（服务未运行，或已停止更新）", "启动 qiaod")
+func (r *Report) checkDataPath(st *ipc.Status) {
+	if st == nil {
+		r.add("data-path", Fail, "连不上本机服务 qiaod（服务未运行，或当前账户无权查看）", "启动 qiaod；非 root 账户须属于可查看的组")
 		return
 	}
 	var parts, down []string
@@ -394,10 +402,9 @@ func (r *Report) checkDataPath(dir string, now time.Time) {
 
 // checkProof 报告中央状态证明（POL-05）。没有有效证明时业务访问全部暂停，这是设计行为，
 // 但使用者需要知道原因在签名器或网关一侧，而不是本机规则。
-func (r *Report) checkProof(dir string, now time.Time) {
-	st, err := endpoint.LoadStatus(dir)
-	if err != nil || now.Sub(time.Unix(st.UpdatedAt, 0)) > endpoint.StatusFreshFor {
-		r.add("state-proof", Skip, "读不到 qiaod 的最新状态", "启动 qiaod")
+func (r *Report) checkProof(st *ipc.Status, now time.Time) {
+	if st == nil {
+		r.add("state-proof", Skip, "连不上本机服务 qiaod", "启动 qiaod")
 		return
 	}
 	fix := "确认状态签名器（管理端的 qiao-admin signer）在运行且能连到网关，本机能连到网关；恢复后自动续上"

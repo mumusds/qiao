@@ -25,6 +25,9 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/var/lib/qiao/client
+# 本机受限接口的套接字 /run/qiao/qiaod.sock（ADR 0012）。目录须让本机账户进得去：鉴权靠内核凭据而不是目录权限。
+RuntimeDirectory=qiao
+RuntimeDirectoryMode=0755
 DeviceAllow=/dev/net/tun rw
 RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
 LockPersonality=yes

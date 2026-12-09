@@ -2008,77 +2008,7 @@ func TestOutbox(t *testing.T) {
 	}
 }
 
-// ---------- 14. 本机操作意图与只读打开 ----------
-
-func TestIntents(t *testing.T) {
-	l := newLab(t)
-	b := l.a.book
-	if got, err := b.NewIntents(bg); err != nil || len(got) != 0 {
-		t.Fatalf("初始 %v %v", got, err)
-	}
-	id1, err := b.AddIntent(bg, "approve", `{"id":"req-1","seconds":3600}`)
-	noErr(t, err)
-	id2, err := b.AddIntent(bg, "refuse", `{"id":"req-2"}`)
-	noErr(t, err)
-	if id2 <= id1 {
-		t.Fatal("意图编号应递增")
-	}
-	got, err := b.NewIntents(bg)
-	noErr(t, err)
-	if len(got) != 2 || got[0].ID != id1 || got[0].Kind != "approve" || got[0].Args != `{"id":"req-1","seconds":3600}` ||
-		got[0].Status != "new" || got[1].ID != id2 {
-		t.Fatalf("NewIntents = %+v", got)
-	}
-	noErr(t, b.FinishIntent(bg, id1, true, "ok"))
-	noErr(t, b.FinishIntent(bg, id2, false, "状态不允许"))
-	if got, _ := b.NewIntents(bg); len(got) != 0 {
-		t.Fatalf("完成后仍列出 %+v", got)
-	}
-	it, err := b.IntentResult(bg, id1)
-	noErr(t, err)
-	if it.Status != "done" || it.Result != "ok" || it.Kind != "approve" {
-		t.Fatalf("结果 %+v", it)
-	}
-	it, err = b.IntentResult(bg, id2)
-	noErr(t, err)
-	if it.Status != "failed" || it.Result != "状态不允许" {
-		t.Fatalf("结果 %+v", it)
-	}
-	if _, err := b.IntentResult(bg, 9999); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("不存在的意图 %v", err)
-	}
-	// 重启后结果仍在。
-	l.a.reopen()
-	if it, err := l.a.book.IntentResult(bg, id1); err != nil || it.Status != "done" {
-		t.Fatalf("重启后 %+v %v", it, err)
-	}
-}
-
-func TestIntentPruning(t *testing.T) {
-	l := newLab(t)
-	b := l.a.book
-	keepNew, err := b.AddIntent(bg, "k", "{}") // 一直未处理，不应被清
-	noErr(t, err)
-	var ids []int64
-	for i := 0; i < 205; i++ {
-		id, err := b.AddIntent(bg, "k", "{}")
-		noErr(t, err)
-		ids = append(ids, id)
-	}
-	for _, id := range ids {
-		noErr(t, b.FinishIntent(bg, id, true, ""))
-	}
-	last := ids[len(ids)-1]
-	if _, err := b.IntentResult(bg, ids[0]); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("最旧的结果应被清掉，实际 %v", err)
-	}
-	if _, err := b.IntentResult(bg, last-200); err != nil {
-		t.Fatalf("最近 200 条内的结果应保留：%v", err)
-	}
-	if it, err := b.IntentResult(bg, keepNew); err != nil || it.Status != "new" {
-		t.Fatalf("未处理的意图被清掉了：%+v %v", it, err)
-	}
-}
+// ---------- 14. 只读打开、列表删除、事件 ----------
 
 func TestOpenWithoutSigner(t *testing.T) {
 	l := newLab(t)
@@ -2087,7 +2017,7 @@ func TestOpenWithoutSigner(t *testing.T) {
 	idApproved := l.request(a, b, "tcp", 443, h8)
 	noErr(t, b.book.Approve(bg, b.w, idApproved, h1))
 
-	// qiaoctl：与 qiaod 同时打开同一个库，没有密钥。
+	// 与 qiaod 同时打开同一个库，没有密钥。
 	ro, err := Open(bg, b.path, nil, l.clk.Now)
 	noErr(t, err)
 	defer ro.Close()
@@ -2099,19 +2029,6 @@ func TestOpenWithoutSigner(t *testing.T) {
 	if _, err := ro.Outbound(bg); err != nil {
 		t.Fatal(err)
 	}
-	iid, err := ro.AddIntent(bg, "approve", `{"id":"`+idPending+`"}`)
-	noErr(t, err)
-	// 持有密钥的进程看得到这条意图。
-	got, err := b.book.NewIntents(bg)
-	noErr(t, err)
-	if len(got) != 1 || got[0].ID != iid {
-		t.Fatalf("qiaod 侧 NewIntents = %+v", got)
-	}
-	noErr(t, b.book.FinishIntent(bg, iid, true, "done"))
-	if it, err := ro.IntentResult(bg, iid); err != nil || it.Status != "done" {
-		t.Fatalf("只读侧读结果 %+v %v", it, err)
-	}
-
 	wantErr(t, ro.Approve(bg, b.w, idPending, h1), ErrState, "无密钥批准")
 	wantErr(t, ro.Refuse(bg, b.w, idPending), ErrState, "无密钥拒绝")
 	wantErr(t, ro.Refuse(bg, b.w, idApproved), ErrState, "无密钥撤回")
@@ -2133,6 +2050,75 @@ func TestOpenWithoutSigner(t *testing.T) {
 	noErr(t, roA.Cancel(bg, a.w, d)) // 草稿可以直接删
 	if _, err := a.book.OutRow(bg, d); !errors.Is(err, ErrNotFound) {
 		t.Fatal("草稿应被删除")
+	}
+}
+
+// 申请摘要随修订变化；已结束的行可以从列表删除，仍可能放行的不行；同一申请的新修订重新显示（UX-07、OPS-02）。
+func TestDigestAndHide(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	id := l.request(a, b, "tcp", 22, h8)
+	d1 := b.in(id).Digest
+	if len(d1) != 64 || a.out(id).Digest != d1 {
+		t.Fatalf("两端看到的申请摘要应一致：%q %q", d1, a.out(id).Digest)
+	}
+	wantErr(t, b.book.Hide(bg, true, id), ErrState, "待处理的行不能删")
+	noErr(t, b.book.Approve(bg, b.w, id, h1))
+	wantErr(t, b.book.Hide(bg, true, id), ErrState, "已批准的行不能删")
+	noErr(t, b.book.Refuse(bg, b.w, id))
+	noErr(t, b.book.Hide(bg, true, id))
+	if rows, _ := b.book.Inbound(bg); len(rows) != 0 {
+		t.Fatalf("删除后仍在列表里：%+v", rows)
+	}
+	if b.in(id).State != StWithdrawn {
+		t.Fatal("删除只是不显示，记录与水位要保留")
+	}
+	wantErr(t, b.book.Hide(bg, true, "no-such"), ErrNotFound, "删不存在的行")
+	// 源端改成新修订重新提交：目的端重新显示为待处理，摘要不同。
+	noErr(t, a.book.Edit(bg, id, "tcp", 22, h1))
+	noErr(t, a.book.Submit(bg, a.w, id))
+	l.deliver(a, b)
+	rows, _ := b.book.Inbound(bg)
+	if len(rows) != 1 || rows[0].State != StPending || rows[0].Digest == d1 || rows[0].Digest == "" {
+		t.Fatalf("新修订应重新显示且摘要变化：%+v", rows)
+	}
+}
+
+func TestEvents(t *testing.T) {
+	l := newLab(t)
+	b := l.a.book
+	add := func(kind, key string, once bool) bool {
+		ok, err := b.AddEvent(bg, kind, key, "s", "d", once)
+		noErr(t, err)
+		return ok
+	}
+	if !add(EvRequestNew, "req/1/1", true) || add(EvRequestNew, "req/1/1", true) {
+		t.Fatal("一次性事件应只记一次")
+	}
+	if !add(EvSyncFailed, "sync", false) || add(EvSyncFailed, "sync", false) || add(EvSyncFailed, "sync", false) {
+		t.Fatal("同类故障未恢复期间应合并")
+	}
+	evs, err := b.Events(bg, 0, 0)
+	noErr(t, err)
+	if len(evs) != 2 || evs[1].Count != 3 || evs[1].Resolved != 0 {
+		t.Fatalf("事件 = %+v", evs)
+	}
+	last := evs[1].Seq
+	if ch, _ := b.ResolveEvent(bg, "sync"); !ch {
+		t.Fatal("应标记已恢复")
+	}
+	if ch, _ := b.ResolveEvent(bg, "sync"); ch {
+		t.Fatal("重复恢复不应有变化")
+	}
+	evs, _ = b.Events(bg, last, 0)
+	if len(evs) != 1 || evs[0].Kind != EvSyncFailed || evs[0].Resolved == 0 {
+		t.Fatalf("恢复应作为增量被读到：%+v", evs)
+	}
+	if !add(EvSyncFailed, "sync", false) {
+		t.Fatal("恢复后再次发生应是新事件")
+	}
+	if add(EvRequestNew, "req/1/1", true) {
+		t.Fatal("一次性事件不因别的事件而重复")
 	}
 }
 
