@@ -7,6 +7,7 @@
 负责人 2026-12-09 已定的三条约束（控制通路 TLS 只用混合组、中继配额的做法、回切的做法）见任务卡；分别在第 2、3 批落地。
 
 - [第一批：收紧途中中断、截止与时钟](#第一批收紧途中中断截止与时钟)
+- [第二批：路径诊断、控制面失联、回切冷却](#第二批路径诊断控制面失联回切冷却)
 
 # 第一批：收紧途中中断、截止与时钟
 
@@ -116,3 +117,121 @@ A→B 的业务流每轮一对端口：TCP 长连接（`flow.py`）与 UDP 序�
 ## 6. 下一批输入
 
 第 2 批：路径诊断与控制面失联（控制面离线与安全截止、签名器停机提示、UDP 全断的诊断），回切冷却与探测频率上限（补充与勘误第 2 节的澄清），网关会话空闲回收，控制通路 TLS 只用混合组（ADR 0023）。
+
+
+# 第二批：路径诊断、控制面失联、回切冷却
+
+关联：NET-01（规格 L383）、PRIV-01（L326～328）、故障表（L385～391）、GW-02（空闲超时）、CRY-03；T26、T32、T23；NFR-04、NFR-06。负责人已定的两条（2026-12-09）在本批落地：控制通路 TLS 只用混合组（[ADR 0023](../../adr/0023-控制通路只用混合后量子密钥交换.md)），回切按“冷却后一次经认证的应答即切回”（[补充与勘误](../../spec/补充与勘误.md) C8）。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 回切冷却与探测频率上限：直连会话被判失效、或被经中继的会话顶替之后 30 秒内不向对端候选地址发测试包；之后 5 秒起翻倍、上限 20 秒；回到直连即清零。只在“发测试包”前加检查 | `third_party/nebula/qiao_promote.go`（新）；`interface.go`、`hostmap.go`、`connection_manager.go`（非受保护文件，只加检查与记账）；`internal/tunnel/config.go` 渲染 `qiao.promote_*`；`qiaod --promote-cooldown`、`--promote-interval-max` |
+| 两条路径都不通时退避重试：qiaod 对每个不通的对端从探测周期起翻倍，上限 8 秒 | `cmd/qiaod/loop.go`（`retryPeer`、`backoff`、`tick`）；`qiaod --retry-interval-max` |
+| 每对设备的失败原因与重试状态 | `cmd/qiaod/loop.go`（`whyNone`）；`ipc.Peer.Reason`、`Retry` |
+| 控制面离线与安全截止、签名器可能停机、中继健康、没有可用数据路径 | `cmd/qiaod/local.go`（`health`）；`ipc.Status` 的 `control`、`signer`、`proof_issued_at`、`relay`、`no_data_path`；共用文字在 `internal/ipc/health.go` |
+| 网关在同步应答里报告是否开启中继（不签名，只作显示） | `control.SyncResponse.RelayOff`；`gateway/sync.Service.SetRelay`；`cmd/qiao-gateway/main.go` |
+| 显示：`qiaoctl peers`（终端与非终端）、卡片的数据路径、`doctor` 的数据路径与状态证明两项、托盘（图标状态、悬停、底栏、设备页） | `cmd/qiaoctl/render.go`、`main.go`、`grants.go`；`internal/doctor/doctor.go`；`desktop/qiao_tray/model.py`、`window.py` |
+| 网关会话空闲回收：10 分钟没有经认证的包即回收，连同记下的候选地址 | `internal/tunnel/config.go`（网关渲染 `tunnels.drop_inactive`）；`gateway/conf.TunnelIdle` |
+| 控制通路 TLS 只用 X25519MLKEM768，客户端与控制服务两边显式设定；`doctor` 显示实际协商结果 | `control.TLSGroups`、`ServerTLS`、`NewClient`；`cmd/qiao-gateway/main.go`；ADR 0023 |
+| 实验网脚本与工具 | `test/integration/m2b/failover_lab.sh`（新）；`lib/probewatch.py`（在物理口上按 Nebula 头分类记包） |
+
+接口：本机接口 `GET /v1/status` 增加 `relay`、`control`、`proof_issued_at`、`signer`、`no_data_path`，`Peer` 增加 `reason`、`retry`（`api/openapi/local-v1.yaml`）。设备接口的同步应答增加 `relay_off`（`api/openapi/v1.yaml`）。参数登记在 [dev/10](../../dev/10-部署参数与默认值.md)（回切冷却、经中继时的直连探测间隔、不通对端的重试间隔上限、网关会话空闲回收、控制通路 TLS 密钥交换组）。没有新增依赖。`third_party/nebula/` 改了三个非受保护文件、新增两个 `qiao_*.go`，登记在 `CHANGES.md` 第 3、7、8 节；`make upstream-check` 通过。
+
+### 修掉的缺陷
+
+1. **`tunnel.Tuning` 从没真正传入**：qiaod 与网关构造隧道时没有给 `Tuning`，配置渲染总用默认值；不足 1 秒或不是整秒的值被静默截断。现在由 qiaod 与网关传入，越界即拒绝（`check`），qiaod 的四个相关参数不足 1 秒拒绝启动。
+2. **经中继时每 16 个包就向直连地址探测一轮**，没有冷却：业务流量大时每秒几十轮，直连时断时续时路径来回切换（NET-01“设回切冷却时间以避免路径反复切换”、PRIV-01“限制探测频率”）。见第 2.1 节第 1、2、8 步。
+3. **两条路径都不通时没有退避**：qiaod 对需要连通的对端每个探测周期（默认 5 秒）都重试，不论多久没通（规格 L328“退避重试”）。
+
+### 回归测试的一处调整
+
+M1-B 的 `paths_lab.sh` 第 3、6 步原来在恢复直连后只发约 30 秒业务流、等 40 秒。有了回切冷却，从直连失效算起 30 秒内不探测直连，而上游只在发包时探测，第 6 步因此没赶上（业务流先停了）。改为业务流持续到切回为止、最多等 60 秒，判定不变。改后全部通过（第 3 步 20.6 秒、第 6 步 27.9 秒切回）。
+
+## 2. 已运行验证（netns）
+
+### 2.1 实验网
+
+`test/integration/m2b/failover_lab.sh`（新增），输出 [`lab/failover_lab.txt`](lab/failover_lab.txt)，`ROUNDS=20`、`R6=10`，57 项全部通过。证明寿命用 2 分钟（签名器每 30 秒续签），以便第 4、5 步等到期。
+
+业务全程在跑：A→B:22 真实 SSH（OpenSSH，会话里每 20 毫秒一行），B→C:8443 模型 API（HTTPS，每 50 毫秒一次），A→B、A→C 的 TCP 长连接。“断直连”是在接收一侧的入口丢弃，发出的包在物理口上仍看得见（第 8 步要数）。执行顺序 1、8、2、7、3、6、5、4。
+
+1. **直连 → 中继 → 冷却后回切，20 轮**（A↔B、B↔C 同时在入口丢弃对方的隧道包，约 12 秒后放开）。每轮的时刻见 [`lab/failover-rounds.csv`](lab/failover-rounds.csv)；从断开算起：
+   - 转入中继：P50 9915 / P95 10964 毫秒（上游存活检查 3 秒一次、判死再等 3 秒，再建经中继的会话）。
+   - 回到直连：P50 39761 / P95 40982 毫秒，最小 37964。冷却从判定直连失效起算，判定本身约 10 秒，所以回切在断开后约 40 秒；20 轮里没有一轮在转入中继后不到 27 秒就回切（容差 3 秒，因为冷却起点略早于看到中继）。没有改任何配置，全程自动。
+   - 业务最长中断：模型 API P50 9521 / P95 10576 毫秒，与转中继的时间一致；SSH P50 13290 / P95 13353 毫秒，长出约 3 秒，是 TCP 重传退避（路径恢复后要等到下一次重传）。同一个 SSH 会话经历 20 轮切换始终没有断开。
+   - 第 1 轮在中继上由 B 撤回 A→B:7201：长连接不再交付，撤回通知经中继送达 A；重新申请、批准后在中继上恢复。中继时 `peers` 与卡片显示“经自有网关中继（本机观察）”（[`lab/failover-peers-relay.txt`](lab/failover-peers-relay.txt)）。
+8. **探测频率**（A↔B 直连断开 100 秒，在 A 的物理口上按 Nebula 头分类记发往 B 底层地址的包，[`lab/failover-probes.txt`](lab/failover-probes.txt)）：94.5 秒内握手 2、业务 24、打洞 2、测试包 6。转入中继前有 1 个测试包（上游判定直连失效前的存活检查，不受冷却约束）；转入中继后 27 秒内 0 个；之后各轮在转入中继后 28.9、34.0、44.1、64.2、84.3 秒，间隔 5.1、10.1、20.1、20.1 秒。改动前经中继时每发 16 个业务包就探测一轮，没有冷却。
+2. **直连抖动**（断 8 秒、通 4 秒，共 72 秒）：A 看 B 转入中继 1 次，切回直连 0 次（上限 3 次；不冷却时每个 4 秒的连通窗口都会切回）。SSH 会话仍在交付。
+7. **T23 只走中继的显示**（A↔C 断直连）：`qiaoctl show` 卡片写“数据路径 经自有网关中继（本机观察，自 …）”（[`lab/failover-card-relay.txt`](lab/failover-card-relay.txt)）；托盘显示模型的卡片与设备页写同样的话和来源。
+3. **只停中继**（G 的隧道端口不通，控制服务照常；A↔B 直连，A↔C 只靠中继）：
+   - 只靠中继的 A↔C 在 9.4 秒后显示“没有可用数据路径”，长连接不再交付；已建直连 A↔B 的长连接与 SSH 照常。
+   - A 分别显示：中继不通、控制面在线；到 C 的原因“直连没有建立；到网关隧道不通，无法中继”，每 2 秒自动重试（还在退避的起点）；到 B 仍是直连，不诊断为没有可用数据路径。
+   - G 的隧道恢复后 1.6 秒 A↔C 经中继恢复。
+   - 网关按配置不提供中继时，A 显示“网关没有开启中继”，到 C 的原因同此（[`lab/failover-peers-norelay.txt`](lab/failover-peers-norelay.txt)）；重新开启后恢复。
+6. **只通 HTTPS**（A 的物理口丢弃全部 UDP）：
+   - 8.0 秒后 A 诊断为没有可用数据路径；控制面显示在线；到 B 的原因同上，退避到每 8 秒重试。
+   - `qiaoctl peers` 写明“首版不能只靠 HTTPS 组网”，没有一处写“已连接”（[`lab/failover-peers-https.txt`](lab/failover-peers-https.txt)）；`doctor` 控制通路通过、数据路径失败（[`lab/failover-doctor-https.json`](lab/failover-doctor-https.json)）；托盘为“连接受限”，图标、悬停与底栏都没有“已连接”。
+   - 只通 HTTPS 时 A 本机撤回 B→A:7203 照常，通知在路径恢复后送达 B。
+   - 放开 UDP 后 511 毫秒重连直连，诊断随之消失。再做 10 轮“只通 HTTPS 20～28 秒 → 放开”：每轮都自动重连，P50 994 / P95 1195 / 最大 1195 毫秒（[`lab/failover-reconnect.csv`](lab/failover-reconnect.csv)）。
+5. **签名器停机**：
+   - 停机 56 秒后 A 显示签名器可能停机（证明签发距今超过寿命的一半），`peers` 写明多久没续签、还剩多久业务全部暂停（[`lab/failover-peers-signer.txt`](lab/failover-peers-signer.txt)）；`doctor` 的状态证明一项失败并写明；托盘悬停写明。
+   - 停机期间 B 撤回 A→B:7201，立即停止，A 收到通知。
+   - 截止前 SSH 照常；到截止停流，最后一行比截止时刻早 11 毫秒；A 显示证明不可用、业务全部暂停。
+   - 签名器恢复后自动取得新证明，SSH 恢复；已撤回的 A→B:7201 没有复活。
+4. **G 整机断开并超过证明寿命**：
+   - 断开 36 秒后 A 显示控制面离线（连续 3 次同步失败），`peers` 写明安全截止与剩余时间（[`lab/failover-peers-offline.txt`](lab/failover-peers-offline.txt)）；不对签名器下结论；托盘悬停写明。
+   - 断开期间已建直连 A↔B 的 SSH 与长连接继续；B 直接把撤回通知发给 A；A 重新申请、B 批准，在直连上恢复（证明仍有效）。
+   - 到安全截止停流：SSH 最后一行比截止时刻早 13 毫秒，长连接也停了。
+   - G 恢复 2 秒后自动补取，控制面在线、证明有效，业务自动恢复。
+
+最后核对证据目录里没有 API 令牌与解锁材料，qiaod 与网关日志里没有秘密，本机接口的状态不含对端真实地址。
+
+### 2.2 单元测试
+
+`make all`、`make race`、`make docs-check`、`make upstream-check`、`make tray-gui-test` 通过；`make upstream-test` 除 `udp` 包两项需要 IPv6 的测试外全部通过（与 M0-D 记录相同）。新增或改动：
+
+- `third_party/nebula`：`TestQiaoPromote`（冷却、翻倍、上限、回到直连清零、各对端分开计、不配置时与上游相同、读配置键）。
+- `internal/tunnel`：`TestRenderIsFixedAndMinimal` 增加 `qiao.promote_*` 只给端点、`tunnels.drop_inactive` 只给网关、越界值被拒。
+- `internal/control`：`TestControlTLSHybridOnly`（本客户端对本服务协商 TLS 1.3 · X25519MLKEM768；只给经典组的客户端、只给经典组的服务都握手失败；Go 默认配置的客户端协商混合组；`GODEBUG=tlsmlkem=0` 降不了本客户端）。
+- `internal/gateway/sync`：`TestSyncReportsRelayOff`。
+- `cmd/qiaod`：`TestBackoff`、`TestHealth`（9 种状态组合）。
+- `cmd/qiaoctl`：`TestPeersTTYHealth`；`internal/doctor`：`TestHealthDiagnoses`。
+- 托盘：`test_health`（只通 HTTPS、控制面离线、签名器可能停机、中继关闭时的图标状态、悬停、底栏与设备页）。
+
+### 2.3 回归
+
+`test/integration/m1b/paths_lab.sh` 全部通过（输出在 scratchpad，未替换 M1-B 的证据；脚本的调整见第 1 节）。
+
+## 3. 已从源码核实
+
+- 冷却只约束本端发起的测试包。对端从直连地址送来一次经认证的包，本端就切回直连（`outside.go` 的漫游处理，受保护文件，未改）。两端都按同一规则冷却，所以冷却期内路径不会被拉回；“持续可达”按补充与勘误 C8 的读法。
+- 测试包只在有业务包要发时才可能发出（上游在发包时调用 `TryPromoteBest`）。没有业务流量时不探测，也就不切回；下一次有流量时按冷却与间隔探测。
+- 直连失效的记录有两个入口：存活检查判定直连会话失效（`connection_manager.go`），经中继的会话顶替直连会话（`hostmap.go`）。会话回到直连时清零（`hostmap.go` 的 `TryPromoteBest`）。记录按对端组网地址存放，条数不超过成员数。
+- 业务流量触发的握手（上游每次 10 次、约 5.5 秒）不受 qiaod 退避约束；qiaod 的退避只管它自己发起的探测。
+- “可经网关中继”是端点结合两件事给出的：网关在同步应答里说开着中继（不签名，只作显示，不参与任何判定），且本机到网关隧道是通的。中继与网关隧道是同一进程、同一端口，所以“只停中继”在实验网里等同网关隧道端口不通；“网关没有开启中继”另由配置给出。
+- 控制面离线的判定是连续 3 次同步失败；离线时不对签名器下结论（`unknown`）。签名器可能停机的判定是控制面在线、证明签发距今超过寿命的一半（签名器默认在寿命的 1/3 续签；实验网寿命 2 分钟、每 30 秒续签）。
+- “没有可用数据路径”的判定是：控制面在线、到网关隧道不通、没有任何直连对端。只要还有一条直连就不诊断为它（第 3 步）。
+- 控制通路 TLS 的显式组列表绕过 `GODEBUG=tlsmlkem=0`（Go 只用这个开关改默认列表）。网站服务没有改，浏览器各自协商。
+
+## 4. 尚待验证（真机）
+
+- 真实 NAT 与 Wi-Fi 下的回切：实验网是同一网桥上的入口丢弃，没有 NAT 映射；冷却与探测间隔对 NAT 映射过期的影响放在第 4 批。
+- 实验网 RTT 不到 1 毫秒；NFR-04 规定的是 50 毫秒 RTT 下的重连。第 4 批加 netem。
+- 托盘上的新提示：只在虚拟显示里跑了界面冒烟，真实桌面的悬停与通知待验。
+- 浏览器到网站的 TLS 协商：第 5 批。
+
+## 5. 本批涉及的用例
+
+| 用例 | 结论（本批） | 说明 |
+|---|---|---|
+| T26 网络和控制面故障 | 部分通过（netns） | 直连失效转中继、冷却后切回（20 轮 P95）、单独停中继、网关整机离线超过租约后停流、只通 HTTPS、签名器停机都已做，业务是真实 SSH 与模型 API；撤回在各阶段有效。Wi-Fi 换网与唤醒在第 4 批 |
+| T32 自动选路、出站隐私与审计 | 部分通过（netns） | 同一份配置下直连 → 中继 → 直连，两条都断时显示不可达并退避重试、恢复后自动重连，撤回在切路后有效。实际出站、DNS、中继观察与流审计的记录在第 4、5 批 |
+| T23 我的授权与身份可见性（仅有中继） | 通过（netns） | 只做了“仅有中继”这一种情况；服务停机、对端陈旧、策略被拒不在本批 |
+| NFR-04 网络恢复后重连 P95 ≤ 10 秒 | 通过（netns，RTT 不到 1 毫秒） | 10 轮 P95 1195 毫秒；50 毫秒 RTT 下的数值在第 4 批 |
+| NET-01 只通 HTTPS 时的诊断 | 通过（netns） | 不宣称已组网；本机撤回照常 |
+
+## 6. 下一批输入
+
+第 3 批：存储故障分类（网关存储故障不再报成凭据问题）、审计队列满的提示、中继按节点限速（补充与勘误第 2 节写中继配额的澄清）、网关总览的健康信息；`overload_lab.sh`。
