@@ -108,7 +108,7 @@ func Void(ctx context.Context, tx *sql.Tx, now time.Time) (Voided, error) {
 		return v, err
 	}
 	step := now.Unix()/totpStep + 1
-	_, err = tx.ExecContext(ctx, `update accounts set totp_last_step = ? where totp_last_step < ?`, step, step)
+	_, err = tx.ExecContext(ctx, `update accounts set totp_pending = null, totp_last_step = max(totp_last_step, ?)`, step)
 	return v, err
 }
 

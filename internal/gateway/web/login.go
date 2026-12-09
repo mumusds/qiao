@@ -22,6 +22,8 @@ func (s *Server) routesAuth() {
 	s.mux.HandleFunc("POST /v1/auth/email/start", s.emailStart)
 	s.mux.HandleFunc("POST /v1/auth/email/verify", s.emailVerify)
 	s.mux.HandleFunc("POST /v1/auth/totp/verify", s.totpVerify)
+	s.mux.HandleFunc("GET /login/recover", s.recoverPage)
+	s.mux.HandleFunc("POST /v1/auth/recover", s.recoverCode)
 	s.mux.HandleFunc("POST /v1/auth/logout", s.logout)
 }
 
@@ -130,6 +132,9 @@ func (s *Server) totpPage(w http.ResponseWriter, r *http.Request) {
 	case se.Stage == auth.StageFull:
 		redirect(w, r, "/overview")
 		return
+	case se.Stage == auth.StageRecover:
+		redirect(w, r, "/login/recover")
+		return
 	}
 	p := s.base(r, "动态码二次验证", nil, se.CSRF)
 	p.Err = r.URL.Query().Get("e") != ""
@@ -165,6 +170,77 @@ func (s *Server) totpVerify(w http.ResponseWriter, r *http.Request) {
 		s.log(r, se.Email, string(se.Role), "login", "", "ok", "邮件验证码 + 动态码")
 		redirect(w, r, "/overview")
 	}
+}
+
+// recoverPage 是丢了认证器时的入口：受限凭据（邮件码刚通过）在这里提交一枚恢复码；
+// 已进入受限恢复会话的，在这里重新生成配对二维码。
+func (s *Server) recoverPage(w http.ResponseWriter, r *http.Request) {
+	se, _ := s.session(r)
+	switch {
+	case se == nil:
+		redirect(w, r, "/login")
+		return
+	case se.Stage == auth.StageFull:
+		redirect(w, r, "/overview")
+		return
+	}
+	p := s.base(r, "用恢复码登录", nil, se.CSRF)
+	p.Err = r.URL.Query().Get("e") != ""
+	s.render(w, http.StatusOK, "recover", struct {
+		page
+		Recovering bool
+	}{p, se.Stage == auth.StageRecover})
+}
+
+// recoverCode 用一枚恢复码把受限凭据换成受限恢复会话（WEB-03），并立即给出新认证器的配对资料。
+// 受限恢复会话只能为本账号换绑认证器；换绑完成后才得到管理会话。
+func (s *Server) recoverCode(w http.ResponseWriter, r *http.Request) {
+	start := s.now()
+	se, tok := s.session(r)
+	if se == nil || se.Stage == auth.StageFull {
+		redirect(w, r, "/login")
+		return
+	}
+	if !s.post(w, r, se.CSRF, se.Email) {
+		return
+	}
+	defer s.pad(start)
+	if se.Stage == auth.StageTOTP {
+		rtok, err := s.cfg.Auth.RecoverWithCode(r.Context(), tok, r.PostForm.Get("code"))
+		switch {
+		case errors.Is(err, auth.ErrBadCode):
+			s.log(r, se.Email, "", "login.recover", "", "failed", "恢复码不正确或已用过")
+			redirect(w, r, "/login/recover?e=1")
+			return
+		case errors.Is(err, auth.ErrNoSession):
+			s.log(r, se.Email, "", "login.recover", "", "failed", "受限凭据已失效")
+			s.setCookie(w, cookieSession, "", 0)
+			redirect(w, r, "/login")
+			return
+		case err != nil:
+			s.cfg.Log.Error("核对恢复码失败", "error", err)
+			s.message(w, r, http.StatusServiceUnavailable, "暂时无法登录", "服务暂时不可用，请稍后再试。", "/login", "返回")
+			return
+		}
+		s.log(r, se.Email, "", "login.recover", "", "ok", "邮件验证码 + 恢复码，进入受限恢复流程（只能换绑认证器）")
+		if se = s.rotated(w, r, rtok); se == nil {
+			redirect(w, r, "/login")
+			return
+		}
+	}
+	setup, err := s.cfg.Auth.RecoverSetup(r.Context(), se)
+	if err != nil {
+		msg := "服务暂时不可用，请稍后再试。"
+		if errors.Is(err, auth.ErrTooManyTries) {
+			msg = "尝试次数过多，请稍后再试。"
+		} else {
+			s.cfg.Log.Error("生成恢复用的种子失败", "error", err)
+		}
+		s.message(w, r, http.StatusOK, "没有完成", msg, "/login/recover", "返回")
+		return
+	}
+	s.log(r, se.Email, "", "totp.begin", "", "ok", "恢复流程：已生成新种子，待确认")
+	s.setupView(w, r, se, "绑定新的认证器", setup)
 }
 
 // logout 作废会话（管理会话或受限凭据都可以）。

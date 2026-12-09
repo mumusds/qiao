@@ -9,13 +9,20 @@ import (
 	"time"
 )
 
-// 挑战的用途。验证码绑定用途：登录用的码不能拿去开启动态码（WEB-02、WEB-03）。
+// 挑战的用途。验证码绑定用途：登录用的码不能拿去开启动态码，换绑的码不能拿去关闭（WEB-02、WEB-03）。
 const (
-	PurposeLogin      = "login"
-	PurposeTOTPEnroll = "totp_enroll"
+	PurposeLogin         = "login"
+	PurposeTOTPEnroll    = "totp_enroll"
+	PurposeTOTPRebind    = "totp_rebind"    // 更换认证器
+	PurposeTOTPDisable   = "totp_disable"   // 关闭动态码
+	PurposeRecoveryCodes = "recovery_codes" // 重新生成恢复码
+	PurposeEmailOld      = "email_old"      // 更换邮箱：发到原地址的一码
+	PurposeEmailNew      = "email_new"      // 更换邮箱：发到新地址的一码
 )
 
-var purposeText = map[string]string{PurposeLogin: "登录管理后台", PurposeTOTPEnroll: "开启动态码二次验证"}
+var purposeText = map[string]string{PurposeLogin: "登录管理后台", PurposeTOTPEnroll: "开启动态码二次验证",
+	PurposeTOTPRebind: "更换认证器", PurposeTOTPDisable: "关闭动态码二次验证", PurposeRecoveryCodes: "重新生成恢复码",
+	PurposeEmailOld: "更换登录邮箱（向原地址确认）", PurposeEmailNew: "更换登录邮箱（确认新地址）"}
 
 // Challenge 是给页面显示的挑战信息。它只由“这个浏览器最近一次发起”的记录推出，
 // 对白名单、未知、停用、被限流的邮箱完全一样（WEB-02：一致的外部提示）。
@@ -70,6 +77,12 @@ func (s *Service) mailBody(purpose, code string) (subject, body string) {
 //
 // 返回的错误只表示服务自身出了问题（例如库不可写），不反映邮箱是否存在。
 func (s *Service) Start(ctx context.Context, purpose, email, browser, source string) (*Challenge, error) {
+	return s.start(ctx, purpose, email, browser, source, 0)
+}
+
+// start 是 Start 的实现。owner 为 0 时按邮箱找账号；不为 0 时（更换邮箱的新地址）挑战归 owner，
+// 但新地址已被任何账号使用、或 owner 已停用时，只建占位记录、不发信，对外与成功一样。
+func (s *Service) start(ctx context.Context, purpose, email, browser, source string, owner int64) (*Challenge, error) {
 	now := s.now()
 	norm, nerr := NormalizeEmail(email)
 	if nerr != nil {
@@ -92,8 +105,15 @@ func (s *Service) Start(ctx context.Context, purpose, email, browser, source str
 		if nerr == nil {
 			switch err := tx.QueryRow(`select id, disabled from accounts where email = ?`, norm).Scan(&acct, &dis); {
 			case errors.Is(err, sql.ErrNoRows):
+				if owner != 0 {
+					if err := tx.QueryRow(`select id, disabled from accounts where id = ?`, owner).Scan(&acct, &dis); err != nil {
+						return err
+					}
+				}
 			case err != nil:
 				return err
+			case owner != 0:
+				acct = 0 // 新地址已被占用
 			}
 		}
 		real := acct != 0 && dis == 0

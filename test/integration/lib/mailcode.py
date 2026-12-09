@@ -2,8 +2,9 @@
 """从 smtpsink 的存放目录里取发给某个地址的最近一封邮件。
 
 用法: mailcode.py <目录> <收件地址> [code|body|count]
-  code  打印正文里的验证码（默认）
-  body  打印解码后的正文
+  code  打印最近一封带验证码的邮件里的码（默认；跳过不含码的账号安全通知）
+  body  打印最近一封的正文
+  all   打印发给该地址的全部正文，每封之间隔一行“----”
   count 打印发给该地址的邮件数
 """
 import base64, email, glob, os, re, sys
@@ -22,12 +23,15 @@ def main():
         print(len(hits)); return
     if not hits:
         sys.exit("没有发给 %s 的邮件" % to)
-    body = hits[-1].get_payload(decode=True).decode("utf-8")
+    bodies = [h.get_payload(decode=True).decode("utf-8") for h in hits]
     if what == "body":
-        print(body); return
-    m = re.search(r"验证码：(\d+)", body)
-    if not m:
-        sys.exit("正文里没有验证码")
-    print(m.group(1))
+        print(bodies[-1]); return
+    if what == "all":
+        print("\n----\n".join(bodies)); return
+    for body in reversed(bodies):
+        m = re.search(r"验证码：(\d+)", body)
+        if m:
+            print(m.group(1)); return
+    sys.exit("没有带验证码的邮件")
 
 main()

@@ -334,7 +334,7 @@ func (s *Server) session(r *http.Request) (*auth.Session, string) {
 }
 
 // authed 要求一个完整的管理会话，且角色在 roles 之内（roles 为空表示任何角色）。
-// 不满足时已写出应答：未登录跳登录页，受限凭据跳动态码页，角色不符 403 并留痕（越权留痕）。
+// 不满足时已写出应答：未登录跳登录页，受限凭据跳动态码页，受限恢复会话跳恢复页，角色不符 403 并留痕（越权留痕）。
 func (s *Server) authed(w http.ResponseWriter, r *http.Request, roles ...auth.Role) (*auth.Session, string, bool) {
 	se, tok := s.session(r)
 	switch {
@@ -344,6 +344,9 @@ func (s *Server) authed(w http.ResponseWriter, r *http.Request, roles ...auth.Ro
 		} else {
 			s.message(w, r, http.StatusUnauthorized, "需要登录", "会话已失效，请重新登录。", "/login", "去登录")
 		}
+		return nil, "", false
+	case se.Stage == auth.StageRecover:
+		redirect(w, r, "/login/recover")
 		return nil, "", false
 	case se.Stage != auth.StageFull:
 		redirect(w, r, "/login/totp")

@@ -513,7 +513,9 @@ func (s *Server) draftWithdraw(w http.ResponseWriter, r *http.Request) {
 
 var actionText = map[string]string{
 	"login": "登录", "login.email": "登录（邮件验证码）", "login.totp": "登录（动态码）", "logout": "退出",
-	"policy.publish": "发布策略", "account.role": "修改账号角色", "account.disable": "停用账号", "account.enable": "启用账号", "totp.reset": "重置动态码",
+	"policy.publish": "发布策略", "account.role": "修改账号角色", "account.disable": "停用账号", "account.enable": "启用账号", "account.recover": "控制台恢复账号",
+	"login.recover": "登录（恢复码）", "totp.rebind": "更换认证器", "totp.recover": "用恢复码更换认证器", "totp.disable": "关闭动态码", "totp.codes": "重新生成恢复码",
+	"account.email": "更换登录邮箱", "recovery.credential": "生成独立恢复凭据",
 	"access.denied": "越权访问", "request.forged": "伪造或过期的请求", "totp.begin": "生成动态码种子", "totp.confirm": "确认动态码", "totp.enable": "开启动态码",
 	"account.add": "添加账号", "account.set": "修改账号", "policy.draft": "提交策略草稿", "policy.draft.withdraw": "撤回策略草稿",
 	"policy.draft.signed": "签署并发布草稿", "policy.draft.rejected": "退回草稿", "smtp.test": "邮件试发",

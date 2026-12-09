@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,12 +41,24 @@ func (f *fakeMail) last(t *testing.T, to string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := len(f.msgs) - 1; i >= 0; i-- {
-		if f.msgs[i].to == to {
-			return codeRE.FindStringSubmatch(f.msgs[i].body)[1]
+		if m := codeRE.FindStringSubmatch(f.msgs[i].body); f.msgs[i].to == to && m != nil {
+			return m[1]
 		}
 	}
-	t.Fatalf("没有发给 %s 的邮件", to)
+	t.Fatalf("没有发给 %s 的验证码邮件", to)
 	return ""
+}
+
+// notices 返回发给 to 的账号安全通知（不含验证码的邮件）的正文。
+func (f *fakeMail) notices(to string) (out []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range f.msgs {
+		if m.to == to && strings.Contains(m.subject, "账号安全通知") {
+			out = append(out, m.body)
+		}
+	}
+	return
 }
 
 type env struct {
@@ -69,6 +83,10 @@ func newEnv(t *testing.T, tweak func(*Options)) *env {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "gw.db")
 	ms := []store.Migration{{Version: 1, SQL: `create table _p1(x integer) strict`}, {Version: 2, SQL: `create table _p2(x integer) strict`}, {Version: 3, SQL: `create table _p3(x integer) strict`}, Migration}
+	for v := 5; v <= 8; v++ {
+		ms = append(ms, store.Migration{Version: v, SQL: fmt.Sprintf("create table _p%d(x integer) strict", v)})
+	}
+	ms = append(ms, MigrationRecover)
 	db, err := store.Open(ctx, path, ms)
 	if err != nil {
 		t.Fatal(err)
@@ -378,8 +396,8 @@ func TestLastAdminProtected(t *testing.T) {
 	}
 }
 
-// enroll 走完开启动态码，返回种子与恢复码。
-func (e *env) enroll(email, browser, token string) ([]byte, []string) {
+// enroll 走完开启动态码，返回种子、恢复码与轮换后的会话令牌。
+func (e *env) enroll(email, browser, token string) ([]byte, []string, string) {
 	e.t.Helper()
 	se, err := e.s.Session(bg, token)
 	if err != nil {
@@ -396,11 +414,11 @@ func (e *env) enroll(email, browser, token string) ([]byte, []string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	codes, err := e.s.ConfirmTOTP(bg, se, token, hotp(seed, stepOf(e.clock())))
+	codes, tok, err := e.s.ConfirmTOTP(bg, se, hotp(seed, stepOf(e.clock())))
 	if err != nil {
 		e.t.Fatalf("ConfirmTOTP: %v", err)
 	}
-	return seed, codes
+	return seed, codes, tok
 }
 
 // WEB-03、阻断项 1：开启动态码须先过新鲜邮件挑战；开启后邮件码只换来受限凭据。
@@ -426,22 +444,26 @@ func TestTOTPEnrollAndStepUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed, _ := decodeSecret(setup.Secret)
-	if _, err := e.s.ConfirmTOTP(bg, se, r.Token, "000000"); !errors.Is(err, ErrBadCode) {
+	if _, _, err := e.s.ConfirmTOTP(bg, se, "000000"); !errors.Is(err, ErrBadCode) {
 		t.Errorf("错误动态码确认: %v", err)
 	}
 	e.advance(10 * time.Minute)
 	if x := e.login("a@x.test", "b3"); x.Stage != StageFull {
 		t.Errorf("未确认就要求动态码")
 	}
-	codes, err := e.s.ConfirmTOTP(bg, se, r.Token, hotp(seed, stepOf(e.clock())))
+	codes, tok, err := e.s.ConfirmTOTP(bg, se, hotp(seed, stepOf(e.clock())))
 	if err != nil || len(codes) != 10 || codes[0] == codes[1] {
 		t.Fatalf("确认: %v %v", codes, err)
 	}
 	if _, err := e.s.Session(bg, other.Token); !errors.Is(err, ErrNoSession) {
 		t.Errorf("绑定后其他会话未作废: %v", err)
 	}
-	if _, err := e.s.Session(bg, r.Token); err != nil {
-		t.Errorf("当前会话被作废: %v", err)
+	// 当前浏览器换发新令牌，旧令牌作废（登录要素变了就轮换）。
+	if _, err := e.s.Session(bg, r.Token); !errors.Is(err, ErrNoSession) {
+		t.Errorf("绑定后当前会话的旧令牌仍有效: %v", err)
+	}
+	if se, err = e.s.Session(bg, tok); err != nil || se.Stage != StageFull || !se.TOTP {
+		t.Fatalf("新令牌: %+v %v", se, err)
 	}
 	// 已启用后不能再从这里重新生成种子（先等发信配额的窗口过去）。
 	e.advance(16 * time.Minute)
@@ -490,7 +512,7 @@ func TestStepUpLimits(t *testing.T) {
 	e := newEnv(t, nil)
 	e.account("a@x.test", RoleAdmin)
 	r := e.login("a@x.test", "b")
-	seed, _ := e.enroll("a@x.test", "b", r.Token)
+	seed, _, _ := e.enroll("a@x.test", "b", r.Token)
 
 	e.advance(10 * time.Minute)
 	lr := e.login("a@x.test", "c")
@@ -520,7 +542,7 @@ func TestNoPlaintextSecretsInDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, codes := e.enroll("a@x.test", "browser-token-xyz", r.Token)
+	seed, codes, _ := e.enroll("a@x.test", "browser-token-xyz", r.Token)
 	cred, err := e.s.NewRecoveryCredential(bg)
 	if err != nil {
 		t.Fatal(err)

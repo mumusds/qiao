@@ -7,6 +7,7 @@
 - [第一批：撤销与换机](#第一批撤销与换机)
 - [第二批：续证与改名](#第二批续证与改名)
 - [第三批：加密备份、恢复与独立检查点](#第三批加密备份恢复与独立检查点)
+- [第四批：网页账号恢复](#第四批网页账号恢复)
 
 # 第一批：撤销与换机
 
@@ -256,3 +257,82 @@
 - 签发端核对之后，端点看到的版本号一次跳 100（`--margin`）。
 - 网关恢复之后、`redeliver` 之前，备份之后入网的设备同步被拒，补交后自动恢复。
 - 检查点目录默认在管理端目录下；不改到独立盘，签发端目录丢失时就没有最新确认记录，只能建立新的信任世代（第 5 批）。
+
+# 第四批：网页账号恢复
+
+决定与理由见 [ADR 0021](../../adr/0021-网页账号恢复.md)。本批没有需要负责人决定的事项：各项都按 WEB-03 原文做，只收紧（单凭邮件码做不了任何一项；受限恢复会话只能换绑）。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 账号安全操作：按用途的邮件挑战、一次事务核对邮件码与当前动态码 | `internal/gateway/auth/recover.go`（`StartSecure`、`stepUp`）、`challenge.go`（新用途、给新地址发信） |
+| 更换认证器（新种子待确认，确认前旧的有效） | `recover.go`（`BeginRebind`）、`session.go`（`ConfirmTOTP`）；网关库第 9 版迁移 `accounts.totp_pending` |
+| 恢复码登录、受限恢复会话 | `recover.go`（`RecoverWithCode`、`RecoverSetup`、`StageRecover`）；`internal/gateway/web/login.go`（`/login/recover`、`/v1/auth/recover`） |
+| 关闭动态码、重新生成恢复码、更换邮箱 | `recover.go`（`DisableTOTP`、`RenewCodes`、`ChangeEmail`）；`internal/gateway/web/account.go`（`/account/op/{op}`） |
+| 控制台恢复（独立恢复凭据） | `recover.go`（`ConsoleRecover`）；`qiao-gateway account recover`（`cmd/qiao-gateway/web.go`） |
+| 账号安全通知；登录要素变化后会话轮换 | `recover.go`（`notify`、`rotate`） |
+| 页面 | `web/templates/account.html`（账号安全页、`secure_op`、配对页与恢复码页）、`login.html`（动态码页的恢复入口、`recover`） |
+| 网关恢复时清掉待确认种子 | `internal/recovery/recovery.go`（`Void`） |
+| 实验网脚本 | `test/integration/m2a/account_lab.sh`；`test/integration/lib/mailcode.py` 取码时跳过不含码的通知 |
+| 文档 | ADR 0021；dev/06、07、10、12；`api/openapi/v1.yaml` |
+
+没有新增依赖；`third_party/nebula/` 没有改动；设备接口与本机接口没有改动。
+
+### 修掉的缺口
+
+- 账号安全页写着“关闭或更换认证器……在后续版本提供”；恢复码生成了却没有使用入口；独立恢复凭据只能生成不能用。现在都有了。
+- 开启动态码后当前会话的令牌不变：改为一律轮换。
+- 网关从备份恢复后恢复码全部作废（ADR 0020），但没有办法重新生成：新增“重新生成恢复码”。
+
+## 2. 已运行验证
+
+### 2.1 实验网
+
+`test/integration/m2a/account_lab.sh`（新增），输出 [`lab/account_lab.txt`](lab/account_lab.txt)，64 项全部通过。只用网关 G 与节点 S（收信桩与 curl “浏览器”、无头浏览器）。
+
+1. **开启动态码**：显示 10 个恢复码，给本人发通知；账号安全页显示恢复码余量与三项操作入口（[`lab/account-page.html`](lab/account-page.html)，防伪令牌已隐去）。
+2. **更换认证器**：确认邮件写明用途；只有邮件码、动态码错误都不给新的配对资料；确认之前其他会话照常、旧认证器仍能登录；新认证器首码确认后换发当前会话，其他浏览器退出，旧种子与旧恢复码不再被接受，通知本人。
+3. **用恢复码**：动态码页有入口；同一枚恢复码两个浏览器同时提交只成功一次；受限恢复会话进不了任何管理页面，也发起不了别的操作；换绑完成前原有会话照常，完成后全部退出；用过的与换绑前没用过的恢复码、丢失的那个认证器都不再被接受；“用了一枚恢复码”“用恢复码更换了认证器”两封通知。
+4. **重新生成恢复码、关闭动态码**：只有邮件码关不掉，恢复码不能代替当前动态码；邮件码加当前动态码才关闭，控制台 `account list` 显示未开启。
+5. **更换邮箱**：新旧地址各一封确认邮件；只有原地址的码不改；两个码都对才改，角色不变；通知原地址（新地址打了掩码）；之后原地址收不到登录码，页面应答不变。
+6. **两者都丢**：只有邮箱访问权时停在动态码页；错误的凭据被拒；`qiao-gateway account recover --credential-file … --new-email …` 清除动态码、改邮箱、退出全部会话，原地址与新地址都收到通知（[`lab/account-mail-notice.txt`](lab/account-mail-notice.txt)）；同一份凭据不能用第二次；用掉后可以重新生成。
+7. **留痕与秘密**：操作记录页有各项操作的中文名，重新生成独立恢复凭据也留痕；10 封通知里没有任何验证码或恢复码；网关目录（库及其日志文件）、网关日志与证据目录里查了 74 项秘密（种子、恢复码、恢复凭据、验证码），都没有。
+8. **页面**：账号安全页、四个操作页、动态码页与恢复码页由无头浏览器打开（深色、浅色、400px 窄窗各一张，[`lab/pages/`](lab/pages/)）：只请求本站、没有脚本、窄窗不横向溢出；与 M1-D 页面的版式一致。
+
+实验网里发现并修正了一处缺陷：`qiao-gateway account recover` 在控制台用的是一个拒绝发信的替身，写通知失败使整个恢复事务回滚，命令退出码 1。单元测试用的是假邮件队列，没有覆盖到。改为把通知在同一事务里放进库里的加密发信队列，由运行中的网关每秒取出投递（ADR 0021 第 8 节已写明）。脚本本身也修了一处：受限恢复会话里试图发起其他操作的那一步改写了保存配对页的文件，下一步取不到防伪令牌。
+
+脚本先输出到临时目录跑到全部通过，再写进证据目录跑一遍，全部通过。
+
+回归（输出写到临时目录）：`m1d/web_lab`、`m1d/site_lab`、`m2a/restore_lab` 全部通过。第一遍三个都在 A 与别的节点之间不通：第三批回归跑过的 `m0c/tun_leak.sh` 在第 4 节起的隧道持有者没有被收掉，一直占着 A 上的 `qiao0`。原因是那一节在 `{ … } | tee` 的子 shell 里起持有者，退出清理看不到它的进程号。脚本改为把进程号写进文件，清理时按文件收掉；重跑 `tun_leak` 后 A 上不再留下接口，三个脚本重跑通过。第三批回归表里 `m0c/tun_leak` 的“通过”指它自身的结论，那一遍留下的持有者是这里查到的。
+
+### 2.2 单元测试
+
+- `internal/gateway/auth`：
+  - `TestRebind`：只有邮件码、动态码错都不行；换绑的码不能拿去关闭；确认前旧认证器能登录；确认后旧种子、旧恢复码、旧会话作废；通知。
+  - `TestDisableNeedsTOTP`：只有邮件码、恢复码代替动态码都关不掉。
+  - `TestRecoveryCodeLogin`：管理会话不能用恢复码；受限恢复会话不能发起其他操作；换绑后旧种子、用过与没用过的旧恢复码都作废；通知里没有恢复码。
+  - `TestRecoveryCodeConcurrent`：8 个受限凭据同时提交同一枚码，只成功一次。
+  - `TestRecoveryCodeAttempts`：恢复码与动态码共用试错次数。
+  - `TestRenewCodes`、`TestChangeEmail`（缺任何一个码、两码对调、换目标地址都不行；新地址已被占用时不发信）、`TestConsoleRecover`（错误凭据、没有的账号、用第二次都拒绝；用掉后可以重新生成）。
+  - `TestTOTPEnrollAndStepUp` 改为期待开启后会话轮换。
+- `internal/gateway/web`：`TestAccountRecoveryPages`（各页面经 HTTP 走一遍；受限恢复会话访问管理页面都跳回 `/login/recover`；各操作都有中文名）。
+- `make all`、`make race` 通过；`go test -race -count=3 ./internal/gateway/auth/` 通过。
+
+## 3. 已从源码核实
+
+- 恢复码的消费是 `update recovery_codes set used_at = ? where account_id = ? and code_mac = ? and used_at = 0`，以影响行数判定；SQLite 写事务串行，所以同一枚码不会被两次成功消费（`internal/gateway/auth/recover.go`）。
+- 受限恢复会话不是 `StageFull`：网站的 `authed` 对它一律跳回恢复页，`base` 不给它导航；鉴别服务里除 `RecoverSetup` 与 `ConfirmTOTP` 外的操作都要求 `StageFull`。
+- 账号安全操作的挑战以会话的防伪令牌为“浏览器标识”；`rotate` 删除本账号的全部挑战，所以会话一换，未用完的挑战即作废。
+- 通知邮件的正文只由站点名、掩码后的邮箱、固定的变更文字与时间拼成（`notify`），不经手任何码。
+
+## 4. 尚待验证
+
+- 真实认证器 App（手机）扫码、手机与网关的时钟偏差：待内网真机验证。
+- 真实邮件客户端里通知邮件的显示：待内网真机验证。
+- 实验网只在 G、S 两个节点之间验证；网站经真实浏览器操作的体验（不是 curl 与无头浏览器）：待内网真机验证。
+
+## 5. 已知限度
+
+- 独立恢复凭据用掉以后、重新生成之前，“两者都丢”没有出路；控制台输出会提示马上重新生成。
+- 发信配额记在网关内存里，重启即清零（M1-D 起如此，dev/10 已写明）。

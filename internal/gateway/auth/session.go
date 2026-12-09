@@ -6,7 +6,6 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -40,7 +39,7 @@ func (s *Service) newSession(tx *sql.Tx, account int64, stage string, now time.T
 	}
 	max := now.Add(s.o.SessionMax)
 	attempts := 0
-	if stage == StageTOTP {
+	if stage == StageTOTP || stage == StageRecover {
 		max, attempts = now.Add(s.o.StepUpTTL), s.o.TOTPAttempts
 	}
 	_, err = tx.Exec(`insert into web_sessions(id, account_id, stage, csrf, created_at, last_seen_at, max_until, attempts_left) values(?,?,?,?,?,?,?,?)`,
@@ -225,7 +224,7 @@ type TOTPSetup struct {
 
 // BeginTOTP 在核验了新鲜的邮件挑战之后生成种子（WEB-03：先核验新鲜邮件挑战，再生成配对资料）。
 // 种子加密保存，状态为“待确认”；确认之前登录不要求动态码。已启用的账号不能在这里重新生成
-// （关闭与换绑须当前动态码或等强恢复流程，见 M2-A）。
+// （换绑走 BeginRebind，须当前动态码；丢了认证器走恢复码，见 recover.go）。
 func (s *Service) BeginTOTP(ctx context.Context, sess *Session, browser, emailCode string) (*TOTPSetup, error) {
 	if sess == nil || sess.Stage != StageFull {
 		return nil, ErrNoSession
@@ -274,33 +273,32 @@ func (s *Service) BeginTOTP(ctx context.Context, sess *Session, browser, emailCo
 	return &TOTPSetup{URI: TOTPURI(s.o.SiteName, sess.Email, seed), Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(seed)}, nil
 }
 
-// ConfirmTOTP 用一次正确的动态码完成绑定，返回只显示一次的恢复码（库里只存其验证值）。
-// 绑定后该账号的其他会话全部作废；keepToken 是当前会话，保留。
-func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, keepToken, code string) ([]string, error) {
-	if sess == nil || sess.Stage != StageFull {
-		return nil, ErrNoSession
+// ConfirmTOTP 用新认证器上的一次正确动态码完成绑定——开启时的种子，或换绑时待确认的新种子——
+// 返回只显示一次的恢复码（库里只存其验证值）与当前浏览器的新会话令牌：登录要素变了，
+// 本账号原有的会话全部作废，当前会话也轮换。换绑时旧种子与旧恢复码随之作废，并通知本人。
+// 受限恢复会话只能确认换绑，确认后得到管理会话。
+func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, code string) ([]string, string, error) {
+	if sess == nil || (sess.Stage != StageFull && sess.Stage != StageRecover) {
+		return nil, "", ErrNoSession
 	}
 	now := s.now()
 	if !s.lim.allow(fmt.Sprintf("confirm/%d", sess.AccountID), Limit{N: 5, Window: 15 * time.Minute}, now) {
-		return nil, ErrTooManyTries
+		return nil, "", ErrTooManyTries
 	}
-	codes := make([]string, 10)
-	for i := range codes {
-		raw, err := randToken(9)
-		if err != nil {
-			return nil, err
-		}
-		raw = strings.ToLower(strings.NewReplacer("-", "x", "_", "y").Replace(raw))
-		codes[i] = raw[:4] + "-" + raw[4:8] + "-" + raw[8:12]
-	}
+	var codes []string
+	var tok string
 	err := s.db.Update(ctx, func(tx *sql.Tx) error {
-		var sealed []byte
+		var sealed, pending []byte
 		var st int
-		if err := tx.QueryRow(`select totp_seed, totp_state from accounts where id = ?`, sess.AccountID).Scan(&sealed, &st); err != nil {
+		if err := tx.QueryRow(`select totp_seed, totp_pending, totp_state from accounts where id = ?`, sess.AccountID).Scan(&sealed, &pending, &st); err != nil {
 			return err
 		}
-		if st != 1 {
+		rebind := st == 2 && pending != nil
+		if !rebind && (st != 1 || sess.Stage != StageFull) {
 			return ErrTOTPState
+		}
+		if rebind {
+			sealed = pending
 		}
 		seed, err := s.keys.Box("totp-seed").Open(sealed, s.seedAD(sess.AccountID))
 		if err != nil {
@@ -310,22 +308,26 @@ func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, keepToken, cod
 		if verr != nil {
 			return ErrBadCode
 		}
-		if _, err := tx.Exec(`update accounts set totp_state = 2, totp_last_step = ?, updated_at = ? where id = ?`, step, now.Unix(), sess.AccountID); err != nil {
+		if _, err := tx.Exec(`update accounts set totp_state = 2, totp_seed = ?, totp_pending = null, totp_last_step = ?, updated_at = ? where id = ?`, sealed, step, now.Unix(), sess.AccountID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`delete from recovery_codes where account_id = ?`, sess.AccountID); err != nil {
+		if codes, err = s.newRecoveryCodes(tx, sess.AccountID); err != nil {
 			return err
 		}
-		for _, c := range codes {
-			if _, err := tx.Exec(`insert into recovery_codes(account_id, code_mac) values(?, ?)`, sess.AccountID, s.keys.MAC("recovery-code", s.seedAD(sess.AccountID), []byte(c))); err != nil {
-				return err
-			}
+		if tok, err = s.rotate(tx, sess.AccountID, now); err != nil {
+			return err
 		}
-		_, err = tx.Exec(`delete from web_sessions where account_id = ? and id <> ?`, sess.AccountID, hashToken(keepToken))
-		return err
+		what := "开启了动态码二次验证"
+		switch {
+		case rebind && sess.Stage == StageRecover:
+			what = "用恢复码更换了认证器，旧认证器与旧恢复码已作废"
+		case rebind:
+			what = "更换了认证器，旧认证器与旧恢复码已作废"
+		}
+		return s.notify(tx, sess.Email, what+"；其他浏览器上的会话已退出", now)
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return codes, nil
+	return codes, tok, nil
 }

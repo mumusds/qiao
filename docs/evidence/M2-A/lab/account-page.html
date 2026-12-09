@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>账号安全 · 实验网</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app">
+<aside class="side">
+<div class="brand-row"><svg class="logo" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"></rect><path d="M5 19c2-7 6-10 9-10s7 3 9 10M5 19h18M10 19v-5M14 19v-8M18 19v-5"></path></svg><span class="site">实验网</span></div>
+<nav><a href="/overview">总览</a><a href="/devices">设备</a><a href="/grants">授权</a><a href="/policy">访问策略</a><a href="/audit">审计</a><a href="/accounts">账号管理</a><a href="/account" class="on" aria-current="page">账号安全</a></nav>
+<div class="who"><span>admin@corp.test</span><span class="role">管理员</span>
+<form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="（已隐去）"><button class="link" type="submit">退出</button></form></div>
+</aside>
+<div class="content">
+
+
+<main>
+<h1>账号安全</h1>
+<p class="sub">你自己的登录方式。</p>
+
+<div class="card">
+<h2>登录方式</h2>
+<p>邮箱 <b>admin@corp.test</b>，角色 管理员。每次登录都要邮件验证码。</p>
+<p class="mute">本次会话在空闲 30 分钟后失效，最晚 2026-12-09 21:52 失效。</p>
+<div class="row"><a href="/account/op/email">更换登录邮箱</a></div>
+</div>
+<div class="card">
+<h2>动态码二次验证（TOTP）</h2>
+
+<div class="note ok">已开启。登录时邮件验证码之后还要输入认证器上的动态码。</div>
+<p class="mute">未用的恢复码还有 10 个。</p>
+<div class="row"><a href="/account/op/rebind">更换认证器</a><a href="/account/op/codes">重新生成恢复码</a><a href="/account/op/disable">关闭动态码</a></div>
+
+</div>
+</main>
+
+<footer>实验网 · 本网站只展示状态与管理账号；它不能代替设备所有者在自己的设备上同意访问。</footer>
+</div>
+</div>
+</body>
+</html>

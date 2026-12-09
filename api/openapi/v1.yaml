@@ -260,6 +260,22 @@ paths:
       responses:
         "303": {description: "成功 → /overview；动态码不对 → /login/totp?e=1；凭据失效 → /login"}
         "403": {description: "Origin 或 csrf 不符"}
+  /v1/auth/recover:
+    post:
+      summary: 丢了认证器：用一枚恢复码进入受限恢复会话，并给出新认证器的配对资料（WEB-03，ADR 0021）
+      description: >
+        认证：邮件验证码刚通过的受限凭据（即“新鲜邮件挑战”），或已进入的受限恢复会话。
+        受限凭据 + code：恢复码在条件更新里消费，同一枚码并发提交只有一次成功；码不对扣受限凭据的试错次数
+        （与动态码共用 5 次）。成功后受限凭据作废，换发受限恢复会话 cookie（寿命 5 分钟），通知本人。
+        受限恢复会话只能为本账号换绑认证器（再次提交即重新生成配对资料，以最后一份为准）；访问任何管理页面都跳回 /login/recover。
+        在 /account/totp/confirm 确认新认证器后才得到管理会话。操作记录：login.recover、totp.begin。
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf], properties: {csrf: {type: string}, code: {type: string, description: "恢复码；受限恢复会话里不需要"}}}}}
+      responses:
+        "200": {description: "配对页（text/html，禁止缓存）"}
+        "303": {description: "恢复码不对 → /login/recover?e=1；凭据失效 → /login"}
+        "403": {description: "Origin 或 csrf 不符"}
   /v1/auth/logout:
     post:
       summary: 注销当前会话，服务端立即作废（WEB-01）
@@ -310,9 +326,44 @@ paths:
       responses: {"200": {description: "配对页（text/html，禁止缓存）"}}
   /account/totp/confirm:
     post:
-      summary: 用首个动态码完成绑定；返回只显示一次的 10 个恢复码，并作废该账号的其他会话
-      description: 认证：管理会话。动态码错误时不重新显示种子。操作记录：totp.enable。
+      summary: 用新认证器上的首个动态码完成绑定；返回只显示一次的 10 个恢复码
+      description: >
+        认证：管理会话，或受限恢复会话（只能确认换绑）。确认的是开启时生成的种子，或换绑、恢复时生成的待确认种子；
+        换绑时旧种子与旧恢复码随之作废。成功后本账号的全部会话作废（含当前的），当前浏览器换发新的会话 cookie，
+        并给本人发账号安全通知（不含任何码）。动态码错误时不重新显示种子。
+        操作记录：totp.enable / totp.rebind / totp.recover。
       responses: {"200": {description: "恢复码页或重试页（text/html，禁止缓存）"}}
+  /account/op/{op}/start:
+    post:
+      summary: 账号安全操作：向本人邮箱发确认邮件（WEB-03，ADR 0021）
+      description: >
+        认证：管理会话，只能操作本人。op：rebind（更换认证器）、codes（重新生成恢复码）、disable（关闭动态码）——这三项须已开启动态码；
+        email（更换登录邮箱）——表单 email 为新地址，新旧两个地址各发一码；新地址已被别的账号使用时不发信，但页面照常显示“已发出”。
+        验证码绑定用途与当前会话，换了会话须重来。受限凭据与受限恢复会话访问时跳回各自的页面。
+      parameters: [{name: op, in: path, required: true, schema: {type: string, enum: [rebind, codes, disable, email]}}]
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf], properties: {csrf: {type: string}, email: {type: string, maxLength: 254}}}}}
+      responses:
+        "200": {description: "填码页（text/html）"}
+        "303": {description: "未登录或不在管理会话 → 相应页面；未开启动态码时做前三项 → /account"}
+        "403": {description: "Origin 或 csrf 不符"}
+  /account/op/{op}/confirm:
+    post:
+      summary: 账号安全操作：核对邮件码与当前动态码后执行
+      description: >
+        认证：管理会话。code 是邮件码；email 操作另有 code_new（新地址的码）与 email（新地址）；账号已开启动态码时还要 totp（当前动态码，
+        同一时间步只接受一次；恢复码不能代替）。全部成立才执行，任何一项不对都只说“不正确”，并给所涉挑战各扣一次试错次数。
+        rebind：给出新认证器的配对页，确认之前旧认证器照常有效；codes：显示 10 个新恢复码，旧的作废；
+        disable：清除种子与恢复码；email：改登录邮箱并通知原地址。disable 与 email 之后本账号的全部会话作废，当前浏览器换发 cookie。
+        操作记录：totp.begin / totp.codes / totp.disable / account.email。
+      parameters: [{name: op, in: path, required: true, schema: {type: string, enum: [rebind, codes, disable, email]}}]
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, code], properties: {csrf: {type: string}, code: {type: string}, code_new: {type: string}, email: {type: string}, totp: {type: string}}}}}
+      responses:
+        "200": {description: "结果页、配对页或带错误提示的填码页（text/html，禁止缓存）"}
+        "403": {description: "Origin 或 csrf 不符"}
 components:
   responses:
     Error:

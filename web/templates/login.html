@@ -47,7 +47,33 @@
 <input id="totp" class="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" required autofocus>
 <div class="row"><button type="submit">验证</button></div>
 </form>
+<div class="row"><a href="/login/recover">认证器不在手边？用恢复码</a><form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" type="submit">取消并返回登录</button></form></div>
+</div>
+</main>
+{{template "foot" .}}{{end}}
+
+{{define "recover"}}{{template "head" .}}
+<main class="narrow">
+<div class="card">
+<h1>用恢复码登录</h1>
+{{if .Err}}<div class="note bad">恢复码不正确或已用过。多次错误后须从邮件验证码重新开始。</div>{{end}}
+{{if .Recovering}}
+<p>恢复码已通过。请为这个账号绑定新的认证器；绑定完成之前，这里只能做这一件事。</p>
+<form method="post" action="/v1/auth/recover">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="row"><button type="submit">显示新的配对二维码</button></div>
+</form>
+{{else}}
+<p>认证器丢了或不在手边时，填一枚开启动态码时保存的恢复码。之后须马上绑定新的认证器；完成后旧认证器、全部旧恢复码与其他会话作废，并通知你的邮箱。</p>
+<form method="post" action="/v1/auth/recover">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="rc">恢复码</label>
+<input id="rc" class="code" name="code" type="text" autocomplete="off" spellcheck="false" maxlength="20" required autofocus>
+<div class="row"><button type="submit">继续</button></div>
+</form>
+{{end}}
 <div class="row"><form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" type="submit">取消并返回登录</button></form></div>
+<p class="mute">恢复码也丢了，或邮箱已收不到信：请联系能登录网关主机的管理员，用安装时登记的独立恢复凭据处理。</p>
 </div>
 </main>
 {{template "foot" .}}{{end}}

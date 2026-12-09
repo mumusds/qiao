@@ -58,10 +58,13 @@ func (b *box) code(t *testing.T, to string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	m := b.msgs[to]
-	if len(m) == 0 {
-		t.Fatalf("没有发给 %s 的邮件", to)
+	for i := len(m) - 1; i >= 0; i-- { // 跳过不含码的账号安全通知
+		if c := codeRE.FindStringSubmatch(m[i]); c != nil {
+			return c[1]
+		}
 	}
-	return codeRE.FindStringSubmatch(m[len(m)-1])[1]
+	t.Fatalf("没有发给 %s 的验证码邮件", to)
+	return ""
 }
 
 type site struct {
@@ -86,8 +89,11 @@ func (s *site) advance(d time.Duration) {
 
 func newSite(t *testing.T) *site {
 	t.Helper()
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "gw.db"), []store.Migration{
-		{Version: 1, SQL: `create table _p1(x integer) strict`}, {Version: 2, SQL: `create table _p2(x integer) strict`}, {Version: 3, SQL: `create table _p3(x integer) strict`}, auth.Migration})
+	ms := []store.Migration{{Version: 1, SQL: `create table _p1(x integer) strict`}, {Version: 2, SQL: `create table _p2(x integer) strict`}, {Version: 3, SQL: `create table _p3(x integer) strict`}, auth.Migration}
+	for v := 5; v <= 8; v++ {
+		ms = append(ms, store.Migration{Version: v, SQL: fmt.Sprintf("create table _p%d(x integer) strict", v)})
+	}
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "gw.db"), append(ms, auth.MigrationRecover))
 	if err != nil {
 		t.Fatal(err)
 	}

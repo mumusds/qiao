@@ -77,7 +77,7 @@ create table policy_drafts(
   created_at     integer not null,
   resolved_at    integer not null default 0
 ) strict;
-`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew}, store.Migration{Version: 8, SQL: recovery.Migration})
+`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew}, store.Migration{Version: 8, SQL: recovery.Migration}, auth.MigrationRecover)
 
 var (
 	ErrStale = errors.New("sync: 策略版本不高于网关已有的版本")

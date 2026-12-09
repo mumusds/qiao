@@ -26,6 +26,10 @@ HOLDER=""
 
 cleanup() {
   [ -n "$HOLDER" ] && kill -9 "$HOLDER" 2>/dev/null || true
+  # 第 4 节的持有者是在下面 { … } | tee 的子 shell 里起的，这里看不到 $HOLDER：按文件里的进程号收掉，
+  # 否则它一直占着 A 上的 qiao0，后面的实验在 A 上起不了隧道。
+  local p; p="$(cat "$BIN/holder.pid" 2>/dev/null || true)"
+  [ -n "$p" ] && grep -q tunhold "/proc/$p/cmdline" 2>/dev/null && kill -9 "$p" 2>/dev/null || true
   ina "$BIN/guardctl" remove 2>/dev/null || true
   ina ip route del default 2>/dev/null || true
   ing nft delete table ip m0c_count 2>/dev/null || true
@@ -57,7 +61,7 @@ print(n)' 2>/dev/null || echo 0; }
 start_holder() {
   # 直接调用 ip（它会 exec 成 tunhold），这样 $! 就是持有者本身的进程号
   ip netns exec "$A" "$BIN/tunhold" "$TUN" "$SELF" > "$BIN/holder.out" 2>&1 &
-  HOLDER=$!
+  HOLDER=$!; echo "$HOLDER" >"$BIN/holder.pid"
   for _ in $(seq 50); do grep -q READY "$BIN/holder.out" 2>/dev/null && return 0; sleep 0.1; done
   echo "隧道持有者未就绪" >&2; cat "$BIN/holder.out" >&2; exit 1
 }

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -58,15 +57,10 @@ func openWeb(ctx context.Context, dir, unlockFile string, create bool) (*webEnv,
 	return &webEnv{dir, cfg, db, unlock, keys}, nil
 }
 
-// nullMailer 给只管账号的子命令用：它们不发信。
-type nullMailer struct{}
-
-func (nullMailer) Enqueue(*sql.Tx, string, string, string, time.Time) error {
-	return errors.New("这个命令不发信")
-}
-
+// auth 给控制台子命令用。它们自己不连 SMTP：要发的信（如控制台恢复的通知）在同一事务里放进库里的加密队列，
+// 由运行中的网关每秒取出投递；网关没在运行时等它启动，过期未投的丢弃。
 func (e *webEnv) auth() (*auth.Service, error) {
-	return setup.NewAuth(e.db, e.keys, nullMailer{}, e.cfg.Web)
+	return setup.NewAuth(e.db, e.keys, mail.NewQueue(e.db, e.keys.Box("mail"), nil, time.Now, slog.Default()), e.cfg.Web)
 }
 
 func webSet(dir string, args []string) error {
@@ -244,11 +238,13 @@ func mailStatus(dir string, args []string) error {
 
 func account(dir string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role> [选项]")
+		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role|recover> [选项]")
 	}
 	fs := flag.NewFlagSet(program+" account "+args[0], flag.ExitOnError)
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	email := fs.String("email", "", "账号邮箱")
+	credFile := fs.String("credential-file", "", "recover：独立恢复凭据文件（仅属主可读）")
+	newEmail := fs.String("new-email", "", "recover：同时把登录邮箱改为这个地址（原地址已收不到信时）")
 	role := fs.String("role", "", "角色：admin（管理员）/ operator（受限操作者）/ auditor（只读审计员）")
 	asJSON := fs.Bool("json", false, "输出 JSON")
 	fs.Parse(args[1:])
@@ -326,8 +322,30 @@ func account(dir string, args []string) error {
 		}
 		note("account.role", a.Email+"（"+auth.RoleText[auth.Role(*role)]+"）")
 		fmt.Printf("%s 的角色改为 %s；它的现有会话已全部作废。\n", a.Email, auth.RoleText[auth.Role(*role)])
+	case "recover":
+		// 邮箱与认证器都失去时（WEB-03）：只在网关主机上，凭安装时登记的独立恢复凭据。
+		if *credFile == "" {
+			return errors.New("需要 --credential-file：独立恢复凭据只从文件读，不从参数或终端读")
+		}
+		cred, err := keystore.ReadSecretFile(*credFile)
+		if err != nil {
+			return err
+		}
+		a, err := svc.ConsoleRecover(ctx, *email, string(cred), *newEmail)
+		if err != nil {
+			svc.Log(ctx, auth.Op{Actor: "console", Action: "account.recover", Object: *email, Result: "failed", Detail: err.Error(), Source: "local"})
+			return err
+		}
+		obj := a.Email
+		if *newEmail != "" {
+			obj = *email + " → " + a.Email
+		}
+		note("account.recover", obj)
+		fmt.Printf("已用独立恢复凭据恢复 %s：动态码与恢复码已清除，全部会话已退出；通知邮件已放进发信队列，由运行中的网关投递。\n", a.Email)
+		fmt.Println("这份独立恢复凭据已经用掉。请立即运行 qiao-gateway recovery-credential --out <新文件> 重新生成，并离线保存。")
+		fmt.Println("该账号下次用邮件验证码登录后，应在“账号安全”里重新开启动态码。")
 	default:
-		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role> [选项]")
+		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role|recover> [选项]")
 	}
 	return nil
 }
@@ -357,6 +375,7 @@ func recoveryCredential(dir string, args []string) error {
 	if err := cli.WriteSecretFile(*out, []byte(raw+"\n")); err != nil {
 		return fmt.Errorf("凭据已登记但写文件失败，它无法再次导出：%w", err)
 	}
+	svc.Log(ctx, auth.Op{Actor: "console", Action: "recovery.credential", Result: "ok", Detail: "网关主机控制台", Source: "local"})
 	fmt.Printf("独立恢复凭据已写入 %s。网关只保存它的验证值，无法再次导出；请把文件转移到离线介质保管后从本机删除。\n", *out)
 	return nil
 }
