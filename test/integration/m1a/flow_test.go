@@ -25,6 +25,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/endpoint"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
+	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/store"
@@ -63,7 +64,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	gwDir := t.TempDir()
-	db, err := store.Open(ctx, filepath.Join(gwDir, "gateway.db"), enroll.Migrations)
+	db, err := store.Open(ctx, filepath.Join(gwDir, "gateway.db"), gwsync.Migrations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func (w *world) approve(deviceFingerprint string) error {
 		if err != nil {
 			return err
 		}
-		return w.gw.Issue(ctx, w.adm, control.IssuePayload{EnrollmentID: it.EnrollmentID, Binding: iss.Binding, CertPEM: string(iss.CertPEM)})
+		return w.gw.Issue(ctx, w.adm, control.IssuePayload{EnrollmentID: it.EnrollmentID, Binding: iss.Binding, CertPEM: string(iss.CertPEM), Name: iss.Name})
 	}
 	return fmt.Errorf("没有指纹为 %s 的待批申请", deviceFingerprint)
 }

@@ -11,11 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/preflight"
+	"github.com/mumusds/qiao/internal/ratelimit"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -86,6 +88,9 @@ create unique index enrollments_name on enrollments(name_key)     where state <>
 create table admin_nonces(nonce blob primary key, seen_at integer not null) strict;
 `}}
 
+// MigrationNames 给入网表加上显示名对象一列。它排在网关库迁移的第 5 版（见 internal/gateway/sync）。
+const MigrationNames = `alter table enrollments add column name_obj blob;`
+
 // Enrollment 是返回给调用方的申请视图。
 type Enrollment struct {
 	ID          string
@@ -103,9 +108,20 @@ type Enrollment struct {
 
 // Service 是入网登记服务。
 type Service struct {
-	db    *store.DB
-	trust *core.TrustBundle
-	now   func() time.Time
+	db      *store.DB
+	trust   *core.TrustBundle
+	now     func() time.Time
+	limiter *ratelimit.Limiter
+	limit   atomic.Pointer[ratelimit.Limit] // nil：不限速
+}
+
+// SetRateLimit 设置入网接口按来源地址的限速；n<=0 关闭。
+func (s *Service) SetRateLimit(n int, window time.Duration) {
+	if n <= 0 {
+		s.limit.Store(nil)
+		return
+	}
+	s.limit.Store(&ratelimit.Limit{N: n, Window: window})
 }
 
 func NewService(db *store.DB, trust *core.TrustBundle, now func() time.Time) (*Service, error) {
@@ -115,7 +131,7 @@ func NewService(db *store.DB, trust *core.TrustBundle, now func() time.Time) (*S
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{db: db, trust: trust, now: now}, nil
+	return &Service{db: db, trust: trust, now: now, limiter: ratelimit.New()}, nil
 }
 
 func hashInvite(token string) []byte {
@@ -301,14 +317,39 @@ func (s *Service) Pending(ctx context.Context) ([]Enrollment, error) {
 
 // Issue 保存签发端送回的设备绑定与证书。保存前用信任根完整验证，并核对它们对应这条申请
 // 的三把公钥和候选地址。验证不过的对象不会进库，设备也就领不到。
-func (s *Service) Issue(ctx context.Context, id string, bindingRaw, certPEM []byte) error {
+//
+// nameRaw 是签发密钥签署的显示名对象，可以为空（旧版管理端）；给了就必须验签通过、指向这台设备、
+// 版本不低于绑定里的 NameVersion，且名称与申请时登记的规范化名称一致——网关不接受“签的是另一个名字”。
+func (s *Service) Issue(ctx context.Context, id string, bindingRaw, certPEM, nameRaw []byte) error {
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
 		e, err := s.get(ctx, tx, `id = ?`, id)
 		if err != nil {
 			return err
 		}
+		checkName := func(b *core.DeviceBinding) error {
+			if nameRaw == nil {
+				return nil
+			}
+			var n core.DeviceName
+			if err := core.Verify(nameRaw, s.trust.NetworkID, s.trust.Resolver(), &n); err != nil {
+				return fmt.Errorf("%w: 显示名对象验证失败", identity.ErrIssuedMismatch)
+			}
+			if n.DeviceID != b.DeviceID || n.NameVersion < b.NameVersion || n.Name != e.Name {
+				return fmt.Errorf("%w: 显示名对象与这条申请不符", identity.ErrIssuedMismatch)
+			}
+			return nil
+		}
 		if e.State == StateIssued && bytes.Equal(e.Binding, bindingRaw) && e.CertPEM == string(certPEM) {
-			return nil // 签发端重试，幂等
+			// 签发端重试，幂等。此前没有名称对象的补上。
+			var b core.DeviceBinding
+			if nameRaw == nil || core.Verify(bindingRaw, s.trust.NetworkID, s.trust.Resolver(), &b) != nil {
+				return nil
+			}
+			if err := checkName(&b); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `update enrollments set name_obj = ? where id = ? and name_obj is null`, nameRaw, id)
+			return err
 		}
 		if e.State != StatePending {
 			return fmt.Errorf("%w: 当前为 %s", ErrState, e.State)
@@ -325,8 +366,11 @@ func (s *Service) Issue(ctx context.Context, id string, bindingRaw, certPEM []by
 		if b.VirtualIP != e.VirtualIP {
 			return fmt.Errorf("%w: 签发地址 %s 不是候选地址 %s", identity.ErrIssuedMismatch, b.VirtualIP, e.VirtualIP)
 		}
-		_, err = tx.ExecContext(ctx, `update enrollments set state='issued', binding=?, cert_pem=?, updated_at=? where id=? and state='pending'`,
-			bindingRaw, string(certPEM), s.now().Unix(), id)
+		if err := checkName(b); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `update enrollments set state='issued', binding=?, cert_pem=?, name_obj=?, updated_at=? where id=? and state='pending'`,
+			bindingRaw, string(certPEM), nameRaw, s.now().Unix(), id)
 		return err
 	})
 }

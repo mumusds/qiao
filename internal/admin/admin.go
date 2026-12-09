@@ -63,7 +63,10 @@ create table devices(
 create unique index devices_active_ip on devices(virtual_ip) where state = 'active';
 -- 出现过的全部公钥，永不删除：撤销的设备不能带着旧密钥回来，一把密钥不能属于两台设备或两种用途。
 create table used_keys(pubkey blob primary key, device_id text not null) strict;
-`}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}}
+`}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}, {Version: 4, SQL: `
+-- 显示名对象（core.DeviceName，签发密钥签署）。早先登记的设备在下次批准重试或改名时补签。
+alter table devices add column name_obj blob;
+`}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {
@@ -251,6 +254,12 @@ type Issued struct {
 	DeviceID string
 	Binding  []byte
 	CertPEM  []byte
+	Name     []byte // 签名的显示名对象
+}
+
+// signName 签一份显示名对象。
+func (a *Admin) signName(deviceID, name string, version uint64) ([]byte, error) {
+	return core.Sign(a.issuer, core.DeviceName{NetworkID: a.Trust.NetworkID, DeviceID: deviceID, Name: name, NameVersion: version, IssuedAt: a.now().Unix()})
 }
 
 // Approve 核对指纹后签发设备证书与设备绑定，并在登记簿里原子登记。
@@ -267,9 +276,9 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 	req := rv.Request
 	var out *Issued
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
-		var id, state, ip, certPEM string
-		var binding []byte
-		err := tx.QueryRowContext(ctx, `select device_id, state, virtual_ip, binding, cert_pem from devices where auth_key = ?`, req.AuthPublicKey).Scan(&id, &state, &ip, &binding, &certPEM)
+		var id, state, ip, certPEM, name string
+		var binding, nameObj []byte
+		err := tx.QueryRowContext(ctx, `select device_id, state, virtual_ip, binding, cert_pem, name, name_obj from devices where auth_key = ?`, req.AuthPublicKey).Scan(&id, &state, &ip, &binding, &certPEM, &name, &nameObj)
 		if err == nil {
 			if state != "active" {
 				return ErrAlreadyOther
@@ -277,7 +286,15 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 			if ip != rv.CandidateIP {
 				return fmt.Errorf("%w: 该设备已登记在 %s", identity.ErrIPInUse, ip)
 			}
-			out = &Issued{DeviceID: id, Binding: binding, CertPEM: []byte(certPEM)}
+			if nameObj == nil { // 本功能之前登记的设备：补签初始名称
+				if nameObj, err = a.signName(id, name, 1); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `update devices set name_obj = ? where device_id = ?`, nameObj, id); err != nil {
+					return err
+				}
+			}
+			out = &Issued{DeviceID: id, Binding: binding, CertPEM: []byte(certPEM), Name: nameObj}
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -331,8 +348,12 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `insert into devices(device_id, auth_key, virtual_ip, name, state, binding, cert_pem, created_at) values(?,?,?,?,'active',?,?,?)`,
-			deviceID, req.AuthPublicKey, rv.CandidateIP, rv.Name, raw, string(pem), now.Unix()); err != nil {
+		nameObj, err = a.signName(deviceID, rv.Name, b.NameVersion)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into devices(device_id, auth_key, virtual_ip, name, state, binding, cert_pem, created_at, name_obj) values(?,?,?,?,'active',?,?,?,?)`,
+			deviceID, req.AuthPublicKey, rv.CandidateIP, rv.Name, raw, string(pem), now.Unix(), nameObj); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
 				return fmt.Errorf("%w: %v", identity.ErrIPInUse, err)
 			}
@@ -343,7 +364,7 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 				return fmt.Errorf("%w: %v", identity.ErrKeyReuse, err)
 			}
 		}
-		out = &Issued{DeviceID: deviceID, Binding: raw, CertPEM: pem}
+		out = &Issued{DeviceID: deviceID, Binding: raw, CertPEM: pem, Name: nameObj}
 		_, _, err = a.signState(ctx, tx, nil) // 成员变了：同一事务里更新成员快照与策略
 		return err
 	})

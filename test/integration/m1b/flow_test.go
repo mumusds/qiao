@@ -130,7 +130,7 @@ func (w *world) enroll(name string) *node {
 		if err != nil {
 			w.t.Fatal(err)
 		}
-		if err := w.gw.Issue(ctx, w.adm, control.IssuePayload{EnrollmentID: it.EnrollmentID, Binding: iss.Binding, CertPEM: string(iss.CertPEM)}); err != nil {
+		if err := w.gw.Issue(ctx, w.adm, control.IssuePayload{EnrollmentID: it.EnrollmentID, Binding: iss.Binding, CertPEM: string(iss.CertPEM), Name: iss.Name}); err != nil {
 			w.t.Fatal(err)
 		}
 		approved = true

@@ -288,7 +288,7 @@ func TestConcurrentVerifyConsumesOnce(t *testing.T) {
 
 // WEB-02：同一邮箱、同一来源的发信次数有上限；超过后表现不变但不再发信。
 func TestSendQuota(t *testing.T) {
-	e := newEnv(t, func(o *Options) { o.AccountSends = Limit{2, 15 * time.Minute} })
+	e := newEnv(t, func(o *Options) { o.AccountSends = Limit{N: 2, Window: 15 * time.Minute} })
 	e.account("a@x.test", RoleAdmin)
 	for i := 0; i < 4; i++ {
 		c := e.start("a@x.test", "b"+string(rune('0'+i)))

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 
 	"github.com/mumusds/qiao/internal/control"
@@ -23,6 +24,14 @@ func (s *Service) Mux(l *slog.Logger) *http.ServeMux {
 		writeJSON(w, http.StatusOK, control.Health{NetworkID: s.trust.NetworkID, Time: s.now().Unix()})
 	})
 	mux.HandleFunc("POST "+control.PathEnroll, func(w http.ResponseWriter, r *http.Request) {
+		// 按来源地址限速（GW-01）：邀请码是 128 位随机数猜不出来，限速是为了不让一个来源
+		// 用大量无效申请占满日志与验签开销。只取连接的对端地址，不信任转发头。
+		if lim, src := s.limit.Load(), sourceOf(r); lim != nil && !s.limiter.Allow("enroll/"+src, *lim, s.now()) {
+			l.Info("入网申请被限速", "source", src)
+			w.Header().Set("Retry-After", "60")
+			writeJSON(w, http.StatusTooManyRequests, control.APIError{Code: control.CodeRateLimited, Message: "请求过于频繁，请稍后再试"})
+			return
+		}
 		var req control.EnrollRequest
 		if !readJSON(w, r, &req) {
 			return
@@ -76,7 +85,7 @@ func (s *Service) Mux(l *slog.Logger) *http.ServeMux {
 		if err := json.Unmarshal(payload, &p); err != nil {
 			return nil, ErrBadRequest
 		}
-		return nil, s.Issue(r.Context(), p.EnrollmentID, p.Binding, []byte(p.CertPEM))
+		return nil, s.Issue(r.Context(), p.EnrollmentID, p.Binding, []byte(p.CertPEM), p.Name)
 	})
 	admin(control.PathAdminReject, control.ActionReject, func(r *http.Request, payload []byte) (any, error) {
 		var p control.RejectPayload
@@ -152,4 +161,12 @@ func isVerifyErr(err error) bool {
 func writeErr(w http.ResponseWriter, err error) {
 	status, ae := toAPIError(err)
 	writeJSON(w, status, ae)
+}
+
+func sourceOf(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }

@@ -15,8 +15,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/gateway/auth"
+	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/gateway/mail"
+	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	webassets "github.com/mumusds/qiao/web"
 )
 
@@ -32,13 +35,36 @@ type MailStatus interface {
 	Status(ctx context.Context) (mail.Status, error)
 }
 
+// Network 是网站要看的组网状态与策略草稿（由网关的同步服务实现）。
+// 网站经它只能读状态、提交或撤回草稿；它没有任何签名或发布策略的入口。
+type Network interface {
+	Devices(ctx context.Context) ([]gwsync.Device, error)
+	Policy(ctx context.Context) (*gwsync.PolicyView, error)
+	DraftHead(ctx context.Context) (gwsync.Head, error)
+	ParseDraft(body []byte) ([]control.DraftRule, error)
+	SubmitDraft(ctx context.Context, expect gwsync.Head, rules []control.DraftRule, note, author string) (*gwsync.Draft, error)
+	Drafts(ctx context.Context, pendingOnly bool, limit int) ([]gwsync.Draft, error)
+	Draft(ctx context.Context, id int64) (*gwsync.Draft, error)
+	ResolveDraft(ctx context.Context, id int64, state, by, reason string, resultVersion uint64) error
+}
+
+// Enrollments 是待审批的入网申请（只读；批准与签发在 qiao-admin）。
+type Enrollments interface {
+	Pending(ctx context.Context) ([]enroll.Enrollment, error)
+}
+
 // Config 是网站的运行参数。
 type Config struct {
 	Auth   *auth.Service
 	Mail   MailStatus
-	Origin string // https://主机[:端口]；非 GET 请求的 Origin 必须等于它
-	Site   string
-	Log    *slog.Logger
+	Net    Network
+	Enroll Enrollments
+	// StaleAfter、DirectoryVisible 只用于页面上的说明文字。
+	StaleAfter       time.Duration
+	DirectoryVisible bool
+	Origin           string // https://主机[:端口]；非 GET 请求的 Origin 必须等于它
+	Site             string
+	Log              *slog.Logger
 	// MinResponse 是登录接口的响应时间下限，用来盖住“是否真的发了信”造成的时间差。
 	MinResponse time.Duration
 }
@@ -54,7 +80,7 @@ type Server struct {
 
 // New 建立网站。
 func New(cfg Config) (*Server, error) {
-	if cfg.Auth == nil || cfg.Mail == nil || cfg.Origin == "" || cfg.Log == nil {
+	if cfg.Auth == nil || cfg.Mail == nil || cfg.Net == nil || cfg.Enroll == nil || cfg.Origin == "" || cfg.Log == nil {
 		return nil, errors.New("web: 配置不完整")
 	}
 	if cfg.Site == "" {
@@ -82,6 +108,13 @@ var funcs = template.FuncMap{
 			return "—"
 		}
 		return time.Unix(unix, 0).Format("2006-01-02 15:04:05")
+	},
+	"dur": func(sec uint64) string { return "最长 " + (time.Duration(sec) * time.Second).String() },
+	"short": func(fp string) string {
+		if len(fp) > 16 {
+			return fp[:16] + "…"
+		}
+		return fp
 	},
 }
 
@@ -200,7 +233,8 @@ type navItem struct {
 	roles      []auth.Role // 空：所有角色可见
 }
 
-var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/account", Text: "账号安全"}}
+var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/devices", Text: "设备"}, {Href: "/policy", Text: "访问策略"}, {Href: "/audit", Text: "审计"},
+	{Href: "/accounts", Text: "账号管理", roles: []auth.Role{auth.RoleAdmin}}, {Href: "/account", Text: "账号安全"}}
 
 // page 是所有模板共用的数据。
 type page struct {

@@ -237,8 +237,8 @@ func TestAcceptWithoutProofGivesPeersButNoValidity(t *testing.T) {
 	raw := f.policyRaw(4, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "udp", 53))
 	f.mustAccept(raw, b)
 	got := files(t, f.dir)
-	if len(got) != 2 || got[filePolicy] != string(raw) || got[filePeers] == "" {
-		t.Errorf("没有证明的同步应只写策略与对端表，实际 %d 个文件", len(got))
+	if len(got) != 3 || got[filePolicy] != string(raw) || got[filePeers] == "" || got[fileDirectory] == "" {
+		t.Errorf("没有证明的同步应只写策略、对端表与（仅供显示的）成员目录，实际 %d 个文件", len(got))
 	}
 	l := f.world()
 	if l.PolicyVersion != 4 || l.ProofSequence != 0 || !reflect.DeepEqual(ids(l), []string{b.id}) {
@@ -723,8 +723,8 @@ func TestAcceptWithProof(t *testing.T) {
 			t.Errorf("%s 不是同步来的原文", name)
 		}
 	}
-	if len(got) != 6 || got[filePeers] == "" || got[fileHighWater] == "" {
-		t.Errorf("落盘的文件数 %d，预期 6 个（策略、对端、证明、成员、撤销、高水位）", len(got))
+	if len(got) != 7 || got[filePeers] == "" || got[fileHighWater] == "" || got[fileDirectory] == "" {
+		t.Errorf("落盘的文件数 %d，预期 7 个（策略、对端、证明、成员、撤销、高水位、成员目录）", len(got))
 	}
 	for name := range got {
 		fi, err := os.Stat(filepath.Join(f.dir, name))
@@ -961,7 +961,7 @@ func TestAcceptHighWaterPreventsRollback(t *testing.T) {
 	})
 	t.Run("策略与证明文件被删掉后旧组仍回不来", func(t *testing.T) {
 		// 攻击者（或误操作）删掉了已接受的对象，只剩高水位：不能据此当作“全新设备”接受旧状态。
-		for _, name := range []string{filePolicy, filePeers, fileProof, fileMembership, fileRevocation} {
+		for _, name := range []string{filePolicy, filePeers, fileProof, fileMembership, fileRevocation, fileDirectory} {
 			if err := os.Remove(filepath.Join(f.dir, name)); err != nil {
 				t.Fatal(err)
 			}

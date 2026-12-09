@@ -231,7 +231,7 @@ func (s *Service) BeginTOTP(ctx context.Context, sess *Session, browser, emailCo
 		return nil, ErrNoSession
 	}
 	now := s.now()
-	if !s.lim.allow(fmt.Sprintf("enroll/%d", sess.AccountID), Limit{10, 15 * time.Minute}, now) {
+	if !s.lim.allow(fmt.Sprintf("enroll/%d", sess.AccountID), Limit{N: 10, Window: 15 * time.Minute}, now) {
 		return nil, ErrTooManyTries
 	}
 	seed, err := NewTOTPSecret()
@@ -281,7 +281,7 @@ func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, keepToken, cod
 		return nil, ErrNoSession
 	}
 	now := s.now()
-	if !s.lim.allow(fmt.Sprintf("confirm/%d", sess.AccountID), Limit{5, 15 * time.Minute}, now) {
+	if !s.lim.allow(fmt.Sprintf("confirm/%d", sess.AccountID), Limit{N: 5, Window: 15 * time.Minute}, now) {
 		return nil, ErrTooManyTries
 	}
 	codes := make([]string, 10)

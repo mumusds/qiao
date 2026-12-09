@@ -41,3 +41,28 @@ code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;word
 .qr img{width:220px;height:220px;image-rendering:pixelated}
 footer{max-width:1080px;margin:2rem auto;padding:0 1.5rem;color:var(--mute);font-size:.85rem}
 pre.diff{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:.75rem;overflow-x:auto;font-size:.88rem}
+a.card{display:block;text-decoration:none;color:inherit}
+a.card:hover{border-color:var(--accent)}
+.row.tight{margin-top:0}
+.search .row input{flex:1;min-width:12rem;width:auto}
+.fp{min-width:14rem;max-width:22rem}
+.nowrap{white-space:nowrap}
+.bad{color:var(--bad)}
+textarea{resize:vertical;line-height:1.45}
+.filter{margin:0 0 .6rem}
+.filter a{text-decoration:none;padding:.15rem .7rem;border-radius:999px;background:var(--chip);color:var(--mute)}
+.filter a.on{background:var(--accent);color:var(--accent-ink)}
+.rowform{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.rowform select{width:auto}
+ul{padding-left:1.2rem;margin:.4rem 0}
+li{margin:.3rem 0}
+header.top nav a{white-space:nowrap}
+td b{white-space:nowrap}
+@media (max-width:720px){
+header.top{gap:.4rem 1rem;padding:.6rem 1rem}
+header.top nav{order:3;flex-basis:100%;gap:.3rem 1rem}
+header.top .who{margin-left:auto}
+main{padding:0 1rem}
+.tablewrap table{min-width:640px}
+.fp{min-width:16rem}
+}

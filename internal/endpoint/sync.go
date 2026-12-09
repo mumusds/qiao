@@ -23,6 +23,7 @@ import (
 const (
 	filePolicy     = "policy.cbor"
 	filePeers      = "peers.cbor"
+	fileDirectory  = "directory.cbor" // 成员目录、显示名对象与网关上报的在线提示（ADR 0008）
 	fileProof      = "proof.cbor"
 	fileMembership = "membership.cbor"
 	fileRevocation = "revocation.cbor"
@@ -148,6 +149,11 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	if err := writeAtomic(filepath.Join(dir, filePeers), enc, 0o600); err != nil {
 		return err
 	}
+	// 成员目录原样存下，使用时（LoadWorld）逐项验签并对照成员快照。它只影响显示，不影响任何判定；
+	// 写失败不妨碍策略更新。网关不再下发目录时，这里写入的就是空目录。
+	if denc, err := cbor.Marshal(directoryFile{Bindings: capList(resp.Directory), Names: capList(resp.Names), Presence: capPresence(resp.Presence), At: now.Unix()}); err == nil {
+		writeAtomic(filepath.Join(dir, fileDirectory), denc, 0o600)
+	}
 	if resp.Proof != nil {
 		for name, raw := range map[string][]byte{fileMembership: resp.Membership, fileRevocation: resp.Revocation} {
 			if err := writeAtomic(filepath.Join(dir, name), raw, 0o600); err != nil {
@@ -211,4 +217,29 @@ func verifyPeer(trust *core.TrustBundle, raw []byte, now time.Time) (*core.Devic
 		return nil, fmt.Errorf("endpoint: 对端绑定不在有效期内")
 	}
 	return &b, nil
+}
+
+// maxDirectory 是本机保存的成员目录条数上限。
+const maxDirectory = 4096
+
+// directoryFile 是 directory.cbor 的内容。
+type directoryFile struct {
+	Bindings [][]byte           `cbor:"1,keyasint"`
+	Names    [][]byte           `cbor:"2,keyasint"`
+	Presence []control.Presence `cbor:"3,keyasint"`
+	At       int64              `cbor:"4,keyasint"` // 本机收到的时间
+}
+
+func capList(in [][]byte) [][]byte {
+	if len(in) > maxDirectory {
+		return in[:maxDirectory]
+	}
+	return in
+}
+
+func capPresence(in []control.Presence) []control.Presence {
+	if len(in) > maxDirectory {
+		return in[:maxDirectory]
+	}
+	return in
 }

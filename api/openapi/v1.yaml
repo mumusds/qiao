@@ -30,6 +30,7 @@ paths:
         "400": {$ref: "#/components/responses/Error"}   # bad_request
         "403": {$ref: "#/components/responses/Error"}   # invite_invalid
         "409": {$ref: "#/components/responses/Error"}   # name_taken（带 suggestion）、pool_full
+        "429": {$ref: "#/components/responses/Error"}   # rate_limited：同一来源地址请求过于频繁（默认每分钟 10 次，enroll_rate），带 Retry-After
   /v1/admin/enroll/pending:
     post:
       summary: 列出待批的入网申请（申请原文与候选地址）
@@ -44,6 +45,8 @@ paths:
       description: >
         认证：issuer-request（动作 enroll.issue）。角色：可信管理端。
         网关用信任根验证签发结果，并核对它与申请的公钥、候选地址一致后才保存。
+        正文可带 name：签发密钥签署的 qiao.device-name.v1（显示名）。网关验签，并核对设备、名称与申请一致、
+        名称版本不低于绑定里的版本后保存，随同步下发给其他设备；验不过则整次交付被拒。
         幂等：同一申请重复交付同一结果成功；已拒绝的申请返回 state_conflict。
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
       responses:
@@ -75,6 +78,31 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /v1/admin/policy/drafts:
+    post:
+      summary: 列出网站上提交的策略草稿
+      description: >
+        认证：issuer-request（动作 policy.drafts）。角色：可信管理端。只读。
+        草稿是网站账号提出的修改意图（整份规则），不带任何签名，也不会被网关自己发布；
+        管理端取回后与本地当前策略比较差异，由人确认后用策略密钥签署，再走 /v1/admin/policy/publish。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 草稿列表与网关当前发布的版本, content: {application/json: {schema: {$ref: "#/components/schemas/DraftsResponse"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+  /v1/admin/policy/drafts/resolve:
+    post:
+      summary: 把一份待处理的草稿记为已签署或已拒绝
+      description: >
+        认证：issuer-request（动作 policy.draft.resolve）。角色：可信管理端。
+        只在草稿待处理时成功：同一份草稿被处理两次，第二次返回 stale_version。
+        这一步只更新草稿的状态供网站显示；策略是否发布只取决于 publish 与状态签名器的证明。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 已记录}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}   # stale_version：草稿已不在待处理状态
   /v1/sync:
     post:
       summary: 设备拉取策略、状态证明与相关对端，并可顺带交上策略应用确认
@@ -158,6 +186,34 @@ paths:
       responses:
         "303": {description: "→ /login"}
         "403": {description: "Origin 或 csrf 不符"}
+  /policy/drafts:
+    post:
+      summary: 网站：提交一份策略草稿（意图）
+      description: >
+        认证：管理会话 + 防伪令牌 + Origin。角色：管理员、受限操作者；只读审计员返回 403 并留痕。
+        表单 head 是页面上看到的“已发布版本:最新待处理草稿编号”。与当前不符返回 409，页面给出对方内容与本次内容的差异，
+        并把表单里的 head 换成最新值；提交者看过后再次提交才会保存（X03）。
+        草稿不改变已发布的策略；网站没有签署或发布的入口。
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, head, body], properties: {csrf: {type: string}, head: {type: string}, body: {type: string, description: "JSON：{\"rules\":[DraftRule…]}，至多 64 KiB、500 条"}, note: {type: string, maxLength: 500}}}}}
+      responses:
+        "303": {description: 已保存，跳回 /policy?submitted=编号}
+        "400": {description: 内容不合法（原文留在表单里）}
+        "403": {description: 角色无权，或请求未通过防伪校验}
+        "409": {description: 状态已变化；页面含差异}
+  /policy/drafts/{id}/withdraw:
+    post:
+      summary: 网站：撤回一份待处理的草稿
+      description: 认证同上。只有提交者本人或管理员可以撤回；草稿已被处理时返回 409。
+      parameters: [{name: id, in: path, required: true, schema: {type: integer, format: int64}}]
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf], properties: {csrf: {type: string}}}}}
+      responses:
+        "303": {description: 已撤回}
+        "403": {description: 无权}
+        "409": {description: 草稿已被处理}
   /account/totp/start:
     post:
       summary: 向本人邮箱发“开启动态码”的确认邮件（WEB-03）
@@ -215,6 +271,50 @@ components:
         proof: {type: string, format: byte, description: 签名的 qiao.freshness-proof.v1}
         membership: {type: string, format: byte, description: 签名的成员快照}
         revocation: {type: string, format: byte, description: 签名的撤销状态}
+        directory:
+          type: array
+          items: {type: string, format: byte}
+          description: >
+            成员目录（ADR 0008）：与本机没有规则的其他成员的签名绑定原文。只在网关开启 directory.visible_to_members 时给出。
+            不含真实地址、策略与授权关系；设备只展示能验签且与已验证成员快照一致的条目。
+        names: {type: array, items: {type: string, format: byte}, description: 签名的 qiao.device-name.v1（显示名）；设备验签后才显示}
+        presence:
+          type: array
+          description: 网关上报的在线提示（未签名，只作提示）：各设备最近一次已认证同步的时间；0 表示从未同步
+          items:
+            type: object
+            properties:
+              device_id: {type: string}
+              last_sync: {type: integer, format: int64}
+    DraftRule:
+      type: object
+      required: [src, dst, proto, port]
+      properties:
+        src: {type: string, description: 来源设备的名称或编号}
+        dst: {type: string}
+        proto: {type: string, enum: [tcp, udp]}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        max: {type: string, description: "单次授权的最长时间（如 1h）；省略或 permanent 表示可永久"}
+    Draft:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        base_version: {type: integer, format: int64, description: 提交时网关已发布的策略版本}
+        rules: {type: array, items: {$ref: "#/components/schemas/DraftRule"}}
+        note: {type: string}
+        author: {type: string, description: 提交者的网站账号}
+        state: {type: string, enum: [pending, signed, rejected]}
+        result_version: {type: integer, format: int64}
+        resolved_by: {type: string}
+        reason: {type: string}
+        created_at: {type: integer, format: int64}
+        resolved_at: {type: integer, format: int64}
+        stale: {type: boolean, description: 待处理但基线已不是当前发布的版本，不能再签署}
+    DraftsResponse:
+      type: object
+      properties:
+        published: {type: integer, format: int64}
+        drafts: {type: array, items: {$ref: "#/components/schemas/Draft"}}
     StateBundle:
       type: object
       required: [proof, policy, membership, revocation]

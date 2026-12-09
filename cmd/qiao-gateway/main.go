@@ -186,6 +186,9 @@ func serve(dir, unlockFile string) error {
 	if err != nil {
 		return err
 	}
+	svc.SetRateLimit(cfg.EnrollLimit())
+	syn.SetDirectory(cfg.DirectoryVisible())
+	syn.SetStaleAfter(cfg.StaleAfter(gwsync.DefaultStaleAfter))
 	cert, pin, err := keystore.EnsureServerTLS(dir, nil)
 	if err != nil {
 		return err
@@ -215,7 +218,7 @@ func serve(dir, unlockFile string) error {
 		}
 	}()
 
-	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, log)
+	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log)
 	if err != nil {
 		return err
 	}

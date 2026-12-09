@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,14 +35,19 @@ const (
 	PathAdminReject  = "/v1/admin/enroll/reject"
 
 	PathAdminPolicy = "/v1/admin/policy/publish"
-	PathState       = "/v1/state"
-	PathSync        = "/v1/sync"
+	// 网站提交的策略草稿：管理端拉取、处理（GW-03）。
+	PathAdminDrafts       = "/v1/admin/policy/drafts"
+	PathAdminDraftResolve = "/v1/admin/policy/drafts/resolve"
+	PathState             = "/v1/state"
+	PathSync              = "/v1/sync"
 
-	ActionPolicy  = "policy.publish"
-	ActionSync    = "sync"
-	ActionPending = "enroll.pending"
-	ActionIssue   = "enroll.issue"
-	ActionReject  = "enroll.reject"
+	ActionPolicy       = "policy.publish"
+	ActionDrafts       = "policy.drafts"
+	ActionDraftResolve = "policy.draft.resolve"
+	ActionSync         = "sync"
+	ActionPending      = "enroll.pending"
+	ActionIssue        = "enroll.issue"
+	ActionReject       = "enroll.reject"
 
 	MaxBody = 128 << 10
 )
@@ -84,6 +90,8 @@ type IssuePayload struct {
 	EnrollmentID string `json:"enrollment_id"`
 	Binding      []byte `json:"binding"`
 	CertPEM      string `json:"cert_pem"`
+	// Name 是签发密钥签署的显示名对象（core.DeviceName）。网关验签后保存并随同步下发。
+	Name []byte `json:"name,omitempty"`
 }
 
 type RejectPayload struct {
@@ -123,6 +131,97 @@ type SyncResponse struct {
 	Proof      []byte   `json:"proof,omitempty"`
 	Membership []byte   `json:"membership,omitempty"`
 	Revocation []byte   `json:"revocation,omitempty"`
+	// 成员目录（ADR 0008）。Directory 是与本机没有规则的其他成员的绑定，只在网关开启
+	// directory.visible_to_members 时给出；Names 是可见设备（对端与目录）的显示名对象。
+	// 两者都是签名对象，端点验签并对照成员快照后才显示。Presence 是网关自己观察到的同步时间，
+	// 没有签名，只作提示，不参与任何判定。目录不含真实地址、策略或授权关系。
+	Directory [][]byte   `json:"directory,omitempty"`
+	Names     [][]byte   `json:"names,omitempty"`
+	Presence  []Presence `json:"presence,omitempty"`
+}
+
+// DraftRule 是策略草稿里的一条规则，与 qiao-admin policy 读取的策略文件同一格式。
+type DraftRule struct {
+	Src   string `json:"src"`
+	Dst   string `json:"dst"`
+	Proto string `json:"proto"`
+	Port  int    `json:"port"`
+	Max   string `json:"max,omitempty"`
+}
+
+// DraftFile 是草稿正文。
+type DraftFile struct {
+	Rules []DraftRule `json:"rules"`
+}
+
+// RuleLine 把一条规则写成一行文字。网站、管理端比较差异时都用这同一种写法。
+func RuleLine(src, dst, proto string, port int, maxSeconds uint64) string {
+	max := "不限时长"
+	if maxSeconds > 0 {
+		max = "单次最长 " + (time.Duration(maxSeconds) * time.Second).String()
+	}
+	return fmt.Sprintf("%s → %s  %s/%d  %s", src, dst, proto, port, max)
+}
+
+// Line 给出草稿规则的一行文字。
+func (r DraftRule) Line() string {
+	var sec uint64
+	if d, err := time.ParseDuration(r.Max); err == nil && d > 0 {
+		sec = uint64(d / time.Second)
+	}
+	return RuleLine(r.Src, r.Dst, r.Proto, r.Port, sec)
+}
+
+// Draft 是一份策略草稿：网站上提交的意图。它本身不是策略，签署与发布在可信管理端。
+type Draft struct {
+	ID            int64       `json:"id"`
+	BaseVersion   uint64      `json:"base_version"`
+	Rules         []DraftRule `json:"rules"`
+	Note          string      `json:"note,omitempty"`
+	Author        string      `json:"author"`
+	State         string      `json:"state"` // pending / signed / rejected
+	ResultVersion uint64      `json:"result_version,omitempty"`
+	ResolvedBy    string      `json:"resolved_by,omitempty"`
+	Reason        string      `json:"reason,omitempty"`
+	CreatedAt     int64       `json:"created_at"`
+	ResolvedAt    int64       `json:"resolved_at,omitempty"`
+	// Stale：待处理，但已发布的版本已经越过它的基线；不能再签署，只能重提。
+	Stale bool `json:"stale,omitempty"`
+}
+
+// Lines 给出草稿各条规则的文字，已排序。
+func (d *Draft) Lines() []string {
+	out := make([]string, 0, len(d.Rules))
+	for _, r := range d.Rules {
+		out = append(out, r.Line())
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DraftsRequest 列出草稿；ID 非零时只取这一份。All 为假时只列待处理的。
+type DraftsRequest struct {
+	ID  int64 `json:"id,omitempty"`
+	All bool  `json:"all,omitempty"`
+}
+
+type DraftsResponse struct {
+	Published uint64  `json:"published"` // 网关当前发布的策略版本
+	Drafts    []Draft `json:"drafts"`
+}
+
+// DraftResolve 把一份待处理的草稿记为已签署（附结果版本）或已拒绝（附原因）。
+type DraftResolve struct {
+	ID      int64  `json:"id"`
+	State   string `json:"state"`
+	Reason  string `json:"reason,omitempty"`
+	Version uint64 `json:"version,omitempty"`
+}
+
+// Presence 是网关记录的一台设备最近一次通过认证的同步时间（网关上报，未签名）。
+type Presence struct {
+	DeviceID string `json:"device_id"`
+	LastSync int64  `json:"last_sync"` // 0：从未同步
 }
 
 type Health struct {
@@ -152,6 +251,7 @@ const (
 	CodeDeviceAuth    = "device_auth"
 	CodeStale         = "stale_version"
 	CodeInternal      = "internal"
+	CodeRateLimited   = "rate_limited" // 来源地址请求过于频繁（HTTP 429）
 )
 
 // ErrPin 表示对端出示的 TLS 公钥不是引导文件里登记的那一把。
@@ -293,6 +393,17 @@ func (c *Client) Reject(ctx context.Context, s Signer, p RejectPayload) error {
 // PublishPolicy 把签名的策略快照交给网关分发。
 func (c *Client) PublishPolicy(ctx context.Context, s Signer, policy []byte) error {
 	return c.admin(ctx, s, PathAdminPolicy, ActionPolicy, PolicyPayload{Policy: policy}, nil)
+}
+
+// Drafts 拉取网站提交的策略草稿。
+func (c *Client) Drafts(ctx context.Context, s Signer, req DraftsRequest) (*DraftsResponse, error) {
+	var r DraftsResponse
+	return &r, c.admin(ctx, s, PathAdminDrafts, ActionDrafts, req, &r)
+}
+
+// ResolveDraft 回报一份草稿的处理结果。
+func (c *Client) ResolveDraft(ctx context.Context, s Signer, p DraftResolve) error {
+	return c.admin(ctx, s, PathAdminDraftResolve, ActionDraftResolve, p, nil)
 }
 
 // Sync 拉取本设备的同步数据。auth 是设备签署的 DeviceRequest。

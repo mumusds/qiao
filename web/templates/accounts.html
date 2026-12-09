@@ -1,0 +1,31 @@
+{{define "accounts"}}{{template "head" .}}
+<main>
+<h1>账号管理</h1>
+{{if .Flash}}<div class="note {{if .Err}}bad{{else}}ok{{end}}">{{.Flash}}</div>{{end}}
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>邮箱</th><th>动态码</th><th>状态</th><th>角色与状态</th></tr></thead>
+<tbody>{{range .List}}{{$a := .}}<tr>
+<td>{{.Email}}<br><span class="mute">{{ts .CreatedAt}} 添加</span></td>
+<td>{{if .TOTP}}<span class="chip ok">已开启</span>{{else}}<span class="chip">未开启</span>{{end}}</td>
+<td>{{if .Disabled}}<span class="chip bad">已停用</span>{{else}}<span class="chip ok">可登录</span>{{end}}</td>
+<td><form class="rowform" method="post" action="/accounts/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<select name="role" aria-label="角色">{{range $.Roles}}<option value="{{.}}"{{if eq . $a.Role}} selected{{end}}>{{index $.Text .}}</option>{{end}}</select>
+<select name="disabled" aria-label="状态"><option value="0"{{if not .Disabled}} selected{{end}}>可登录</option><option value="1"{{if .Disabled}} selected{{end}}>停用</option></select>
+<button class="plain" type="submit">保存</button></form></td>
+</tr>{{end}}</tbody>
+</table></div>
+<p class="mute">修改角色或停用后，该账号已登录的会话立即失效。</p>
+</div>
+<div class="card">
+<h2>添加账号</h2>
+<form method="post" action="/accounts">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="email">邮箱</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="off">
+<label for="role">角色</label>
+<select id="role" name="role">{{range .Roles}}<option value="{{.}}">{{index $.Text .}}</option>{{end}}</select>
+<p class="mute">管理员：管理账号、提交策略草稿。受限操作者：提交策略草稿。只读审计员：只能查看。三种角色都不能在网站上签署策略、批准入网或代设备所有者同意访问。</p>
+<div class="row"><button type="submit">添加</button></div>
+</form>
+</div>
+</main>
+{{template "foot" .}}{{end}}

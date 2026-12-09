@@ -2,8 +2,24 @@
 <main>
 <h1>总览</h1>
 {{if not .Mail.Healthy}}<div class="note bad">邮件投递故障：{{.MailClass}}。新的登录可能收不到验证码；已建立的组网连接不受影响。</div>{{end}}
+{{if .Failed}}<div class="note bad">有 {{.Failed}} 台设备签名报告当前策略应用失败，详见<a href="/policy">访问策略</a>。</div>{{end}}
 <div class="grid">
+<a class="card stat" href="/devices"><span>已入网设备</span><b>{{.Devices}}</b><span>近期在线 {{.Online}} · 状态陈旧 {{.Stale}} · 状态未知 {{.Unk}}</span></a>
+<a class="card stat" href="/policy"><span>访问策略</span><b>{{if .Version}}版本 {{.Version}}{{else}}尚未发布{{end}}</b><span>{{.Rules}} 条上限规则 · 已生效 {{.Effective}} · 待确认 {{.Waiting}} · 失败 {{.Failed}}</span></a>
+<a class="card stat" href="/policy"><span>待签署的策略草稿</span><b>{{.PendingDrafts}}</b><span>签署与发布在 qiao-admin</span></a>
+<a class="card stat" href="/devices"><span>待审批的入网申请</span><b>{{.PendingEnroll}}</b><span>核对指纹后在 qiao-admin 批准</span></a>
 <div class="card stat"><span>邮件服务</span><b>{{if not .Mail.Configured}}未配置{{else if .Mail.Healthy}}正常{{else}}故障{{end}}</b><span>待投递 {{.Mail.Pending}} 封</span></div>
+<a class="card stat" href="/audit?result=denied"><span>近 24 小时被拒绝的操作</span><b>{{.Denied}}</b><span>越权、伪造请求等</span></a>
+</div>
+<div class="card">
+<h2>怎么读这些数字</h2>
+<ul>
+<li>“近期在线”是<b>网关的记录</b>：设备在最近 {{.StaleAfter}} 内来同步过。超过这个时间显示“状态陈旧”，不代表设备已离线。</li>
+<li>“已生效”只在收到<b>设备自己签名</b>的确认后才计入；“已送达”只说明网关把策略发给了设备。</li>
+<li>策略规则是<b>访问上限</b>，不等于已经允许访问：每一条访问还要目的设备的所有者在自己的设备上同意。</li>
+<li>连接审计（谁在何时连了谁）尚未提供：这里没有数据，不等于没有连接发生。</li>
+<li>成员目录对端点{{if .Directory}}<b>可见</b>：每台设备能看到全网设备的名称、组网地址与指纹，但看不到别人之间的授权关系{{else}}<b>不可见</b>：每台设备只能看到与自己有规则的设备{{end}}。</li>
+</ul>
 </div>
 </main>
 {{template "foot" .}}{{end}}

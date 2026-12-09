@@ -9,7 +9,6 @@ import (
 	"rsc.io/qr"
 
 	"github.com/mumusds/qiao/internal/gateway/auth"
-	"github.com/mumusds/qiao/internal/gateway/mail"
 )
 
 func (s *Server) routesAccount() {
@@ -17,26 +16,6 @@ func (s *Server) routesAccount() {
 	s.mux.HandleFunc("POST /account/totp/start", s.totpStart)
 	s.mux.HandleFunc("POST /account/totp/begin", s.totpBegin)
 	s.mux.HandleFunc("POST /account/totp/confirm", s.totpConfirm)
-}
-
-func (s *Server) routesPages() {
-	s.mux.HandleFunc("GET /overview", s.overviewPage)
-}
-
-func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
-	se, _, ok := s.authed(w, r)
-	if !ok {
-		return
-	}
-	st, err := s.cfg.Mail.Status(r.Context())
-	if err != nil {
-		s.cfg.Log.Error("读取邮件状态失败", "error", err)
-	}
-	s.render(w, http.StatusOK, "overview", struct {
-		page
-		Mail      *mail.Status
-		MailClass string
-	}{s.base(r, "总览", se, ""), &st, mail.ClassText[mail.Class(st.LastClass)]})
 }
 
 type accountData struct {

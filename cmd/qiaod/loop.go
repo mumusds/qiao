@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,22 @@ func (d *daemon) reload() {
 		}
 	}
 	d.loaded = l
+	d.names = l.Names
+}
+
+// online 把网关上报的最近同步时间换成在线状态。它只是提示：来源是网关，不参与任何判定。
+// 本机自己很久没同步到网关时，手里的资料已经旧了，一律显示未知。
+func (d *daemon) online(id string, now int64) (string, int64) {
+	last, ok := d.loaded.Presence[id]
+	stale := int64(d.o.staleAfter / time.Second)
+	switch {
+	case !ok || d.loaded.PresenceAt == 0 || now-d.loaded.PresenceAt > stale:
+		return "unknown", last
+	case now-last <= stale:
+		return "online", last
+	default:
+		return "stale", last
+	}
 }
 
 func (d *daemon) peerID(ip netip.Addr) (string, bool) {
@@ -155,9 +172,23 @@ func (d *daemon) recompute(ctx context.Context) {
 	for _, e := range out {
 		fmt.Fprintf(&kb, "o %s %s %d\n", e.PeerIP, e.Proto, e.Port)
 	}
-	if key := kb.String(); key != d.lastKey || d.unfinished != "" {
+	drill := false
+	if d.o.drillFailFile != "" {
+		_, serr := os.Stat(d.o.drillFailFile)
+		drill = serr == nil
+	}
+	if key := kb.String(); key != d.lastKey || d.unfinished != "" || drill {
 		d.tn.SetPeerCerts(certs)
-		if serr := d.tn.SetRules(peers, conv(in), conv(out)); serr != nil {
+		serr := error(nil)
+		if drill {
+			// 演练：当作下发失败。先把数据面收到最紧（不放行任何范围），再走与真实失败相同的路径。
+			if serr = d.tn.SetRules(peers, nil, nil); serr == nil {
+				serr = errors.New("演练注入的失败（--drill-fail-file）")
+			}
+		} else {
+			serr = d.tn.SetRules(peers, conv(in), conv(out))
+		}
+		if serr != nil {
 			d.lastKey = "" // 闸门停在新旧交集上；下一轮重试
 			d.unfinished = "下发规则失败：" + serr.Error()
 			d.log.Error("下发规则失败，相关范围保持阻断", "error", serr)
@@ -394,6 +425,7 @@ func (d *daemon) probe(ctx context.Context) {
 		d.tn.Probe(p.IP)
 		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint, Related: true,
 			Path: string(d.tn.Path(p.IP).State), Since: now}
+		ps.Online, ps.OnlineAt = d.online(p.DeviceID, now)
 		old, ok := d.since[p.DeviceID]
 		if ok && old.Path == ps.Path {
 			ps.Since = old.Since
@@ -408,6 +440,12 @@ func (d *daemon) probe(ctx context.Context) {
 			resynced = true
 		}
 		d.since[p.DeviceID] = ps
+		d.st.Peers = append(d.st.Peers, ps)
+	}
+	// 成员目录里与本机没有规则的设备：只列出身份，不探测、不建隧道，也拿不到它们的真实地址。
+	for _, p := range d.loaded.Directory {
+		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint}
+		ps.Online, ps.OnlineAt = d.online(p.DeviceID, now)
 		d.st.Peers = append(d.st.Peers, ps)
 	}
 	if resynced {

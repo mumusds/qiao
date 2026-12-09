@@ -15,6 +15,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/freshness"
 	"github.com/mumusds/qiao/internal/grants"
+	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/keystore"
 )
 
@@ -27,6 +28,16 @@ type Loaded struct {
 	PolicyVersion, ProofSequence uint64
 	// ProofProblem 非空时说明为什么没有可用的状态证明（此时 World.ValidUntil 为零，业务全部拒绝）。
 	ProofProblem string
+
+	// 以下只用于显示，不参与任何判定（ADR 0008）。
+	// Directory 是与本机没有规则的其他成员：绑定验签通过，且与已验证的成员快照登记的那一份一致。
+	// 没有可用的状态证明时为空——对不上成员快照的条目不显示为成员。
+	Directory []Peer
+	// Names 是设备编号 → 已验签的显示名（对端与目录条目）。没有的设备界面上显示地址。
+	Names map[string]string
+	// Presence 是网关上报的各设备最近一次同步时间（网关的时钟，未签名）；PresenceAt 是本机收到它的时间。
+	Presence   map[string]int64
+	PresenceAt int64
 }
 
 // LoadWorld 从状态目录重新验证策略、对端绑定与状态证明，给出判定所需的 World。
@@ -37,7 +48,7 @@ type Loaded struct {
 func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	trust := &en.Bootstrap.Trust
 	w := &grants.World{NetworkID: trust.NetworkID, Generation: trust.Generation, Self: *en.Binding, Peers: map[string]core.DeviceBinding{}}
-	out := &Loaded{World: w, Peers: []Peer{}}
+	out := &Loaded{World: w, Peers: []Peer{}, Directory: []Peer{}, Names: map[string]string{}, Presence: map[string]int64{}}
 
 	polRaw, err := os.ReadFile(filepath.Join(dir, filePolicy))
 	if errors.Is(err, os.ErrNotExist) {
@@ -154,6 +165,57 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	}
 	sort.Slice(out.Peers, func(i, j int) bool { return out.Peers[i].IP.Less(out.Peers[j].IP) })
 	w.Policy = &pol
+
+	// 成员目录与显示名。
+	var df directoryFile
+	if data, err := os.ReadFile(filepath.Join(dir, fileDirectory)); err == nil && cbor.Unmarshal(data, &df) != nil {
+		df = directoryFile{} // 损坏：当作没有目录
+	}
+	nameVer := map[string]uint64{} // 设备 → 绑定要求的最低名称版本
+	for id, b := range w.Peers {
+		nameVer[id] = b.NameVersion
+	}
+	if st != nil { // 目录条目必须对得上已验证的成员快照
+		for _, raw := range df.Bindings {
+			pb, err := verifyPeer(trust, raw, now)
+			if err != nil || pb.DeviceID == en.Binding.DeviceID || revoked[pb.DeviceID] || revokedFP[pb.CertFingerprint] {
+				continue
+			}
+			if d := core.Digest(raw); !bytes.Equal(member[pb.DeviceID], d[:]) {
+				continue
+			}
+			ip, err := netip.ParseAddr(pb.VirtualIP)
+			if _, related := w.Peers[pb.DeviceID]; err != nil || related || ipSeen[ip] || pb.VirtualIP == en.Binding.VirtualIP {
+				continue
+			}
+			ipSeen[ip] = true
+			nameVer[pb.DeviceID] = pb.NameVersion
+			out.Directory = append(out.Directory, Peer{DeviceID: pb.DeviceID, IP: ip, Fingerprint: core.KeyFingerprint(pb.AuthPublicKey), CertFingerprint: pb.CertFingerprint})
+		}
+		sort.Slice(out.Directory, func(i, j int) bool { return out.Directory[i].IP.Less(out.Directory[j].IP) })
+	}
+	best := map[string]uint64{}
+	for _, raw := range df.Names {
+		var n core.DeviceName
+		if core.Verify(raw, trust.NetworkID, trust.Resolver(), &n) != nil {
+			continue
+		}
+		min, known := nameVer[n.DeviceID]
+		if !known || n.NameVersion < min || n.NameVersion <= best[n.DeviceID] {
+			continue // 不是可见设备、版本低于绑定要求、或已有更新的
+		}
+		// 签了名的名称也要过一遍规范化：含控制字符或双向控制符的不显示。
+		if disp, _, err := identity.NormalizeName(n.Name); err != nil || disp != n.Name {
+			continue
+		}
+		best[n.DeviceID], out.Names[n.DeviceID] = n.NameVersion, n.Name
+	}
+	for _, p := range df.Presence {
+		if _, ok := nameVer[p.DeviceID]; ok && p.LastSync > 0 {
+			out.Presence[p.DeviceID] = p.LastSync
+		}
+	}
+	out.PresenceAt = df.At
 	return out, nil
 }
 

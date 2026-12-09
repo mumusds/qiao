@@ -21,6 +21,20 @@ type DeviceBinding struct {
 func (DeviceBinding) MsgType() MsgType  { return MsgDeviceBinding }
 func (b DeviceBinding) Network() string { return b.NetworkID }
 
+// DeviceName 是一台设备的显示名：独立于设备绑定的带版本元数据（UX-01）。
+// 初始名称在批准入网时由签发密钥签署；改名产生更高的 NameVersion（M2-A）。
+// 名称只是显示属性：授权、判定、批准的继承都不看它，只看 device_id、身份公钥与地址。
+type DeviceName struct {
+	NetworkID   string `cbor:"1,keyasint"`
+	DeviceID    string `cbor:"2,keyasint"`
+	Name        string `cbor:"3,keyasint"` // 已规范化的显示名
+	NameVersion uint64 `cbor:"4,keyasint"` // 从 1 起；不低于设备绑定里的 NameVersion 才采用
+	IssuedAt    int64  `cbor:"5,keyasint"`
+}
+
+func (DeviceName) MsgType() MsgType  { return MsgDeviceName }
+func (n DeviceName) Network() string { return n.NetworkID }
+
 // EnrollmentRequest 由新设备用自己的授权签名密钥签署，证明持有该密钥并把三把公钥绑到同一次申请（ID-01）。
 // 隧道 DH 密钥的持有证明在激活阶段通过认证握手完成，见 docs/dev/11。
 type EnrollmentRequest struct {

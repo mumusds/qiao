@@ -69,6 +69,8 @@ type site struct {
 	ts   *httptest.Server
 	auth *auth.Service
 	box  *box
+	net  *fakeNet
+	enr  *fakeEnroll
 	logs *bytes.Buffer
 	now  time.Time
 	mu   sync.Mutex
@@ -97,7 +99,8 @@ func newSite(t *testing.T) *site {
 	s.ts = httptest.NewUnstartedServer(nil)
 	s.ts.StartTLS()
 	t.Cleanup(s.ts.Close)
-	srv, err := New(Config{Auth: s.auth, Mail: s.box, Origin: s.ts.URL, Site: "测试站", Log: slog.New(slog.NewTextHandler(s.logs, nil))})
+	s.net, s.enr = &fakeNet{now: s.clock}, &fakeEnroll{}
+	srv, err := New(Config{Auth: s.auth, Mail: s.box, Net: s.net, Enroll: s.enr, StaleAfter: 45 * time.Second, DirectoryVisible: true, Origin: s.ts.URL, Site: "测试站", Log: slog.New(slog.NewTextHandler(s.logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

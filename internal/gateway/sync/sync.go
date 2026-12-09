@@ -4,6 +4,7 @@
 package sync
 
 import (
+	"net"
 	"sort"
 
 	"bytes"
@@ -59,7 +60,23 @@ create table policy_status(
   ack_at            integer not null default 0,
   ack_raw           blob
 ) strict;
-`}, auth.Migration)
+`}, auth.Migration, store.Migration{Version: 5, SQL: enroll.MigrationNames + `
+-- 网站提交的策略草稿：只是意图。签署与发布在 qiao-admin；网关没有策略密钥（GW-03、POL-07）。
+-- base_version 是提交时网站上已发布的策略版本；已发布版本前进后，未处理的草稿即为过期。
+create table policy_drafts(
+  id             integer primary key autoincrement,
+  base_version   integer not null,
+  body           text not null,
+  note           text not null default '',
+  author         text not null,
+  state          text not null check(state in ('pending','signed','rejected')),
+  result_version integer not null default 0,
+  resolved_by    text not null default '',
+  reason         text not null default '',
+  created_at     integer not null,
+  resolved_at    integer not null default 0
+) strict;
+`})
 
 var (
 	ErrStale      = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -75,6 +92,12 @@ type member struct {
 	ip       netip.Addr
 	authKey  []byte
 	binding  []byte
+	// name 是入网时登记的规范化名称（网关自己的记录，网站用）；nameObj 是签发密钥签署的显示名对象（下发给端点）。
+	name     string
+	nameObj  []byte
+	certFP   string
+	notAfter int64
+	issuedAt int64
 }
 
 // view 是从库里算出的只读快照：成员表与“谁和谁之间有规则”。
@@ -92,6 +115,40 @@ type Service struct {
 	trust *core.TrustBundle
 	now   func() time.Time
 	cur   atomic.Pointer[view]
+	// directory：是否向端点下发全网成员目录（ADR 0008，directory.visible_to_members）。
+	directory atomic.Bool
+	// staleAfter：最近一次同步早于这么久的设备显示为“状态陈旧”（presence.stale_after）。
+	staleAfter atomic.Int64
+	events     atomic.Pointer[EventFunc]
+}
+
+// EventFunc 接收管理接口上发生的、值得进操作记录的事：策略发布、草稿被签署或拒绝。
+type EventFunc func(ctx context.Context, action, object, result, detail, source string)
+
+// SetEventLog 设置事件的去向（网站的操作记录）。不设置时事件只进日志。
+func (s *Service) SetEventLog(f EventFunc) { s.events.Store(&f) }
+
+func (s *Service) event(r *http.Request, action, object, result, detail string) {
+	if f := s.events.Load(); f != nil {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		(*f)(r.Context(), action, object, result, detail, host)
+	}
+}
+
+// DefaultStaleAfter 是在线状态的陈旧阈值默认值：端点默认同步周期（15 秒）的 3 倍。
+const DefaultStaleAfter = 45 * time.Second
+
+// SetDirectory 设置成员目录开关。
+func (s *Service) SetDirectory(on bool) { s.directory.Store(on) }
+
+// SetStaleAfter 设置在线状态的陈旧阈值。
+func (s *Service) SetStaleAfter(d time.Duration) {
+	if d > 0 {
+		s.staleAfter.Store(int64(d))
+	}
 }
 
 // NewService 打开同步服务并算出初始视图。
@@ -100,6 +157,8 @@ func NewService(ctx context.Context, db *store.DB, trust *core.TrustBundle, now 
 		now = time.Now
 	}
 	s := &Service{db: db, trust: trust, now: now}
+	s.directory.Store(true)
+	s.staleAfter.Store(int64(DefaultStaleAfter))
 	s.cur.Store(&view{})
 	return s, s.Refresh(ctx)
 }
@@ -108,14 +167,16 @@ func NewService(ctx context.Context, db *store.DB, trust *core.TrustBundle, now 
 func (s *Service) Refresh(ctx context.Context) error {
 	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{}}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `select binding from enrollments where state = 'issued'`)
+		rows, err := tx.QueryContext(ctx, `select binding, name, name_obj, updated_at from enrollments where state = 'issued'`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
+			var raw, nameObj []byte
+			var name string
+			var issuedAt int64
+			if err := rows.Scan(&raw, &name, &nameObj, &issuedAt); err != nil {
 				return err
 			}
 			var b core.DeviceBinding
@@ -130,7 +191,12 @@ func (s *Service) Refresh(ctx context.Context) error {
 			if err != nil {
 				continue
 			}
-			m := &member{deviceID: b.DeviceID, ip: ip, authKey: b.AuthPublicKey, binding: raw}
+			m := &member{deviceID: b.DeviceID, ip: ip, authKey: b.AuthPublicKey, binding: raw, name: name, certFP: b.CertFingerprint, notAfter: b.NotAfter, issuedAt: issuedAt}
+			// 显示名对象同样重新验签；验不过的不下发（端点会显示地址而不是一个没人担保的名字）。
+			var dn core.DeviceName
+			if nameObj != nil && core.Verify(nameObj, s.trust.NetworkID, s.trust.Resolver(), &dn) == nil && dn.DeviceID == b.DeviceID && dn.NameVersion >= b.NameVersion {
+				m.nameObj = nameObj
+			}
 			v.byID[b.DeviceID] = m
 			v.byKeyID[string(core.KeyID(core.PurposeDeviceAuth, b.AuthPublicKey))] = m
 		}
@@ -250,11 +316,26 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		return nil, "", err
 	}
 	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}}
+	dir := s.directory.Load()
+	var visible []string
 	for _, m := range v.byID {
+		if m == who {
+			continue
+		}
 		if _, ok := v.pairs[[2]netip.Addr{who.ip, m.ip}]; ok {
 			resp.Peers = append(resp.Peers, m.binding)
+		} else if dir {
+			// 成员目录：只有签名的绑定与名称，不含真实地址、策略或授权关系；候选地址仍只按规则给（Allowed）。
+			resp.Directory = append(resp.Directory, m.binding)
+		} else {
+			continue
+		}
+		visible = append(visible, m.deviceID)
+		if m.nameObj != nil {
+			resp.Names = append(resp.Names, m.nameObj)
 		}
 	}
+	sort.Strings(visible)
 	// 有签名器的证明时，四份对象取自同一组，保证设备拿到的是互相匹配的一套。
 	b, err := s.bundle(ctx)
 	if err != nil {
@@ -269,6 +350,14 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		}
 	}
 	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		// 在线提示：网关记录的各设备最近一次通过认证的同步时间。
+		for _, id := range visible {
+			p := control.Presence{DeviceID: id}
+			if e := tx.QueryRowContext(ctx, `select delivered_at from policy_status where device_id = ?`, id).Scan(&p.LastSync); e != nil && !errors.Is(e, sql.ErrNoRows) {
+				return e
+			}
+			resp.Presence = append(resp.Presence, p)
+		}
 		_, err := tx.ExecContext(ctx, `insert into policy_status(device_id, delivered_version, delivered_at) values(?,?,?)
 			on conflict(device_id) do update set delivered_version=excluded.delivered_version, delivered_at=excluded.delivered_at`,
 			who.deviceID, delivered, now.Unix())
@@ -442,6 +531,79 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
 		}
 	})
+	adminCall := func(path, action string, fn func(r *http.Request, payload []byte) (any, int, string)) {
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			var env control.AdminEnvelope
+			if !read(w, r, &env) {
+				return
+			}
+			if err := checkAdmin(r.Context(), env.Auth, action, env.Payload); err != nil {
+				l.Warn("管理调用凭据无效", "action", action)
+				fail(w, http.StatusUnauthorized, control.CodeAdminAuth, "管理凭据无效")
+				return
+			}
+			out, status, code := fn(r, env.Payload)
+			if status != http.StatusOK {
+				fail(w, status, code, map[int]string{http.StatusBadRequest: "请求无效", http.StatusNotFound: "没有这份草稿", http.StatusConflict: "草稿不在待处理状态"}[status])
+				return
+			}
+			l.Info("管理调用", "action", action)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(out)
+		})
+	}
+	internal := func(err error) (any, int, string) {
+		l.Error("草稿操作失败", "error", err)
+		return nil, http.StatusInternalServerError, control.CodeInternal
+	}
+	adminCall(control.PathAdminDrafts, control.ActionDrafts, func(r *http.Request, payload []byte) (any, int, string) {
+		var req control.DraftsRequest
+		if json.Unmarshal(payload, &req) != nil {
+			return nil, http.StatusBadRequest, control.CodeBadRequest
+		}
+		resp := control.DraftsResponse{Drafts: []control.Draft{}}
+		var err error
+		if resp.Published, err = s.PublishedVersion(r.Context()); err != nil {
+			return internal(err)
+		}
+		if req.ID != 0 {
+			d, err := s.Draft(r.Context(), req.ID)
+			if errors.Is(err, ErrNoDraft) {
+				return nil, http.StatusNotFound, control.CodeBadRequest
+			} else if err != nil {
+				return internal(err)
+			}
+			resp.Drafts = append(resp.Drafts, *d)
+			return resp, http.StatusOK, ""
+		}
+		if resp.Drafts, err = s.Drafts(r.Context(), !req.All, 200); err != nil {
+			return internal(err)
+		}
+		return resp, http.StatusOK, ""
+	})
+	adminCall(control.PathAdminDraftResolve, control.ActionDraftResolve, func(r *http.Request, payload []byte) (any, int, string) {
+		var req control.DraftResolve
+		if json.Unmarshal(payload, &req) != nil {
+			return nil, http.StatusBadRequest, control.CodeBadRequest
+		}
+		switch err := s.ResolveDraft(r.Context(), req.ID, req.State, "qiao-admin", req.Reason, req.Version); {
+		case err == nil:
+			detail := req.Reason
+			if req.State == DraftSigned {
+				detail = fmt.Sprintf("发布为版本 %d", req.Version)
+			}
+			s.event(r, "policy.draft."+req.State, fmt.Sprintf("草稿 %d", req.ID), "ok", detail)
+			return struct{}{}, http.StatusOK, ""
+		case errors.Is(err, ErrNoDraft):
+			return nil, http.StatusNotFound, control.CodeBadRequest
+		case errors.Is(err, ErrDraftState):
+			return nil, http.StatusConflict, control.CodeStale
+		case errors.Is(err, ErrDraftInvalid):
+			return nil, http.StatusBadRequest, control.CodeBadRequest
+		default:
+			return internal(err)
+		}
+	})
 	mux.HandleFunc("POST "+control.PathState, func(w http.ResponseWriter, r *http.Request) {
 		var b control.StateBundle
 		if !read(w, r, &b) {
@@ -449,6 +611,9 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		}
 		switch err := s.PushState(r.Context(), b); {
 		case err == nil:
+			if v, verr := s.PublishedVersion(r.Context()); verr == nil {
+				s.event(r, "policy.publish", fmt.Sprintf("策略版本 %d", v), "ok", "签名器的一组状态对象已通过验证并发布")
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte("{}"))
 		case errors.Is(err, ErrStale):

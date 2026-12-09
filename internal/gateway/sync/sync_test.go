@@ -119,7 +119,7 @@ func (w *world) enrollDevice(name string) *device {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if err := w.enr.Issue(ctx, e.ID, iss.Binding, iss.CertPEM); err != nil {
+	if err := w.enr.Issue(ctx, e.ID, iss.Binding, iss.CertPEM, iss.Name); err != nil {
 		w.t.Fatal(err)
 	}
 	d.id, d.raw = iss.DeviceID, iss.Binding

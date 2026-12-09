@@ -1,0 +1,88 @@
+{{define "policy"}}{{template "head" .}}
+<main>
+<h1>访问策略</h1>
+{{if .Submitted}}<div class="note ok">草稿 {{.Submitted}} 已提交。它还没有生效：需要持签名密钥的管理员运行 <code>qiao-admin policy sign --id {{.Submitted}}</code> 核对差异并签署。</div>{{end}}
+<div class="card">
+<h2>当前发布的策略{{if .Policy.Version}}：版本 {{.Policy.Version}}<span class="mute">（签署于 {{ts .Policy.IssuedAt}}）</span>{{end}}</h2>
+{{if .Policy.Version}}
+<div class="tablewrap"><table>
+<thead><tr><th>来源</th><th>目的</th><th>协议 / 端口</th><th>单次授权上限</th></tr></thead>
+<tbody>{{range .Policy.Rules}}<tr>
+<td>{{if .SrcName}}{{.SrcName}}{{else}}<span class="mono">{{.SrcID}}</span>{{end}}</td>
+<td>{{if .DstName}}{{.DstName}}{{else}}<span class="mono">{{.DstID}}</span>{{end}}</td>
+<td class="mono">{{.Proto}}/{{.Port}}</td>
+<td>{{if .MaxSeconds}}{{dur .MaxSeconds}}{{else}}不限时长（可永久）{{end}}</td>
+</tr>{{else}}<tr><td colspan="4" class="mute">这一版没有任何规则：任何设备之间都不允许建立访问。</td></tr>{{end}}</tbody>
+</table></div>
+<p class="mute">这些是<b>上限</b>：规则之外的访问一律不允许；规则之内的访问还要目的设备的所有者在自己的设备上同意，网站不能代为同意。</p>
+{{else}}<p class="mute">还没有发布过策略。在此之前任何设备之间都不允许建立访问。</p>{{end}}
+</div>
+
+<h2>各设备的状态</h2>
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>设备</th><th>已发布</th><th>已送达<br><span class="mute">网关记录</span></th><th>已生效<br><span class="mute">设备签名确认</span></th></tr></thead>
+<tbody>{{range .States}}<tr>
+<td><b>{{.Name}}</b><br><span class="mono mute">{{.IP}}</span></td>
+<td>{{if $.Policy.Version}}版本 {{$.Policy.Version}}{{else}}—{{end}}</td>
+<td>{{if .Delivered}}版本 {{.Delivered}}{{if not .DeliveredOK}} <span class="chip warn">不是当前版本</span>{{end}}<br><span class="mute">{{ts .LastSync}}</span>{{else}}<span class="chip warn">尚未送达</span>{{end}}</td>
+<td><span class="chip {{.Class}}">{{.State}}</span>{{if .AckAt}}<br><span class="mute">设备确认的是版本 {{.AckVersion}}，{{ts .AckAt}}</span>{{end}}{{if .Reason}}<br><span class="bad">设备报告的原因：{{.Reason}}</span>{{end}}</td>
+</tr>{{else}}<tr><td colspan="4" class="mute">还没有设备入网。</td></tr>{{end}}</tbody>
+</table></div>
+<p class="mute">三列的来源不同：“已发布”是签名器签署的版本；“已送达”是网关记下的“这台设备取走了哪一版”；“已生效”只取设备用自己的身份密钥签名的确认。网关无法替设备声称已生效。</p>
+</div>
+
+<h2>策略草稿</h2>
+{{if .Conflict}}<div class="card conflict">
+<div class="note bad"><b>没有保存：在你打开页面之后，状态已经变了。</b>
+{{if .Conflict.Who}}{{.Conflict.Who}} 先提交了<a href="/policy/drafts/{{.Conflict.OtherID}}">草稿 {{.Conflict.OtherID}}</a>。{{else}}已发布的策略已经是版本 {{.Conflict.Version}}。{{end}}
+下面是你的内容与对方内容的差异。确认仍要提交时再点一次“提交草稿”，你的草稿会排在对方之后。</div>
+<pre class="diff">{{range .Conflict.Removed}}- {{.}}
+{{end}}{{range .Conflict.Added}}+ {{.}}
+{{end}}{{if and (not .Conflict.Removed) (not .Conflict.Added)}}（两份内容相同）{{end}}</pre>
+<p class="mute">“-” 是对方有而你没有的规则，“+” 是你有而对方没有的规则。</p>
+</div>{{end}}
+{{if .CanEdit}}<div class="card">
+<p>在这里提出对策略的修改。草稿只是<b>意图</b>：网站没有签名密钥，不会改变已发布的策略；持签名密钥的管理员用 <code>qiao-admin policy sign</code> 核对差异后签署才会发布。</p>
+{{if .FormErr}}<div class="note bad">{{.FormErr}}</div>{{end}}
+<form method="post" action="/policy/drafts">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="head" value="{{.Head}}">
+<label for="body">完整的规则列表（JSON，与 <code>qiao-admin policy</code> 的文件格式相同）</label>
+<textarea id="body" name="body" rows="14" class="mono" spellcheck="false" required>{{.Body}}</textarea>
+<p class="mute">src、dst 写设备名称或设备编号；proto 为 tcp 或 udp；max 是单次授权的最长时间（如 1h、8h），省略或 permanent 表示可永久。提交的是整份规则：没写进来的规则等于删除。</p>
+<label for="note">修改说明（给签署人看）</label>
+<input id="note" name="note" type="text" maxlength="500" value="{{.Note}}">
+<div class="row"><button type="submit">提交草稿</button></div>
+</form>
+</div>{{else}}<div class="card"><p class="mute">你的角色是只读的，不能提交策略草稿。</p></div>{{end}}
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>提交人</th><th>提交时间</th><th>基于版本</th><th>状态</th><th>说明</th></tr></thead>
+<tbody>{{range .Drafts}}<tr>
+<td><a href="/policy/drafts/{{.ID}}">草稿 {{.ID}}</a></td><td>{{.Author}}</td><td>{{ts .CreatedAt}}</td><td>{{.BaseVersion}}</td>
+<td><span class="chip {{.Class}}">{{.StateText}}</span>{{if .ResultVersion}}<br><span class="mute">发布为版本 {{.ResultVersion}}</span>{{end}}{{if .Reason}}<br><span class="mute">{{.Reason}}</span>{{end}}</td>
+<td>{{.Note}}</td>
+</tr>{{else}}<tr><td colspan="6" class="mute">还没有草稿。</td></tr>{{end}}</tbody>
+</table></div></div>
+</main>
+{{template "foot" .}}{{end}}
+
+{{define "draft"}}{{template "head" .}}
+<main>
+<h1>草稿 {{.D.ID}} <span class="chip {{.Class}}">{{.StateText}}</span></h1>
+<div class="card">
+<p>提交人 {{.D.Author}}，{{ts .D.CreatedAt}}，基于策略版本 {{.D.BaseVersion}}（当前已发布版本 {{.Published}}）。</p>
+{{if .D.Note}}<p>说明：{{.D.Note}}</p>{{end}}
+{{if .D.ResolvedAt}}<p>{{ts .D.ResolvedAt}} 由 {{.D.ResolvedBy}} 处理{{if .D.ResultVersion}}，发布为版本 {{.D.ResultVersion}}{{end}}{{if .D.Reason}}：{{.D.Reason}}{{end}}。</p>{{end}}
+{{if .D.Stale}}<div class="note warn">这份草稿所依据的版本已不是当前版本，不能再签署。需要的话请基于当前策略重新提交。</div>{{end}}
+<h2>草稿中的规则</h2>
+<pre class="diff">{{range .Lines}}{{.}}
+{{else}}（没有任何规则）{{end}}</pre>
+<h2>与当前已发布策略的差异</h2>
+<pre class="diff">{{range .Removed}}- {{.}}
+{{end}}{{range .Added}}+ {{.}}
+{{end}}{{if and (not .Removed) (not .Added)}}（没有差异）{{end}}</pre>
+{{if .CanWithdraw}}<form method="post" action="/policy/drafts/{{.D.ID}}/withdraw"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="row"><button class="danger" type="submit">撤回这份草稿</button><a href="/policy">返回</a></div></form>
+{{else}}<div class="row"><a href="/policy">返回</a></div>{{end}}
+</div>
+</main>
+{{template "foot" .}}{{end}}

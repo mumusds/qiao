@@ -44,6 +44,8 @@ type options struct {
 	controlPort                  int
 	socket, readGroup, opGroup   string
 	checkEvery, alertAfter       time.Duration
+	staleAfter                   time.Duration
+	drillFailFile                string
 }
 
 func main() {
@@ -65,9 +67,14 @@ func main() {
 	fs.StringVar(&o.readGroup, "read-group", ipc.DefaultReadGroup, "可经本机接口查看状态的 OS 组")
 	fs.StringVar(&o.opGroup, "operator-group", ipc.DefaultOperatorGroup, "可经本机接口申请、批准、撤回的 OS 组（root 始终可以）")
 	fs.DurationVar(&o.checkEvery, "check-interval", 10*time.Second, "同一条授权两次连接检查的最小间隔（UX-04：限频）")
+	fs.StringVar(&o.drillFailFile, "drill-fail-file", "", "演练用：该文件存在期间把规则下发当作失败处理——本机全部阻断，并向网关签名上报“未应用”（X03）。只会收紧，不会放行")
+	fs.DurationVar(&o.staleAfter, "stale-after", 0, "对端最近一次同步早于这么久即显示“状态陈旧”；0 取同步间隔的 3 倍（presence.stale_after）")
 	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件（OPS-04）")
 	fs.Parse(os.Args[1:])
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
+	if o.staleAfter <= 0 {
+		o.staleAfter = 3 * o.syncEvery
+	}
 	if err := run(o); err != nil {
 		cli.Die(program, cli.ExitFailed, err)
 	}

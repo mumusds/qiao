@@ -52,8 +52,8 @@ type Options struct {
 func DefaultOptions() Options {
 	return Options{SiteName: "qiao", CodeDigits: 8, CodeTTL: 5 * time.Minute, CodeAttempts: 5, ResendAfter: time.Minute,
 		SessionIdle: 30 * time.Minute, SessionMax: 8 * time.Hour, StepUpTTL: 5 * time.Minute, TOTPSkew: 1, TOTPAttempts: 5,
-		AccountSends: Limit{5, 15 * time.Minute}, SourceSends: Limit{20, 15 * time.Minute}, GlobalSends: Limit{120, time.Minute},
-		SourceVerifies: Limit{30, 15 * time.Minute}, MaxActive: 5}
+		AccountSends: Limit{N: 5, Window: 15 * time.Minute}, SourceSends: Limit{N: 20, Window: 15 * time.Minute}, GlobalSends: Limit{N: 120, Window: time.Minute},
+		SourceVerifies: Limit{N: 30, Window: 15 * time.Minute}, MaxActive: 5}
 }
 
 // Validate 检查参数没有低于规格的下限。只允许比建议值更严。

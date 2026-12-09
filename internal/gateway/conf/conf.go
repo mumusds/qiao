@@ -34,9 +34,55 @@ type Config struct {
 	TunnelListen string `json:"tunnel_listen"` // 隧道（发现与中继）的 UDP 监听地址
 	TunnelPublic string `json:"tunnel_public"` // 端点访问隧道用的 host:port
 	// Relay 为假时网关只做发现，不转发密文。默认真。直连不可达的设备之间将没有可用数据路径。
-	Relay *bool        `json:"relay,omitempty"`
-	Web   *Web         `json:"web,omitempty"`  // 后台网站；nil 或未启用时不监听
-	SMTP  *mail.Config `json:"smtp,omitempty"` // 发验证码用的内网 SMTP；口令不在这里，见 FileSMTPCred
+	Relay *bool `json:"relay,omitempty"`
+	// Directory、Presence 见各自的说明；nil 取默认。
+	Directory *Directory `json:"directory,omitempty"`
+	Presence  *Presence  `json:"presence,omitempty"`
+	// EnrollRate 是入网接口按来源地址的限速；nil 取默认（GW-01）。
+	EnrollRate *Rate        `json:"enroll_rate,omitempty"`
+	Web        *Web         `json:"web,omitempty"`  // 后台网站；nil 或未启用时不监听
+	SMTP       *mail.Config `json:"smtp,omitempty"` // 发验证码用的内网 SMTP；口令不在这里，见 FileSMTPCred
+}
+
+// Directory 是成员目录的配置（ADR 0008）。
+type Directory struct {
+	// VisibleToMembers 为真（默认）时，网关向每台已入网设备下发全网成员目录：显示名、组网地址、
+	// 身份指纹与在线提示。不含真实地址、策略与授权关系。关闭后设备只看到与自己有规则的设备。
+	VisibleToMembers *bool `json:"visible_to_members,omitempty"`
+}
+
+// Presence 是在线状态的配置。
+type Presence struct {
+	// StaleAfter：设备最近一次同步早于这么久即显示“状态陈旧”。默认 45s（端点默认同步周期的 3 倍）。
+	StaleAfter string `json:"stale_after,omitempty"`
+}
+
+// Rate 是“每个来源地址在窗口内最多 N 次”。
+type Rate struct {
+	N      int    `json:"n"`
+	Window string `json:"window"`
+}
+
+// DirectoryVisible 返回成员目录是否对端点可见。
+func (c *Config) DirectoryVisible() bool {
+	return c.Directory == nil || c.Directory.VisibleToMembers == nil || *c.Directory.VisibleToMembers
+}
+
+// StaleAfter 返回在线状态的陈旧阈值；def 是没有配置时的值。
+func (c *Config) StaleAfter(def time.Duration) time.Duration {
+	if c.Presence == nil {
+		return def
+	}
+	return Dur(c.Presence.StaleAfter, def)
+}
+
+// EnrollLimit 返回入网接口的限速：默认每个来源每分钟 10 次。
+func (c *Config) EnrollLimit() (n int, window time.Duration) {
+	n, window = 10, time.Minute
+	if c.EnrollRate != nil && c.EnrollRate.N > 0 {
+		n, window = c.EnrollRate.N, Dur(c.EnrollRate.Window, time.Minute)
+	}
+	return
 }
 
 // Web 是后台网站的配置（规格 5.3；各项默认值与编号见 docs/dev/10 第 2 节）。

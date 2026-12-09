@@ -14,45 +14,9 @@ mkdir -p "$OUT"
 LOG="$OUT/web_lab.txt"
 : >"$LOG"
 source test/integration/lib/lab.sh
-go build -o "$BIN/smtpsink" ./test/tools/smtpsink
 go build -o "$BIN/totpgen" ./test/tools/totpgen
 
-SIP="$(lab_ip s)"
-URL="https://$GIP:9443"
-MAILDIR="$W/mail"
-GW=(in_ns "$G" "$BIN/qiao-gateway")
-GD=(--dir "$W/g" --unlock-file "$W/unlock")
-SMTP_PW="lab-smtp-$(head -c 9 /dev/urandom | base64 | tr -d '/+=')"
-
-start_sink() {
-  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$SIP:2525" "$MAILDIR" >"$W/sink.out" 2>&1 &
-  SINKPID=$!; PIDS+=($SINKPID)
-  for _ in $(seq 50); do grep -q READY "$W/sink.out" 2>/dev/null && break; sleep 0.1; done
-}
-stop_sink() { kill "$SINKPID" 2>/dev/null || true; wait "$SINKPID" 2>/dev/null || true; }
-code_for() { python3 "$LIB/mailcode.py" "$MAILDIR" "$1" code; }
-mails_for() { python3 "$LIB/mailcode.py" "$MAILDIR" "$1" count; }
-wait_mail() { # 地址 期望封数 最长秒
-  for _ in $(seq $(( $3 * 10 ))); do [ "$(mails_for "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1
-}
-
-# 浏览器：每个“浏览器”一个 cookie 文件。从节点 S 访问网站。
-CURL=(in_ns "$S" curl -sk --noproxy '*' --max-time 10)   # 不经任何代理：实验网里直连
-page() { "${CURL[@]}" -b "$W/jar.$1" -c "$W/jar.$1" "$URL$2"; }                       # 浏览器 路径 → 页面
-where() { "${CURL[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' -b "$W/jar.$1" -c "$W/jar.$1" "$URL$2"; }  # → “状态码 去向”
-csrf() { page "$1" "$2" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1; }
-post() { # 浏览器 取令牌的页面 提交路径 [k=v…] → “状态码 去向”；应答正文在 $W/resp.html
-  local j="$1" from="$2" path="$3"; shift 3
-  local t args=(); t="$(csrf "$j" "$from")"
-  for kv in "$@"; do args+=(--data-urlencode "$kv"); done
-  "${CURL[@]}" -o "$W/resp.html" -w '%{http_code} %{redirect_url}' -b "$W/jar.$j" -c "$W/jar.$j" -H "Origin: $URL" --data-urlencode "csrf=$t" "${args[@]}" "$URL$path"
-}
-login() { # 浏览器 邮箱 → 验证后的“状态码 去向”
-  local n; n="$(mails_for "$2")"
-  post "$1" /login /v1/auth/email/start "email=$2" >/dev/null
-  wait_mail "$2" $((n + 1)) 10 || { echo "no-mail"; return 0; }
-  post "$1" /login/code /v1/auth/email/verify "code=$(code_for "$2")"
-}
+source "$LIB/web.sh"
 
 say "== 0 搭建：建网、网关、两台设备、一条已生效的授权"
 lab_setup

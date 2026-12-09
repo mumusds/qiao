@@ -40,6 +40,10 @@ const usage = `用法：qiao-admin <命令> [选项]
   revoke    撤销一台设备：登记簿与签名的撤销状态同时更新，由状态签名器随下一份证明发布
   gateway-cert  为网关的隧道公钥签发证书（--pub 文件 --out 文件）
   policy        签署并发布策略（--file 规则文件）；不带 --file 时显示当前策略
+                policy drafts [--all]      列出网站提交的策略草稿
+                policy show --id N         查看一份草稿及其与当前策略的差异
+                policy sign --id N [--yes] 核对差异后签署并发布（基线版本须与当前一致）
+                policy reject --id N [--reason 原因]
   signer        状态签名器（常驻）：周期性为当前“策略 + 成员 + 撤销”签发短期证明并交给网关。
                 它停止后，全网业务访问在最近一份证明的截止时间停止。
                 --lifetime 证明寿命（默认 15m，上限 15m）  --interval 签发间隔（默认寿命的三分之一）
@@ -134,6 +138,10 @@ func main() {
 			return os.WriteFile(*out, pem, 0o644)
 		})
 	case "policy":
+		if len(args) > 0 && (args[0] == "drafts" || args[0] == "show" || args[0] == "sign" || args[0] == "reject") {
+			err = cmdDrafts(ctx, c, fs, args[0], args[1:])
+			break
+		}
 		file := fs.String("file", "", "规则文件（JSON）")
 		fs.Parse(args)
 		if *file == "" {
@@ -282,7 +290,7 @@ func cmdApprove(ctx context.Context, c common, id, fp string) error {
 			if err != nil {
 				return err
 			}
-			if err := gw.Issue(ctx, a, control.IssuePayload{EnrollmentID: id, Binding: iss.Binding, CertPEM: string(iss.CertPEM)}); err != nil {
+			if err := gw.Issue(ctx, a, control.IssuePayload{EnrollmentID: id, Binding: iss.Binding, CertPEM: string(iss.CertPEM), Name: iss.Name}); err != nil {
 				return fmt.Errorf("已在登记簿登记，但交给网关失败（可原样重试）：%w", err)
 			}
 			out, _ := json.Marshal(map[string]string{"device_id": iss.DeviceID, "enrollment_id": id})
