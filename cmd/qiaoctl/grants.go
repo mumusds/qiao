@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
@@ -346,6 +347,23 @@ func loadApprovals(path string) ([]approval, error) {
 	return list, nil
 }
 
+// linkText 把一条连接记录写成一行：何时连上、对端、路径、何时结束。
+func linkText(l ipc.Link, loc *time.Location) string {
+	const layout = "01-02 15:04:05"
+	s := fmt.Sprintf("%s  %s  %s  ", time.Unix(l.Up, 0).In(loc).Format(layout), nameOf(l.PeerName, l.PeerIP, l.Peer), pathText[l.Path])
+	switch l.Ended {
+	case grants.LinkOpen:
+		return s + "仍连着"
+	case grants.LinkUnknown:
+		return s + "结束时间未知（其间本机服务停止或重启）"
+	}
+	end := "断开"
+	if l.Ended == grants.LinkChange {
+		end = "路径切换"
+	}
+	return s + fmt.Sprintf("%s %s，持续 %s", time.Unix(l.Down, 0).In(loc).Format(layout), end, control.DurationText(time.Duration(l.Down-l.Up)*time.Second))
+}
+
 func eventText(e grants.Event) string {
 	kind := map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
 		grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试"}[e.Kind]
@@ -370,6 +388,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 	portArg := fs.String("port", "", "端口；\"*\" 表示全部端口")
 	nonInteractive := fs.Bool("non-interactive", false, "不提问；批准须同时给 --expect")
 	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile *string
+	var limit *int
 	var draft, yes, del, follow *bool
 	switch cmd {
 	case "request", "out":
@@ -395,6 +414,9 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		peer = fs.String("peer", "", "对端设备编号、组网地址或名称")
 	case "events":
 		follow = fs.Bool("follow", false, "持续等待新事件")
+	case "connections":
+		peer = fs.String("peer", "", "只看这个对端：设备编号、组网地址或名称")
+		limit = fs.Int("limit", 50, "最多显示多少条")
 	}
 	fs.Parse(os.Args[2:])
 	seconds := uint64(grants.DefaultSeconds)
@@ -667,6 +689,22 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 				return nil
 			}
 		}
+	case "connections":
+		ls, err := c.Links(ctx, *peer, *limit)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(ls)
+		}
+		if len(ls) == 0 {
+			fmt.Println("没有连接记录。")
+			return nil
+		}
+		for _, l := range ls {
+			fmt.Println(linkText(l, time.Local))
+		}
+		fmt.Println("以上是本机的观察，只保存在本机；只记隧道的建立与断开，不记访问了哪个端口。时间精确到路径检查的间隔。")
 	case "rules":
 		st, err := c.Status(ctx)
 		if err != nil {

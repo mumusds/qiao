@@ -20,6 +20,8 @@ type Backend interface {
 	Status(ctx context.Context) (*Status, error)
 	Do(ctx context.Context, c Caller, op Op) (*OpResult, error)
 	Events(ctx context.Context, after int64) ([]grants.Event, error)
+	// Links 读本机连接日志，新的在前。peer 为空则全部；可以是设备编号、组网地址或名称。
+	Links(ctx context.Context, peer string, limit int) ([]Link, error)
 	// Check 对一条已授权的出口行做一次连接检查（限频）。
 	Check(ctx context.Context, id string) (*Service, error)
 	// Denied 记下一次被拒的越权调用。
@@ -82,6 +84,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.guard(RoleRead, "status", s.status))
 	mux.HandleFunc("GET /v1/events", s.guard(RoleRead, "events", s.events))
+	mux.HandleFunc("GET /v1/connections", s.guard(RoleRead, "connections", s.links))
 	mux.HandleFunc("POST /v1/ops", s.guard(RoleOperate, "", s.ops))
 	mux.HandleFunc("POST /v1/check", s.guard(RoleOperate, "check", s.check))
 	srv := &http.Server{
@@ -197,6 +200,17 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, c Caller) {
 	}
 	st.Caller = c.Role.String()
 	writeJSON(w, 200, st)
+}
+
+// links：GET /v1/connections?peer=对端&limit=条数。本机连接日志，新的在前。
+func (s *Server) links(w http.ResponseWriter, r *http.Request, _ Caller) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	ls, err := s.Backend.Links(r.Context(), r.URL.Query().Get("peer"), limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"connections": ls})
 }
 
 // events：GET /v1/events?after=序号&wait=秒。没有新事件时最多等 wait 秒（长轮询）。

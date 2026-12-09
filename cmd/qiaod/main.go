@@ -48,6 +48,7 @@ type options struct {
 	checkEvery, alertAfter       time.Duration
 	auditMax                     int64
 	auditKeep                    time.Duration
+	linksMax                     int
 	staleAfter                   time.Duration
 	drillFailFile                string
 }
@@ -76,6 +77,7 @@ func main() {
 	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件（OPS-04）")
 	fs.Int64Var(&o.auditMax, "audit-max-bytes", grants.DefaultAuditMaxBytes, "本机审计队列的字节上限；满了以后在日志传到网关之前拒绝新建申请与批准，已生效的授权、拒绝与撤回不受影响（AUD-04）。0 = 不限")
 	fs.DurationVar(&o.auditKeep, "audit-keep", grants.DefaultAuditKeep, "网关已确认的审计批次在本机再保留多久（AUD-04）")
+	fs.IntVar(&o.linksMax, "connections-max", grants.DefaultLinksMax, "本机连接日志保留的条数；写满后覆盖最旧的，不影响业务（勘误 D2）")
 	fs.Parse(os.Args[1:])
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if o.staleAfter <= 0 {
@@ -173,6 +175,10 @@ func run(o options) error {
 	}
 	defer book.Close()
 	book.SetAuditLimit(o.auditMax)
+	// 上次运行留下的未结束连接记录：结束时间无从得知，照实标为未知。
+	if err := book.LinksCloseUnknown(ctx); err != nil {
+		return err
+	}
 	bootID := make([]byte, 8)
 	if _, err := rand.Read(bootID); err != nil {
 		return err
@@ -183,7 +189,7 @@ func run(o options) error {
 	}
 	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
-		since: map[string]ipc.Peer{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
+		since: map[string]ipc.Peer{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
 	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。
 	os.Remove(filepath.Join(o.dir, "status.json")) // M1-C 及更早版本留下的全员可读状态文件

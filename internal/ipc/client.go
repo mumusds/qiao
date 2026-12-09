@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/mumusds/qiao/internal/grants"
@@ -84,6 +85,18 @@ func (c *Client) Do(ctx context.Context, op Op) (*OpResult, error) {
 		return nil, err
 	}
 	return &res, nil
+}
+
+// Links 读本机连接日志，新的在前。
+func (c *Client) Links(ctx context.Context, peer string, limit int) ([]Link, error) {
+	var res struct {
+		Connections []Link `json:"connections"`
+	}
+	path := fmt.Sprintf("/v1/connections?peer=%s&limit=%d", url.QueryEscape(peer), limit)
+	if err := c.call(ctx, "GET", path, nil, &res, 5*time.Second); err != nil {
+		return nil, err
+	}
+	return res.Connections, nil
 }
 
 // Events 读取序号大于 after 的事件；没有时最多等 wait。

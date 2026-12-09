@@ -29,6 +29,37 @@ paths:
           description: 事件列表（可能为空）
           content: {application/json: {schema: {type: object, required: [events], properties: {events: {type: array, items: {$ref: "#/components/schemas/Event"}}}}}}
         "403": {$ref: "#/components/responses/Error"}
+  /v1/connections:
+    get:
+      summary: 本机连接日志：与各对端的隧道何时建立、何时断开（只在本机，不上传；勘误 D1、D2）
+      description: 角色：read。新的在前。只记隧道，不记端口与逐条连接；时间精确到路径检查的间隔。
+      parameters:
+        - {name: peer, in: query, schema: {type: string}, description: 只看这个对端：设备编号、组网地址或名称。不认识时 400}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: 记录列表（可能为空）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connections]
+                properties:
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer}
+                        peer: {type: string, description: 对端设备编号}
+                        peer_name: {type: string}
+                        peer_ip: {type: string, description: 对端的组网地址}
+                        path: {type: string, enum: [direct, relay]}
+                        up: {type: integer, description: 本机发现隧道建立的时刻}
+                        down: {type: integer, description: 本机发现隧道断开的时刻；没有记到则不出现}
+                        ended: {type: string, enum: ["", down, change, unknown], description: 空 = 仍连着；unknown = 其间本机服务停止或重启}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /v1/ops:
     post:
       summary: 执行一次本机操作（申请、编辑、取消、批准、拒绝、撤回、删除）

@@ -3,6 +3,7 @@ package grants
 import (
 	"crypto/sha256"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 
@@ -131,10 +132,15 @@ func TestAuditExpiryAndCancel(t *testing.T) {
 	noErr(t, a.book.Sweep(bg))
 	noErr(t, b.book.Sweep(bg))
 	noErr(t, b.book.Sweep(bg)) // 再整理一次不重复记
+	// 两行同一秒建立，整理时先后不定：只核对各有一条。
 	got := kinds(b.seal(k))
-	sameKinds(t, got[len(got)-2:], "in/"+core.AuditGrantExpired, "in/"+core.AuditRequestExpired)
+	tail := got[len(got)-2:]
+	sort.Strings(tail)
+	sameKinds(t, tail, "in/"+core.AuditGrantExpired, "in/"+core.AuditRequestExpired)
 	got = kinds(a.seal(k))
-	sameKinds(t, got[len(got)-2:], "out/"+core.AuditGrantExpired, "out/"+core.AuditRequestExpired)
+	tail = got[len(got)-2:]
+	sort.Strings(tail)
+	sameKinds(t, tail, "out/"+core.AuditGrantExpired, "out/"+core.AuditRequestExpired)
 	_, _ = id, pending
 
 	c := l.c

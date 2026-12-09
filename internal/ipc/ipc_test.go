@@ -56,6 +56,10 @@ func (f *fakeBackend) Do(_ context.Context, _ Caller, op Op) (*OpResult, error) 
 	return &OpResult{RequestID: op.ID}, nil
 }
 
+func (f *fakeBackend) Links(_ context.Context, peer string, limit int) ([]Link, error) {
+	return []Link{{Link: grants.Link{ID: int64(limit), Peer: peer, Path: "direct", Up: 1}}}, nil
+}
+
 func (f *fakeBackend) Events(_ context.Context, after int64) ([]grants.Event, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

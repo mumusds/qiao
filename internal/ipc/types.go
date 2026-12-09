@@ -128,6 +128,13 @@ type Status struct {
 	Caller string `json:"caller"`
 }
 
+// Link 是本机连接日志里的一条（勘误 D1、D2）：与某个对端的隧道何时建立、何时断开。只在本机，不上传。
+type Link struct {
+	grants.Link
+	PeerName string `json:"peer_name,omitempty"`
+	PeerIP   string `json:"peer_ip,omitempty"`
+}
+
 // 操作种类。
 const (
 	OpRequest  = "request"  // 出口：新建并发出申请

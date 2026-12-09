@@ -43,6 +43,7 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
   delete   从列表删除一条已结束的记录：--id 编号 --direction in|out
   check    对一条已允许的出口做连接检查（区分服务未监听、无响应、路径不通）：--id 编号
   events   本机事件（新申请、异常、越权尝试）：[--follow]
+  connections 本机连接日志（与各设备的隧道何时建立、何时断开；只在本机，不上传）：[--peer 对端] [--limit 条数]
   rules    显示与本机有关的规则、此刻是否放行及理由
   simulate 判定一次访问此刻能否通过：--direction out|in --peer 对端 --port 端口|"*" [--proto tcp|udp]
   doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达、对外暴露
@@ -153,7 +154,7 @@ func main() {
 		if st.PendingIn > 0 {
 			fmt.Printf("有 %d 条访问申请待本机处理（qiaoctl in --filter pending）\n", st.PendingIn)
 		}
-	case "request", "out", "inbox", "in", "show", "approve", "deny", "withdraw", "delete", "check", "events", "rules", "simulate":
+	case "request", "out", "inbox", "in", "show", "approve", "deny", "withdraw", "delete", "check", "events", "connections", "rules", "simulate":
 		if err := grantCmd(cmd, fs, client, asJSON); err != nil {
 			cli.Die(program, exitFor(err), err)
 		}

@@ -43,6 +43,7 @@ type daemon struct {
 	loaded     *endpoint.Loaded
 	st         *ipc.Status
 	since      map[string]ipc.Peer
+	links      map[string]string      // 本机连接日志里仍未结束的记录：对端 → 路径（direct / relay）
 	checks     map[string]ipc.Service // 出口行最近一次连接检查的结果
 	syncFails  int
 	calls      chan func()
@@ -534,11 +535,43 @@ func (d *daemon) probe(ctx context.Context) {
 		ps.Online, ps.OnlineAt = d.online(p.DeviceID, now)
 		d.st.Peers = append(d.st.Peers, ps)
 	}
+	d.noteLinks(ctx)
 	if resynced {
 		d.recompute(ctx)
 	}
 	d.kickSend(ctx)
 	d.conditions(ctx)
+}
+
+// noteLinks 把各对端隧道的建立、断开与路径切换记进本机连接日志（勘误 D1、D2）。
+// 只在本机；写不进去只告警，不影响业务。
+func (d *daemon) noteLinks(ctx context.Context) {
+	cur := map[string]string{}
+	for _, p := range d.st.Peers {
+		if p.Path == string(tunnel.PathDirect) || p.Path == string(tunnel.PathRelay) {
+			cur[p.DeviceID] = p.Path
+		}
+	}
+	for id, path := range cur {
+		if d.links[id] == path {
+			continue
+		}
+		if err := d.book.LinkUp(ctx, id, path, d.o.linksMax); err != nil {
+			d.log.Warn("写本机连接日志失败", "error", err)
+			continue
+		}
+		d.links[id] = path
+	}
+	for id := range d.links {
+		if _, ok := cur[id]; ok {
+			continue
+		}
+		if err := d.book.LinkDown(ctx, id); err != nil {
+			d.log.Warn("写本机连接日志失败", "error", err)
+			continue
+		}
+		delete(d.links, id)
+	}
 }
 
 // jitter 给周期加上 ±10% 的抖动，避免全网设备同一时刻同步（POL-05）。

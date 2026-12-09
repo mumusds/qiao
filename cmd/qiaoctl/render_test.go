@@ -171,3 +171,23 @@ func TestDefaultApproveFollowsRequestWithinCap(t *testing.T) {
 		}
 	}
 }
+
+// 勘误 D1、D2：连接记录写成读得懂的一行；没有记到结束时间的照实说明，不编造。
+func TestLinkText(t *testing.T) {
+	mk := func(path, ended string, down int64) ipc.Link {
+		return ipc.Link{Link: grants.Link{Peer: "dev-b", Path: path, Up: 1_800_000_000, Down: down, Ended: ended}, PeerName: "乙", PeerIP: "10.77.0.3"}
+	}
+	for want, l := range map[string]ipc.Link{
+		"乙（10.77.0.3）  直连  仍连着":        mk("direct", grants.LinkOpen, 0),
+		"经自有网关中继  结束时间未知（其间本机服务停止或重启）": mk("relay", grants.LinkUnknown, 0),
+		"断开，持续 1 小时 1 分钟 5 秒":          mk("direct", grants.LinkDown, 1_800_003_665),
+		"路径切换，持续 30 秒":                 mk("direct", grants.LinkChange, 1_800_000_030),
+	} {
+		if got := linkText(l, time.UTC); !strings.Contains(got, want) {
+			t.Errorf("%q 里应有 %q", got, want)
+		}
+	}
+	if got := linkText(ipc.Link{Link: grants.Link{Peer: "dev-x", Path: "direct", Up: 1}}, time.UTC); !strings.Contains(got, "dev-x") {
+		t.Errorf("不在册的对端应显示编号：%q", got)
+	}
+}

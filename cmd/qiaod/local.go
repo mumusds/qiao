@@ -132,6 +132,30 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 }
 
 // Events 列出序号大于 after 的事件。
+func (d *daemon) Links(ctx context.Context, peer string, limit int) (out []ipc.Link, err error) {
+	cerr := d.call(ctx, func() {
+		id := ""
+		if peer != "" {
+			if id, err = d.resolvePeer(peer); err != nil {
+				return
+			}
+		}
+		var ls []grants.Link
+		if ls, err = d.book.Links(ctx, id, limit); err != nil {
+			return
+		}
+		out = make([]ipc.Link, 0, len(ls))
+		for _, l := range ls {
+			name, ip, _ := d.peerInfo(l.Peer)
+			out = append(out, ipc.Link{Link: l, PeerName: name, PeerIP: ip})
+		}
+	})
+	if cerr != nil {
+		return nil, cerr
+	}
+	return out, err
+}
+
 func (d *daemon) Events(ctx context.Context, after int64) (evs []grants.Event, err error) {
 	if cerr := d.call(ctx, func() { evs, err = d.book.Events(ctx, after, 0) }); cerr != nil {
 		return nil, cerr
