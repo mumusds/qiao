@@ -38,6 +38,7 @@ type Config struct {
 	// Directory、Presence 见各自的说明；nil 取默认。
 	Directory *Directory `json:"directory,omitempty"`
 	Presence  *Presence  `json:"presence,omitempty"`
+	Audit     *Audit     `json:"audit,omitempty"`
 	// EnrollRate 是入网接口按来源地址的限速；nil 取默认（GW-01）。
 	EnrollRate *Rate        `json:"enroll_rate,omitempty"`
 	Web        *Web         `json:"web,omitempty"`  // 后台网站；nil 或未启用时不监听
@@ -49,6 +50,12 @@ type Directory struct {
 	// VisibleToMembers 为真（默认）时，网关向每台已入网设备下发全网成员目录：显示名、组网地址、
 	// 身份指纹与在线提示。不含真实地址、策略与授权关系。关闭后设备只看到与自己有规则的设备。
 	VisibleToMembers *bool `json:"visible_to_members,omitempty"`
+}
+
+// Audit 是设备上报的审计事件的配置（AUD-04）。
+type Audit struct {
+	// Keep：事件在网关保留多久。默认 720h（30 天）。
+	Keep string `json:"keep,omitempty"`
 }
 
 // Presence 是在线状态的配置。
@@ -66,6 +73,14 @@ type Rate struct {
 // DirectoryVisible 返回成员目录是否对端点可见。
 func (c *Config) DirectoryVisible() bool {
 	return c.Directory == nil || c.Directory.VisibleToMembers == nil || *c.Directory.VisibleToMembers
+}
+
+// AuditKeep 返回设备上报的审计事件在网关的保留期；def 是没有配置时的值。
+func (c *Config) AuditKeep(def time.Duration) time.Duration {
+	if c.Audit == nil {
+		return def
+	}
+	return Dur(c.Audit.Keep, def)
 }
 
 // StaleAfter 返回在线状态的陈旧阈值；def 是没有配置时的值。

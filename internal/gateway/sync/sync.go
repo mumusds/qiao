@@ -76,7 +76,7 @@ create table policy_drafts(
   created_at     integer not null,
   resolved_at    integer not null default 0
 ) strict;
-`})
+`}, migrationAudit)
 
 var (
 	ErrStale      = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -91,6 +91,7 @@ type member struct {
 	deviceID string
 	ip       netip.Addr
 	authKey  []byte
+	auditKey []byte // 日志签名公钥：只用来验审计批次
 	binding  []byte
 	// name 是入网时登记的规范化名称（网关自己的记录，网站用）；nameObj 是签发密钥签署的显示名对象（下发给端点）。
 	name     string
@@ -123,7 +124,9 @@ type Service struct {
 	directory atomic.Bool
 	// staleAfter：最近一次同步早于这么久的设备显示为“状态陈旧”（presence.stale_after）。
 	staleAfter atomic.Int64
-	events     atomic.Pointer[EventFunc]
+	// auditKeep：设备上报的审计事件在网关保留多久（audit.keep，AUD-04）。
+	auditKeep atomic.Int64
+	events    atomic.Pointer[EventFunc]
 }
 
 // EventFunc 接收管理接口上发生的、值得进操作记录的事：策略发布、草稿被签署或拒绝。
@@ -196,7 +199,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 			if err != nil {
 				continue
 			}
-			m := &member{deviceID: b.DeviceID, ip: ip, authKey: b.AuthPublicKey, binding: raw, name: name, certFP: b.CertFingerprint, notAfter: b.NotAfter, issuedAt: issuedAt}
+			m := &member{deviceID: b.DeviceID, ip: ip, authKey: b.AuthPublicKey, auditKey: b.AuditPublicKey, binding: raw, name: name, certFP: b.CertFingerprint, notAfter: b.NotAfter, issuedAt: issuedAt}
 			// 显示名对象同样重新验签；验不过的不下发（端点会显示地址而不是一个没人担保的名字）。
 			var dn core.DeviceName
 			if nameObj != nil && core.Verify(nameObj, s.trust.NetworkID, s.trust.Resolver(), &dn) == nil && dn.DeviceID == b.DeviceID && dn.NameVersion >= b.NameVersion {
@@ -317,45 +320,11 @@ func (s *Service) Publish(ctx context.Context, raw []byte) error {
 
 // Sync 验证设备凭据并返回它需要的数据：当前策略原文，以及与它之间存在规则的对端的绑定。
 func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncResponse, string, error) {
-	v := s.cur.Load()
-	var who *member
-	resolver := func(id []byte) (core.TrustedKey, bool) {
-		m := v.byKeyID[string(id)]
-		if m == nil {
-			return core.TrustedKey{}, false
-		}
-		who = m
-		return core.TrustedKey{Public: m.authKey, Purpose: core.PurposeDeviceAuth}, true
-	}
-	var r core.DeviceRequest
-	if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
-		// 可能是刚签发、视图还没刷新的设备：刷新一次再试。
-		if s.Refresh(ctx) != nil {
-			return nil, "", ErrDeviceAuth
-		}
-		v = s.cur.Load()
-		if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
-			return nil, "", ErrDeviceAuth
-		}
-	}
-	now := s.now()
-	if who == nil || r.DeviceID != who.deviceID || r.Action != control.ActionSync || len(r.Nonce) < 16 {
-		return nil, "", ErrDeviceAuth
-	}
-	if d := now.Sub(time.Unix(r.IssuedAt, 0)); d > RequestSkew || d < -RequestSkew {
-		return nil, "", fmt.Errorf("%w: 不在有效时间窗口内（请检查本机时钟）", ErrDeviceAuth)
-	}
-	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `delete from device_nonces where seen_at < ?`, now.Add(-2*RequestSkew).Unix()); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `insert into device_nonces(nonce, seen_at) values(?,?)`, r.Nonce, now.Unix()); err != nil {
-			return ErrDeviceAuth
-		}
-		return nil
-	}); err != nil {
+	v, who, err := s.deviceAuth(ctx, rawAuth, control.ActionSync)
+	if err != nil {
 		return nil, "", err
 	}
+	now := s.now()
 	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}}
 	dir := s.directory.Load()
 	var visible []string
@@ -666,6 +635,25 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
 		}
 	})
+	mux.HandleFunc("POST "+control.PathAuditBatches, func(w http.ResponseWriter, r *http.Request) {
+		var req control.AuditUpload
+		if !read(w, r, &req) {
+			return
+		}
+		res, err := s.AuditUpload(r.Context(), req.Auth, req.Batches)
+		switch {
+		case err == nil:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(control.AuditUploadResponse{Results: res})
+		case errors.Is(err, ErrDeviceAuth):
+			fail(w, http.StatusUnauthorized, control.CodeDeviceAuth, err.Error())
+		case errors.Is(err, ErrBadAudit):
+			fail(w, http.StatusBadRequest, control.CodeBadRequest, err.Error())
+		default:
+			l.Error("保存审计批次失败", "error", err)
+			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
+		}
+	})
 	mux.HandleFunc("POST "+control.PathSync, func(w http.ResponseWriter, r *http.Request) {
 		var req control.SyncRequest
 		if !read(w, r, &req) {
@@ -689,4 +677,49 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(resp)
 	})
+}
+
+// deviceAuth 核对一份设备凭据（qiao.device-request.v1）：授权密钥的签名、动作、一次性随机数、时间窗。
+// 各个设备接口共用；action 把凭据绑定到具体接口，在一处签的凭据不能拿到另一处用。
+func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string) (*view, *member, error) {
+	v := s.cur.Load()
+	var who *member
+	resolver := func(id []byte) (core.TrustedKey, bool) {
+		m := v.byKeyID[string(id)]
+		if m == nil {
+			return core.TrustedKey{}, false
+		}
+		who = m
+		return core.TrustedKey{Public: m.authKey, Purpose: core.PurposeDeviceAuth}, true
+	}
+	var r core.DeviceRequest
+	if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
+		// 可能是刚签发、视图还没刷新的设备：刷新一次再试。
+		if s.Refresh(ctx) != nil {
+			return nil, nil, ErrDeviceAuth
+		}
+		v = s.cur.Load()
+		if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
+			return nil, nil, ErrDeviceAuth
+		}
+	}
+	now := s.now()
+	if who == nil || r.DeviceID != who.deviceID || r.Action != action || len(r.Nonce) < 16 {
+		return nil, nil, ErrDeviceAuth
+	}
+	if d := now.Sub(time.Unix(r.IssuedAt, 0)); d > RequestSkew || d < -RequestSkew {
+		return nil, nil, fmt.Errorf("%w: 不在有效时间窗口内（请检查本机时钟）", ErrDeviceAuth)
+	}
+	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `delete from device_nonces where seen_at < ?`, now.Add(-2*RequestSkew).Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into device_nonces(nonce, seen_at) values(?,?)`, r.Nonce, now.Unix()); err != nil {
+			return ErrDeviceAuth
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+	return v, who, nil
 }

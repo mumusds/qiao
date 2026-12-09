@@ -164,6 +164,16 @@ components:
         pending_out: {type: integer}
         unfinished: {type: string}
         event_seq: {type: integer}
+        audit:
+          type: object
+          description: 本机审计队列的概况（AUD-04）
+          properties:
+            bytes: {type: integer, description: 估算的本地用量}
+            max_bytes: {type: integer, description: 上限；0 = 不限}
+            unsent: {type: integer, description: 尚未被网关确认的批数}
+            oldest: {type: integer, description: 最早一份未确认批次的封批时刻；没有为 0}
+            warn: {type: boolean, description: 用量达到上限的 80%}
+            full: {type: boolean, description: 已满。新建申请与批准被拒绝}
         drop_out_dst: {type: integer}
         drop_out_src: {type: integer}
         drop_in_src: {type: integer}

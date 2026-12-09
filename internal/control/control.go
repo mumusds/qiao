@@ -41,11 +41,13 @@ const (
 	PathAdminDraftResolve = "/v1/admin/policy/drafts/resolve"
 	PathState             = "/v1/state"
 	PathSync              = "/v1/sync"
+	PathAuditBatches      = "/v1/audit/batches"
 
 	ActionPolicy       = "policy.publish"
 	ActionDrafts       = "policy.drafts"
 	ActionDraftResolve = "policy.draft.resolve"
 	ActionSync         = "sync"
+	ActionAuditUpload  = "audit.upload"
 	ActionPending      = "enroll.pending"
 	ActionIssue        = "enroll.issue"
 	ActionReject       = "enroll.reject"
@@ -111,6 +113,34 @@ type SyncRequest struct {
 	// Ack 可选：设备对“某个策略版本在本机的应用结果”的签名确认（qiao.policy-ack.v1，GW-03）。
 	Ack []byte `json:"ack,omitempty"`
 }
+
+// AuditUpload 是设备上传审计批次的请求体（AUD-01、AUD-03；ADR 0017）。
+// Auth 是授权密钥签署的 DeviceRequest（动作 audit.upload）；Batches 是日志签名密钥签署的批次原文，按批次序号递增。
+type AuditUpload struct {
+	Auth    []byte   `json:"auth"`
+	Batches [][]byte `json:"batches"`
+}
+
+// 一份批次的处理结果。
+const (
+	AuditAccepted  = "accepted"  // 已保存
+	AuditDuplicate = "duplicate" // 网关已有逐字节相同的一份
+	AuditRejected  = "rejected"  // 拒收：签名不符、内容不合法，或与已保存的链矛盾
+)
+
+// AuditResult 与请求里的批次一一对应。
+type AuditResult struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// AuditUploadResponse 是上传的应答。
+type AuditUploadResponse struct {
+	Results []AuditResult `json:"results"`
+}
+
+// MaxAuditUploadBatches 是一次请求最多带多少份批次。
+const MaxAuditUploadBatches = 8
 
 // StateBundle 是状态签名器交给网关转发的整组对象：一份短期证明与它所绑定的策略、成员、撤销（POL-05、POL-07）。
 // 上传不需要调用凭据：每份对象都有签名，网关逐份验证，版本与提交序号不回退。
@@ -459,6 +489,13 @@ func (c *Client) Sync(ctx context.Context, auth []byte) (*SyncResponse, error) {
 func (c *Client) SyncAck(ctx context.Context, auth, ack []byte) (*SyncResponse, error) {
 	var r SyncResponse
 	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth, Ack: ack}, &r)
+	return &r, err
+}
+
+// AuditUpload 上传审计批次。
+func (c *Client) AuditUpload(ctx context.Context, auth []byte, batches [][]byte) (*AuditUploadResponse, error) {
+	var r AuditUploadResponse
+	err := c.do(ctx, http.MethodPost, PathAuditBatches, AuditUpload{Auth: auth, Batches: batches}, &r)
 	return &r, err
 }
 

@@ -23,6 +23,8 @@ wait_mail() { # 地址 期望封数 最长秒
 CURL=(in_ns "$S" curl -sk --noproxy '*' --max-time 10)   # 不经任何代理：实验网里直连
 page() { "${CURL[@]}" -b "$W/jar.$1" -c "$W/jar.$1" "$URL$2"; }                       # 浏览器 路径 → 页面
 where() { "${CURL[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' -b "$W/jar.$1" -c "$W/jar.$1" "$URL$2"; }  # → “状态码 去向”
+# has：页面里是否有这段文字。先整页存下再查：grep -q 提前退出会让上游 curl 收到 SIGPIPE，在 pipefail 下整条管道算失败。
+has() { page "$1" "$2" >"$W/has.html"; grep -q "$3" "$W/has.html"; }   # 浏览器 路径 正则
 csrf() { page "$1" "$2" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1; }
 post() { # 浏览器 取令牌的页面 提交路径 [k=v…] → “状态码 去向”；应答正文在 $W/resp.html
   local j="$1" from="$2" path="$3"; shift 3

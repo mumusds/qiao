@@ -31,10 +31,11 @@ var (
 )
 
 type device struct {
-	id   string
-	ip   netip.Addr
-	auth *keystore.Key
-	raw  []byte // 签发端签署的绑定原文
+	id    string
+	ip    netip.Addr
+	auth  *keystore.Key
+	audit *keystore.Key
+	raw   []byte // 签发端签署的绑定原文
 }
 
 type world struct {
@@ -108,7 +109,7 @@ func (w *world) request(name string) (*device, *enroll.Enrollment, []byte) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return &device{auth: auth, ip: netip.MustParseAddr(e.VirtualIP)}, e, raw
+	return &device{auth: auth, audit: audit, ip: netip.MustParseAddr(e.VirtualIP)}, e, raw
 }
 
 // enrollDevice 走完整的入网：申请、签发端批准、网关保存签发结果。

@@ -125,6 +125,9 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 	st.Outbound, st.Inbound = rows(outs, false), rows(ins, true)
 	st.EventSeq, _ = d.book.EventSeq(ctx)
 	st.DropOutDst, st.DropOutSrc, st.DropInSrc, _ = d.tn.Drops()
+	if st.Audit, err = d.book.AuditStatus(ctx); err != nil {
+		return nil, err
+	}
 	return &st, nil
 }
 

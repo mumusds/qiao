@@ -116,6 +116,23 @@ paths:
       responses:
         "200": {description: 成功, content: {application/json: {schema: {$ref: "#/components/schemas/SyncResponse"}}}}
         "401": {$ref: "#/components/responses/Error"}
+  /v1/audit/batches:
+    post:
+      summary: 设备上传签名的审计批次（AUD-01、AUD-03；ADR 0017）
+      description: >
+        认证：device-request（动作 audit.upload，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网设备。
+        每份批次是设备日志签名密钥签署的 qiao.audit-batch.v1 原文；网关只用该设备入网绑定里的日志公钥验签，
+        原样保存，按（设备、队列标识、批次序号）去重并核对与相邻批次的摘要衔接。网关不能生成或改写批次。
+        应答与请求里的批次一一对应：accepted 已保存；duplicate 已有逐字节相同的一份（或已过保留期）；
+        rejected 拒收（签名不符、内容不合法、与已保存的链矛盾），只留诊断不留原文。
+        凭据无效时整个请求 401，不处理任何批次。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/AuditUpload"}}}
+      responses:
+        "200": {description: 逐份结果, content: {application/json: {schema: {$ref: "#/components/schemas/AuditUploadResponse"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
   /v1/state:
     post:
       summary: 状态签名器交来一组状态对象
@@ -260,6 +277,29 @@ components:
       properties:
         auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1}
         ack: {type: string, format: byte, description: 可选。签名的 qiao.policy-ack.v1：本机对某策略版本的应用结果。签名者须是请求设备；无效的确认被忽略，不影响同步}
+    AuditUpload:
+      type: object
+      required: [auth, batches]
+      properties:
+        auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1（动作 audit.upload）}
+        batches:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: 按批次序号递增。请求体总长不超过 128 KiB
+          items: {type: string, format: byte, description: 签名的 qiao.audit-batch.v1}
+    AuditUploadResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [accepted, duplicate, rejected]}
+              reason: {type: string, description: 拒收的原因}
     SyncResponse:
       type: object
       description: >

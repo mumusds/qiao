@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 )
 
 // 页面与角色（WEB-04，逐个入口校验，默认拒绝）：
-//   - 总览、设备、访问策略、审计：三种角色都能看；
+//   - 总览、设备、授权、访问策略、审计：三种角色都能看；
 //   - 提交、撤回策略草稿：管理员与受限操作者；只读审计员被拒并留痕（T14）；
 //   - 账号管理：只有管理员。
 // 网站没有签署或发布策略的入口：草稿只是意图，签署在 qiao-admin（GW-03、阻断项 2）。
@@ -33,6 +34,7 @@ func (s *Server) routesPages() {
 	s.mux.HandleFunc("GET /policy/drafts/{id}", s.draftPage)
 	s.mux.HandleFunc("POST /policy/drafts/{id}/withdraw", s.draftWithdraw)
 	s.mux.HandleFunc("GET /audit", s.auditPage)
+	s.mux.HandleFunc("GET /grants", s.grantsPage)
 	s.mux.HandleFunc("GET /accounts", s.accountsPage)
 	s.mux.HandleFunc("POST /accounts", s.accountAdd)
 	s.mux.HandleFunc("POST /accounts/{id}", s.accountSet)
@@ -539,11 +541,164 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, newOpRow(o))
 	}
+	evs, err := s.cfg.Net.AuditEvents(r.Context(), "", 300)
+	if err != nil {
+		s.fail(w, "读取设备上报的事件失败", err)
+		return
+	}
+	gaps, err := s.cfg.Net.AuditGaps(r.Context())
+	if err != nil {
+		s.fail(w, "读取设备上报的事件失败", err)
+		return
+	}
+	rejects, err := s.cfg.Net.AuditRejects(r.Context(), 50)
+	if err != nil {
+		s.fail(w, "读取设备上报的事件失败", err)
+		return
+	}
+	events := make([]eventRow, 0, len(evs))
+	for i := range evs {
+		events = append(events, newEventRow(&evs[i]))
+	}
 	s.render(w, http.StatusOK, "audit", struct {
 		page
-		Rows []opRow
-		Only string
-	}{s.base(r, "审计", se, ""), rows, only})
+		Rows    []opRow
+		Only    string
+		Events  []eventRow
+		Gaps    []gwsync.AuditGap
+		Rejects []gwsync.AuditReject
+	}{s.base(r, "审计", se, ""), rows, only, events, gaps, rejects})
+}
+
+// ---------- 设备上报的授权（ADR 0017）----------
+
+// eventText 是事件种类在页面上的说法，按上报的一端区分（out：访问来源；in：访问目的）。
+var eventText = map[string]string{
+	"out/" + core.AuditRequestSent: "发出申请", "out/" + core.AuditRequestDelivered: "申请已送达对方", "out/" + core.AuditRequestCancelled: "取消了申请",
+	"out/" + core.AuditRequestExpired: "申请过期，无人处理", "out/" + core.AuditGrantActive: "确认授权已生效", "out/" + core.AuditGrantDenied: "收到对方的拒绝",
+	"out/" + core.AuditGrantWithdrawn: "收到对方的撤回", "out/" + core.AuditGrantExpired: "授权到期",
+	"in/" + core.AuditRequestReceived: "收到申请", "in/" + core.AuditRequestCancelled: "对方取消了申请", "in/" + core.AuditRequestExpired: "申请过期，没有处理",
+	"in/" + core.AuditGrantApproved: "批准", "in/" + core.AuditGrantApplied: "授权已生效", "in/" + core.AuditGrantDenied: "拒绝",
+	"in/" + core.AuditGrantWithdrawn: "撤回", "in/" + core.AuditGrantExpired: "授权到期",
+}
+
+// stateText 是一条授权按一端最近的事件得出的状态。
+var stateText = map[string]string{
+	core.AuditRequestSent: "已申请", core.AuditRequestDelivered: "等待批准", core.AuditRequestReceived: "等待批准", core.AuditGrantApproved: "已批准，正在生效",
+	core.AuditGrantApplied: "生效中", core.AuditGrantActive: "生效中", core.AuditGrantDenied: "已拒绝", core.AuditGrantWithdrawn: "已撤回",
+	core.AuditRequestCancelled: "已取消", core.AuditRequestExpired: "申请已过期", core.AuditGrantExpired: "已到期",
+}
+
+func deviceLabel(name, id string) string {
+	if name != "" {
+		return name
+	}
+	return id // 不在册（已撤销或未知）的设备只能显示编号
+}
+
+type eventRow struct {
+	At                     int64
+	Reporter, Src, Dst     string
+	Scope, What, RequestID string
+}
+
+func newEventRow(e *gwsync.AuditEvent) eventRow {
+	_, sn := e.Src()
+	si, _ := e.Src()
+	di, dn := e.Dst()
+	what := eventText[e.Direction+"/"+e.Kind]
+	if what == "" {
+		what = e.Kind
+	}
+	return eventRow{At: e.At, Reporter: deviceLabel(e.DeviceName, e.DeviceID), Src: deviceLabel(sn, si), Dst: deviceLabel(dn, di),
+		Scope: control.ScopeText(e.Proto, e.Port, false), What: what, RequestID: e.RequestID}
+}
+
+type grantRow struct {
+	Src, Dst, Scope string
+	Until           string // 截止；仅生效中的授权有
+	State, Class    string
+	Note            string // 两端说法不一致或只有一端上报时的说明
+	At              int64
+	AllPorts        bool
+	order           int
+}
+
+func (s *Server) grantRows(gs []gwsync.GrantView) []grantRow {
+	now := s.now().Unix()
+	out := make([]grantRow, 0, len(gs))
+	for _, g := range gs {
+		row := grantRow{Src: deviceLabel(g.SrcName, g.SrcID), Dst: deviceLabel(g.DstName, g.DstID), Scope: control.ScopeText(g.Proto, g.Port, false),
+			At: g.At, AllPorts: g.Proto == core.ProtoAny}
+		// 目的端是执行点：有它的说法时以它为准，来源端的说法只作对照。
+		main, other, otherName := g.Dst, g.Src, "来源端"
+		if main.Kind == "" {
+			main, other, otherName = g.Src, g.Dst, "目的端"
+		}
+		class := main.Class(now)
+		row.State = stateText[main.Kind]
+		if class == gwsync.GrantEnded && (main.Kind == core.AuditGrantApplied || main.Kind == core.AuditGrantActive) {
+			row.State = "已到期"
+		}
+		switch class {
+		case gwsync.GrantActive:
+			row.Class, row.order = "ok", 0
+			row.Until = "直到撤回"
+			if main.NotAfter != 0 {
+				row.Until = "至 " + time.Unix(main.NotAfter, 0).Format("2006-01-02 15:04")
+			}
+		case gwsync.GrantWaiting:
+			row.Class, row.order = "warn", 1
+		default:
+			row.order = 2
+		}
+		switch oc := other.Class(now); {
+		case other.Kind == "" && g.Dst.Kind == "":
+			row.Note = "只有来源端上报；目的端还没有上报"
+		case other.Kind == "":
+			row.Note = "只有目的端上报；来源端还没有上报"
+		case oc != class:
+			row.Note = otherName + "的说法不同：" + stateText[other.Kind]
+		}
+		out = append(out, row)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].order != out[j].order {
+			return out[i].order < out[j].order
+		}
+		return out[i].At > out[j].At
+	})
+	return out
+}
+
+func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request) {
+	se, _, ok := s.authed(w, r)
+	if !ok {
+		return
+	}
+	gs, err := s.cfg.Net.Grants(r.Context())
+	if err != nil {
+		s.fail(w, "读取设备上报的授权失败", err)
+		return
+	}
+	gaps, err := s.cfg.Net.AuditGaps(r.Context())
+	if err != nil {
+		s.fail(w, "读取设备上报的授权失败", err)
+		return
+	}
+	rows := s.grantRows(gs)
+	live := 0
+	for _, x := range rows {
+		if x.order < 2 {
+			live++
+		}
+	}
+	s.render(w, http.StatusOK, "grants", struct {
+		page
+		Rows []grantRow
+		Live int
+		Gaps int
+	}{s.base(r, "授权", se, ""), rows, live, len(gaps)})
 }
 
 // ---------- 账号管理（仅管理员） ----------

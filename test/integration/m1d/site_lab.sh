@@ -79,11 +79,13 @@ FPD="$( (ctld status --json || true) | jget fingerprint)"
 page adm /devices >"$W/devices.html"
 [ "$r" = 3 ] && grep -q "<b>node-d</b>" "$W/devices.html" && grep -q "$FPD" "$W/devices.html" && grep -q "网站不能批准入网" "$W/devices.html" && ok "待审批的入网申请只读展示（名称、候选地址、完整指纹），并写明批准在 qiao-admin" || bad "入网申请展示（$r）"
 grep -q 'action="/devices\|approve' "$W/devices.html" && ! grep -q "qiao-admin approve" "$W/devices.html" && bad "设备页有批准入口" || ok "设备页没有任何批准或修改入口"
-page adm /overview | grep -q "待审批的入网申请</span><b>1</b>" && ok "总览显示 1 条待审批入网申请" || bad "总览的待审批数"
+page adm /overview >"$W/overview.html"
+grep -q "待审批的入网申请</span><b>1</b>" "$W/overview.html" && ok "总览显示 1 条待审批入网申请" || bad "总览的待审批数"
 
 say "== 2 三态：初始全部生效（GW-03）"
 for n in a b c; do s="$(state "$n")"; echo "$s" | grep -q "已生效" && ok "node-$n：$s" || bad "node-$n：$s"; done
-page adm /policy | grep -q "node-a.*node-b\|tcp/9000" && page adm /policy | grep -q "最长 8 小时" && ok "策略页显示当前版本的规则与上限时长" || bad "策略页规则"
+page adm /policy >"$W/policy1.html"
+grep -q "node-a.*node-b\|tcp/9000" "$W/policy1.html" && grep -q "最长 8 小时" "$W/policy1.html" && ok "策略页显示当前版本的规则与上限时长" || bad "策略页规则"
 
 say "== 3 草稿：并发提交、差异、签署、三态（X03、WEB-04、T14）"
 stop_qiaod c; touch "$W/b-broken"
@@ -134,26 +136,26 @@ r="$(rc "${ADM[@]}" policy sign "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --i
 for _ in $(seq 50); do page adm /policy/drafts/2 | grep -q "不能再签署" && break; sleep 0.2; done   # 状态签名器为新版本出证明后，网关才把它算作已发布
 page adm /policy/drafts/2 | grep -q "不能再签署" && ok "网站把草稿 2 标为已过时" || bad "网站未标过时"
 r="$(rc "${ADM[@]}" policy reject "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id 2 --reason "基线已变，请重提")"
-[ "$r" = 0 ] && page adm /policy | grep -q "基线已变，请重提" && ok "qiao-admin policy reject 的原因显示在网站上" || bad "拒绝草稿（$r）"
+[ "$r" = 0 ] && has adm /policy "基线已变，请重提" && ok "qiao-admin policy reject 的原因显示在网站上" || bad "拒绝草稿（$r）"
 
 wait_state a "已生效" 30 && state a | grep -q "版本 $V2" && ok "node-a（正常）：$(state a)" || bad "node-a：$(state a)"
 wait_state b "应用失败" 30 && state b | grep -q "版本 $V2" && ok "node-b（规则下发失败）：$(state b)" || bad "node-b：$(state b)"
 state b | grep -q "设备报告的原因" && ok "失败原因取自设备签名的确认，原样显示" || bad "没有失败原因"
 sc="$(state c)"; dc="$(page adm /policy | cell node-c 2)"
 echo "$sc" | grep -q "未送达" && echo "$dc" | grep -q "版本 $V1.*不是当前版本" && ok "node-c（离线）：已送达一列停在“$dc”，状态“$sc”" || bad "node-c：$dc / $sc"
-page adm /policy | grep -q "当前发布的策略：版本 $V2<" && ok "三态分列：已发布=版本 $V2；已送达=网关记录；已生效=设备签名确认" || bad "已发布版本"
+has adm /policy "当前发布的策略：版本 $V2<" && ok "三态分列：已发布=版本 $V2；已送达=网关记录；已生效=设备签名确认" || bad "已发布版本"
 in_ns "$G" "$BIN/qiao-gateway" policy-status --dir "$W/g" | tee -a "$LOG" >/dev/null
 sleep $((STALE + 1))
 page adm /devices >"$W/devices.html"
 cell node-c 5 <"$W/devices.html" | grep -q "状态陈旧" && ! grep -q "离线" "$W/devices.html" && ok "C 停止 ${STALE} 秒后显示“状态陈旧”（$(cell node-c 5 <"$W/devices.html")），页面不出现“离线”" || bad "C 的在线状态：$(cell node-c 5 <"$W/devices.html")"
-page adm /overview | grep -q "失败 1" && page adm /overview | grep -q "签名报告当前策略应用失败" && ok "总览给出应用失败的告警" || bad "总览没有失败告警"
+has adm /overview "失败 1" && has adm /overview "签名报告当前策略应用失败" && ok "总览给出应用失败的告警" || bad "总览没有失败告警"
 rm -f "$W/b-broken"
 wait_state b "已生效" 40 && ok "B 的故障排除后自行重试并签名确认生效：$(state b)" || bad "B 未恢复：$(state b)"
 start_qiaod c
 wait_state c "已生效" 40 && ok "C 回来后取得版本 $V2 并确认生效：$(state c)" || bad "C 未恢复：$(state c)"
 page adm /audit >"$W/audit.html"
-grep -q "策略版本 $V2" "$W/audit.html" && grep -q "签署并发布草稿" "$W/audit.html" && grep -q "退回草稿" "$W/audit.html" && grep -q "越权访问" "$W/audit.html" && grep -q "暂无资料" "$W/audit.html" \
-  && ok "审计页：操作记录含草稿提交、越权、签署发布与拒绝；连接审计写明“暂无资料，不等于没有连接”" || bad "审计页内容不全"
+grep -q "策略版本 $V2" "$W/audit.html" && grep -q "签署并发布草稿" "$W/audit.html" && grep -q "退回草稿" "$W/audit.html" && grep -q "越权访问" "$W/audit.html" && grep -q "没有连接记录" "$W/audit.html" \
+  && ok "审计页：操作记录含草稿提交、越权、签署发布与拒绝；写明这里没有连接记录" || bad "审计页内容不全"
 [ "$(where ro /audit | cut -d' ' -f1)" = 200 ] && ok "只读审计员可以查看审计页" || bad "只读审计员看不了审计页"
 
 say "== 4 成员目录与在线状态（ADR 0008、X05、T23）"

@@ -68,6 +68,15 @@ func SignSync(auth *keystore.Key, network, deviceID string, now time.Time) ([]by
 	return core.Sign(auth, core.DeviceRequest{NetworkID: network, DeviceID: deviceID, Action: control.ActionSync, Nonce: nonce, IssuedAt: now.Unix()})
 }
 
+// SignAuditUpload 生成一次审计上传调用的凭据。凭据仍由授权密钥签；批次本身由日志签名密钥签。
+func SignAuditUpload(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return core.Sign(auth, core.DeviceRequest{NetworkID: network, DeviceID: deviceID, Action: control.ActionAuditUpload, Nonce: nonce, IssuedAt: now.Unix()})
+}
+
 // Sync 向网关拉取同步数据、逐项验证并落盘。验证不过的数据不落盘；本机已接受的状态保持不变。
 func Sync(ctx context.Context, dir string, en *Enrolled, auth *keystore.Key, gw Syncer, ack []byte, now time.Time) error {
 	raw, err := SignSync(auth, en.Binding.NetworkID, en.Binding.DeviceID, now)

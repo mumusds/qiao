@@ -10,6 +10,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -44,6 +46,8 @@ type options struct {
 	controlPort                  int
 	socket, readGroup, opGroup   string
 	checkEvery, alertAfter       time.Duration
+	auditMax                     int64
+	auditKeep                    time.Duration
 	staleAfter                   time.Duration
 	drillFailFile                string
 }
@@ -70,6 +74,8 @@ func main() {
 	fs.StringVar(&o.drillFailFile, "drill-fail-file", "", "演练用：该文件存在期间把规则下发当作失败处理——本机全部阻断，并向网关签名上报“未应用”（X03）。只会收紧，不会放行")
 	fs.DurationVar(&o.staleAfter, "stale-after", 0, "对端最近一次同步早于这么久即显示“状态陈旧”；0 取同步间隔的 3 倍（presence.stale_after）")
 	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件（OPS-04）")
+	fs.Int64Var(&o.auditMax, "audit-max-bytes", grants.DefaultAuditMaxBytes, "本机审计队列的字节上限；满了以后在日志传到网关之前拒绝新建申请与批准，已生效的授权、拒绝与撤回不受影响（AUD-04）。0 = 不限")
+	fs.DurationVar(&o.auditKeep, "audit-keep", grants.DefaultAuditKeep, "网关已确认的审计批次在本机再保留多久（AUD-04）")
 	fs.Parse(os.Args[1:])
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if o.staleAfter <= 0 {
@@ -118,6 +124,11 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
+	// 日志签名密钥只用来签审计批次（AUD-01）：与授权密钥、隧道密钥互不替代。
+	auditKey, err := keystore.Load(filepath.Join(o.dir, "audit.key"), secret, core.PurposeDeviceAudit)
+	if err != nil {
+		return err
+	}
 	debug.FreeOSMemory() // 解锁时口令派生用掉的内存立即归还系统，不留到下一次垃圾回收
 	gw, err := control.NewClient(boot.GatewayURL, boot.GatewayPin)
 	if err != nil {
@@ -161,11 +172,16 @@ func run(o options) error {
 		return err
 	}
 	defer book.Close()
+	book.SetAuditLimit(o.auditMax)
+	bootID := make([]byte, 8)
+	if _, err := rand.Read(bootID); err != nil {
+		return err
+	}
 	ln, err := hostnet.ListenTCPOnDevice(ctx, o.tun, netip.AddrPortFrom(ip, uint16(o.controlPort)))
 	if err != nil {
 		return fmt.Errorf("监听对端控制端口失败：%w", err)
 	}
-	d := &daemon{o: o, log: log, en: en, auth: authKey, gw: gw, tn: tn, book: book, self: ip,
+	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
 		since: map[string]ipc.Peer{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}

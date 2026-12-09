@@ -682,6 +682,12 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		} else {
 			fmt.Printf("中央状态证明有效至 %s。\n", time.Unix(st.ProofValidUntil, 0).Local().Format("2006-01-02 15:04:05 MST"))
 		}
+		switch {
+		case st.Audit.Full:
+			fmt.Println("审计日志：本机队列已满，传到网关之前不能新建申请或批准；已生效的授权不受影响")
+		case st.Audit.Warn:
+			fmt.Printf("审计日志：本机队列已用 %d%%，有 %d 批尚未传到网关\n", st.Audit.Bytes*100/st.Audit.MaxBytes, st.Audit.Unsent)
+		}
 		if st.Unfinished != "" {
 			fmt.Printf("未完成：%s（相关范围保持阻断）\n", st.Unfinished)
 		}

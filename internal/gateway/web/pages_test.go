@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/gateway/auth"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
@@ -26,9 +27,21 @@ type fakeNet struct {
 	now     func() time.Time
 	signed  int // 被调用“签署”的次数：网站永远不该触发
 	resolve []string
+	grants  []gwsync.GrantView
+	events  []gwsync.AuditEvent
+	gaps    []gwsync.AuditGap
+	rejects []gwsync.AuditReject
 }
 
-func (f *fakeNet) Devices(context.Context) ([]gwsync.Device, error) { return f.devs, nil }
+func (f *fakeNet) Devices(context.Context) ([]gwsync.Device, error)   { return f.devs, nil }
+func (f *fakeNet) Grants(context.Context) ([]gwsync.GrantView, error) { return f.grants, nil }
+func (f *fakeNet) AuditEvents(context.Context, string, int) ([]gwsync.AuditEvent, error) {
+	return f.events, nil
+}
+func (f *fakeNet) AuditGaps(context.Context) ([]gwsync.AuditGap, error) { return f.gaps, nil }
+func (f *fakeNet) AuditRejects(context.Context, int) ([]gwsync.AuditReject, error) {
+	return f.rejects, nil
+}
 func (f *fakeNet) Policy(context.Context) (*gwsync.PolicyView, error) {
 	p := f.policy
 	return &p, nil
@@ -167,7 +180,7 @@ func want(t *testing.T, page string, subs ...string) {
 func TestPagesNeedLogin(t *testing.T) {
 	s := newSite(t)
 	u := s.browser()
-	for _, p := range []string{"/overview", "/devices", "/policy", "/policy/drafts/1", "/audit", "/accounts"} {
+	for _, p := range []string{"/overview", "/devices", "/policy", "/policy/drafts/1", "/audit", "/grants", "/accounts"} {
 		if code, _, loc := u.get(p); code != 303 || loc != "/login" {
 			t.Errorf("%s: %d %s", p, code, loc)
 		}
@@ -211,7 +224,47 @@ func TestPolicyTriStateAndEscaping(t *testing.T) {
 	_, page, _ = u.get("/overview")
 	want(t, page, "近期在线 2 · 状态陈旧 1 · 状态未知 1", "已生效 1 · 待确认 2 · 失败 1", "不等于没有连接发生", "不等于已经允许访问")
 	_, page, _ = u.get("/audit")
-	want(t, page, "暂无资料", "不等于")
+	want(t, page, "还没有设备上报授权事件", "没有连接记录")
+	_, page, _ = u.get("/grants")
+	want(t, page, "还没有设备上报授权", "网站不能批准、修改或撤回")
+}
+
+// ADR 0017：授权页与审计页只转述设备签名上报的事件；以目的端为准，两端不一致、日志缺口都照实显示；没有任何操作入口。
+func TestGrantsAndDeviceEvents(t *testing.T) {
+	s := newSite(t)
+	seed(s)
+	now := time.Now().Unix() // 页面按真实时钟判断是否到期
+	side := func(kind string, na int64) gwsync.GrantSide {
+		return gwsync.GrantSide{Kind: kind, At: now - 60, NotBefore: now - 60, NotAfter: na}
+	}
+	s.net.grants = []gwsync.GrantView{
+		{RequestID: "r1", SrcID: "d1", DstID: "d2", SrcName: "甲", DstName: "乙", Proto: "tcp", Port: 22, At: now - 60,
+			Src: side(core.AuditGrantActive, 0), Dst: side(core.AuditGrantApplied, 0)},
+		{RequestID: "r2", SrcID: "d1", DstID: "d2", SrcName: "甲", DstName: "乙", Proto: core.ProtoAny, At: now - 50,
+			Src: side(core.AuditGrantActive, 0), Dst: side(core.AuditGrantWithdrawn, 0)},
+		{RequestID: "r3", SrcID: "d2", DstID: "<b>x</b>", DstName: "", Proto: "udp", Port: 53, At: now - 40, Src: side(core.AuditRequestSent, 0)},
+		{RequestID: "r4", SrcID: "d1", DstID: "d2", SrcName: "甲", DstName: "乙", Proto: "tcp", Port: 80, At: now - 30,
+			Dst: side(core.AuditGrantApplied, now-10)},
+	}
+	s.net.events = []gwsync.AuditEvent{{DeviceID: "d2", DeviceName: "乙", PeerID: "d1", PeerName: "甲",
+		AuditEvent: core.AuditEvent{At: now - 60, Kind: core.AuditGrantApproved, Direction: "in", RequestID: "r1", Proto: "tcp", Port: 22}}}
+	s.net.gaps = []gwsync.AuditGap{{DeviceID: "d1", DeviceName: "甲", Kind: "missing", From: 2, To: 4, At: now}}
+	s.net.rejects = []gwsync.AuditReject{{DeviceID: "d2", DeviceName: "乙", Reason: "签名不符", At: now}}
+	u := s.user("ro@x.test", auth.RoleAuditor)
+	code, page, _ := u.get("/grants")
+	if code != 200 {
+		t.Fatal(code)
+	}
+	want(t, page, "生效中或等待批准的 2 条", "tcp/22", "生效中", "直到撤回", "全部端口", "已撤回", "来源端的说法不同：生效中",
+		"只有来源端上报", "&lt;b&gt;x&lt;/b&gt;", "已到期", "只有目的端上报", "有设备的日志不完整")
+	if strings.Contains(page, "<form") && strings.Contains(page, "/grants") && strings.Contains(page, `action="/grants`) {
+		t.Error("授权页不应有任何提交入口")
+	}
+	if strings.Contains(page, "<b>x</b>") {
+		t.Error("设备编号未经编码")
+	}
+	_, page, _ = u.get("/audit")
+	want(t, page, "日志不完整", "第 2～4 批没有收到", "拒收", "签名不符", "乙", "批准", "tcp/22")
 }
 
 // WEB-04、T14：只读角色改策略、管账号一律 403 并留痕；受限操作者不能管账号。

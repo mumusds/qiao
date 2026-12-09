@@ -118,6 +118,8 @@ type Status struct {
 	// Unfinished 非空：最近一次下发规则失败，相关范围保持阻断（POL-04）。
 	Unfinished string `json:"unfinished,omitempty"`
 	EventSeq   int64  `json:"event_seq"` // 最新事件序号
+	// Audit 是本机审计队列的概况（AUD-04）：未传到网关的批数、用量、是否已满。
+	Audit grants.AuditStatus `json:"audit"`
 	// 闸门丢弃计数：发往未获准地址的出站包、源地址不是本机的出站包、来自未获准来源的入站包。
 	DropOutDst uint64 `json:"drop_out_dst"`
 	DropOutSrc uint64 `json:"drop_out_src"`

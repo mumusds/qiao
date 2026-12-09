@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
@@ -30,10 +31,14 @@ type daemon struct {
 	log  *slog.Logger
 	en   *endpoint.Enrolled
 	auth *keystore.Key
-	gw   *control.Client
-	tn   *tunnel.Tunnel
-	book *grants.Book
-	self netip.Addr
+	// audit 是日志签名密钥；bootID 标识本次进程启动（写进每个审计批次）。auditBusy 为真时已有一轮上传在进行。
+	audit     *keystore.Key
+	bootID    string
+	auditBusy atomic.Bool
+	gw        *control.Client
+	tn        *tunnel.Tunnel
+	book      *grants.Book
+	self      netip.Addr
 
 	loaded     *endpoint.Loaded
 	st         *ipc.Status
@@ -386,6 +391,7 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 	} else {
 		d.st.LastSyncOK, d.st.LastSyncError = time.Now().Unix(), ""
 		d.syncFails = 0
+		d.startAudit(ctx) // 网关可达：把攒下的审计批次传上去
 	}
 	d.reload()
 	d.recompute(ctx)
@@ -394,6 +400,56 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 		d.startSync(ctx) // 新版本的应用结果尽快交给网关（GW-03），不等下一个周期
 	}
 	d.probe(ctx)
+}
+
+// startAudit 封批并上传审计事件（AUD-01、AUD-03）。不占主循环；同一时刻只跑一轮。
+// 网关答“已保存”或“已有”才在本机记为已确认；被拒收的批次留在队列里，下一轮再试，并写日志。
+func (d *daemon) startAudit(ctx context.Context) {
+	if !d.auditBusy.CompareAndSwap(false, true) {
+		return
+	}
+	id := grants.AuditIdent{NetworkID: d.en.Binding.NetworkID, Generation: d.en.Bootstrap.Trust.Generation, DeviceID: d.en.Binding.DeviceID, BootID: d.bootID}
+	go func() {
+		defer d.auditBusy.Store(false)
+		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if _, err := d.book.AuditSeal(actx, d.audit, id); err != nil {
+			d.log.Warn("审计事件封批失败", "error", err)
+			return
+		}
+		for round := 0; round < 16; round++ {
+			// 请求体是 JSON（批次按 base64 编码）：原文总长留在请求上限的一半以内。
+			pend, err := d.book.AuditPending(actx, control.MaxAuditUploadBatches, control.MaxBody/2)
+			if err != nil || len(pend) == 0 {
+				break
+			}
+			auth, err := endpoint.SignAuditUpload(d.auth, id.NetworkID, id.DeviceID, time.Now())
+			if err != nil {
+				return
+			}
+			raws := make([][]byte, len(pend))
+			for i := range pend {
+				raws[i] = pend[i].Raw
+			}
+			resp, err := d.gw.AuditUpload(actx, auth, raws)
+			if err != nil || len(resp.Results) != len(pend) {
+				d.log.Warn("审计批次上传失败，下次同步时重试", "error", err)
+				return
+			}
+			for i, r := range resp.Results {
+				if r.Status != control.AuditAccepted && r.Status != control.AuditDuplicate {
+					d.log.Warn("网关拒收审计批次，保留在本机队列", "batch", pend[i].Seq, "reason", r.Reason)
+					return
+				}
+				if err := d.book.AuditAck(actx, pend[i].Seq); err != nil {
+					return
+				}
+			}
+		}
+		if err := d.book.AuditPrune(actx, d.o.auditKeep); err != nil {
+			d.log.Warn("清理已确认的审计批次失败", "error", err)
+		}
+	}()
 }
 
 // makeAck 为当前策略版本签一份应用结果（GW-03、X03）。“已应用”的含义是：本机已按这个版本

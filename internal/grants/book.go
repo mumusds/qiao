@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -231,6 +232,8 @@ type Book struct {
 	// synced 记录本次运行中已与目的端核对过的出口行。重启或与对端的路径断开后清空：
 	// 重新连上以后，先同步对端的最新决定，再恢复出站（POL-04）。
 	synced map[string]bool
+	// auditMax 是审计队列的字节上限（AUD-04）；0 = 不限。
+	auditMax int64
 }
 
 // Open 打开授权库。signer 为 nil 时只能读。
@@ -477,6 +480,9 @@ func (b *Book) Submit(ctx context.Context, w *World, id string) error {
 		if r.State == StCancelled {
 			return ErrState
 		}
+		if err := b.auditRoom(tx); err != nil {
+			return err
+		}
 		if _, ok := w.Peers[r.Peer]; !ok {
 			return ErrNoPeer
 		}
@@ -494,6 +500,10 @@ func (b *Book) Submit(ctx context.Context, w *World, id string) error {
 		if _, err := tx.Exec(`UPDATE outbound SET revision=?, rule_id=?, grant_gen=?, state=?, not_before=0, not_after=0, expires=?,
 			request_raw=?, notice_raw=NULL, updated=? WHERE request_id=?`,
 			req.Revision, rule.RuleID, rule.GrantGeneration, StRequested, req.ExpiresAt, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		r.Revision, r.RuleID, r.NotBefore, r.NotAfter = req.Revision, rule.RuleID, 0, 0
+		if err := note(tx, core.AuditRequestSent, "out", r, now.Unix(), w.policyVersion()); err != nil {
 			return err
 		}
 		return enqueue(tx, r.Peer, id, KindRequest, raw, now.Unix())
@@ -531,6 +541,10 @@ func (b *Book) Cancel(ctx context.Context, w *World, id string) error {
 		}
 		if _, err := tx.Exec(`UPDATE outbound SET revision=?, state=?, request_raw=?, updated=? WHERE request_id=?`,
 			req.Revision, StCancelled, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		r.Revision, r.NotBefore, r.NotAfter = req.Revision, 0, 0
+		if err := note(tx, core.AuditRequestCancelled, "out", r, now.Unix(), w.policyVersion()); err != nil {
 			return err
 		}
 		return enqueue(tx, r.Peer, id, KindRequest, raw, now.Unix())
@@ -580,6 +594,9 @@ func (b *Book) Approve(ctx context.Context, w *World, id string, seconds uint64)
 		if now.Unix() >= r.Expires {
 			return ErrStale // 申请已过待处理截止：不批准；Sweep 会把它标为过期
 		}
+		if err := b.auditRoom(tx); err != nil {
+			return err
+		}
 		if ok, why := judgeCentral(w, r.Peer, w.Self.DeviceID, r, now); !ok {
 			return fmt.Errorf("%w：%s", ErrState, why)
 		}
@@ -602,9 +619,12 @@ func (b *Book) Approve(ctx context.Context, w *World, id string, seconds uint64)
 			return err
 		}
 		// 批准决定先落盘（applied=0，等同“待放行”）；回执在生效之后才签。
-		_, err = tx.Exec(`UPDATE inbound SET state=?, seq=?, not_before=?, not_after=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
-			StApproved, seq, d.NotBefore, d.NotAfter, raw, now.Unix(), id)
-		return err
+		if _, err = tx.Exec(`UPDATE inbound SET state=?, seq=?, not_before=?, not_after=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
+			StApproved, seq, d.NotBefore, d.NotAfter, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		r.NotBefore, r.NotAfter = d.NotBefore, d.NotAfter
+		return note(tx, core.AuditGrantApproved, "in", r, now.Unix(), w.policyVersion())
 	})
 }
 
@@ -649,6 +669,9 @@ func (b *Book) MarkApplied(ctx context.Context, w *World, id string) error {
 		if _, err := tx.Exec(`UPDATE inbound SET applied=1, notice_raw=?, updated=? WHERE request_id=?`, raw, now.Unix(), id); err != nil {
 			return err
 		}
+		if err := note(tx, core.AuditGrantApplied, "in", r, now.Unix(), w.policyVersion()); err != nil {
+			return err
+		}
 		return enqueue(tx, r.Peer, id, KindReceipt, raw, now.Unix())
 	})
 }
@@ -688,6 +711,13 @@ func (b *Book) Refuse(ctx context.Context, w *World, id string) error {
 		}
 		if _, err := tx.Exec(`UPDATE inbound SET state=?, seq=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
 			state, seq, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		kind := core.AuditGrantDenied
+		if state == StWithdrawn {
+			kind = core.AuditGrantWithdrawn
+		}
+		if err := note(tx, kind, "in", r, now.Unix(), w.policyVersion()); err != nil {
 			return err
 		}
 		return enqueue(tx, r.Peer, id, KindDecision, raw, now.Unix())
@@ -787,6 +817,14 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 			// 申请的时长超过中央上限时仍然收下：批准时按三者中最短的截止。
 		}
 		changed = cur != nil && cur.State == StApproved
+		kind := core.AuditRequestReceived
+		if req.Cancelled {
+			kind = core.AuditRequestCancelled
+		}
+		if err := note(tx, kind, "in", &Row{RequestID: req.RequestID, Revision: req.Revision, Peer: from, Proto: req.Proto, Port: req.Port,
+			Seconds: req.Seconds, RuleID: req.RuleID}, now.Unix(), w.policyVersion()); err != nil {
+			return err
+		}
 		if cur == nil {
 			// 取消一条本机没见过的申请也要留下记录：它的修订号是水位，迟到或重放的旧修订不能再被当成新申请。
 			_, err = tx.Exec(`INSERT INTO inbound (request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, expires, request_raw, created, updated)
@@ -850,9 +888,15 @@ func (b *Book) handleDecision(ctx context.Context, w *World, from string, raw []
 			state = StWithdrawn
 		}
 		changed = r.State == StAllowed
-		_, err = tx.Exec(`UPDATE outbound SET state=?, seq=?, not_before=0, not_after=0, notice_raw=?, updated=? WHERE request_id=?`,
-			state, d.Seq, raw, now.Unix(), d.RequestID)
-		return err
+		if _, err = tx.Exec(`UPDATE outbound SET state=?, seq=?, not_before=0, not_after=0, notice_raw=?, updated=? WHERE request_id=?`,
+			state, d.Seq, raw, now.Unix(), d.RequestID); err != nil {
+			return err
+		}
+		kind := core.AuditGrantDenied
+		if state == StWithdrawn {
+			kind = core.AuditGrantWithdrawn
+		}
+		return note(tx, kind, "out", r, now.Unix(), w.policyVersion())
 	})
 	if err == nil {
 		b.mu.Lock()
@@ -905,9 +949,12 @@ func (b *Book) handleReceipt(ctx context.Context, w *World, from string, raw []b
 			return ErrMismatch // 也不能超过中央上限（目的端本应已经截短；这里再核一次）
 		}
 		changed = true
-		_, err = tx.Exec(`UPDATE outbound SET state=?, seq=?, not_before=?, not_after=?, notice_raw=?, updated=? WHERE request_id=?`,
-			StAllowed, rc.Seq, rc.NotBefore, rc.NotAfter, raw, now.Unix(), rc.RequestID)
-		return err
+		if _, err = tx.Exec(`UPDATE outbound SET state=?, seq=?, not_before=?, not_after=?, notice_raw=?, updated=? WHERE request_id=?`,
+			StAllowed, rc.Seq, rc.NotBefore, rc.NotAfter, raw, now.Unix(), rc.RequestID); err != nil {
+			return err
+		}
+		r.NotBefore, r.NotAfter = rc.NotBefore, rc.NotAfter
+		return note(tx, core.AuditGrantActive, "out", r, now.Unix(), w.policyVersion())
 	})
 	if err == nil && ((same && solicited) || changed) {
 		b.mu.Lock()
@@ -952,9 +999,31 @@ func (b *Book) PendingFor(ctx context.Context, peer string) (out []Outgoing, err
 
 // Delivered 在对端的传输层确认收到之后把一条待发对象出队。若其间已被更新的对象替换，则不动。
 func (b *Book) Delivered(ctx context.Context, o Outgoing) error {
+	now := b.now().Unix()
 	return b.db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DELETE FROM outbox WHERE id = ? AND raw = ?`, o.ID, o.Raw)
-		return err
+		res, err := tx.Exec(`DELETE FROM outbox WHERE id = ? AND raw = ?`, o.ID, o.Raw)
+		if err != nil || o.Kind != KindRequest {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		// 对方收下了这份申请：只在它仍是当前待决定的那一份时记录（重连后的重送不重复记）。
+		r, err := getRow(tx, "outbound", o.RequestID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil || r.State != StRequested || string(r.requestRaw) != string(o.Raw) {
+			return err
+		}
+		key, rev := "delivered:"+r.RequestID, strconv.FormatUint(r.Revision, 10)
+		if seen, err := metaGet(tx, key); err != nil || seen == rev {
+			return err
+		}
+		if err := metaSet(tx, key, rev); err != nil {
+			return err
+		}
+		return note(tx, core.AuditRequestDelivered, "out", r, now, 0)
 	})
 }
 
@@ -1149,6 +1218,25 @@ func (b *Book) Unapplied(ctx context.Context, w *World, now time.Time) (ids []st
 func (b *Book) Sweep(ctx context.Context) error {
 	now := b.now().Unix()
 	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		// 先记下哪些行到期（与状态变化同一事务），再改状态。
+		for _, t := range []struct{ table, dir, waiting, granted string }{{"inbound", "in", StPending, StApproved}, {"outbound", "out", StRequested, StAllowed}} {
+			rows, err := listRows(tx, t.table)
+			if err != nil {
+				return err
+			}
+			for i := range rows {
+				r := &rows[i]
+				switch {
+				case r.State == t.waiting && r.Expires <= now:
+					err = note(tx, core.AuditRequestExpired, t.dir, r, now, 0)
+				case r.State == t.granted && r.NotAfter != 0 && r.NotAfter <= now:
+					err = note(tx, core.AuditGrantExpired, t.dir, r, now, 0)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := tx.Exec(`UPDATE inbound SET state=?, applied=0, updated=? WHERE (state=? AND expires<=?) OR (state=? AND not_after<>0 AND not_after<=?)`,
 			StExpired, now, StPending, now, StApproved, now); err != nil {
 			return err

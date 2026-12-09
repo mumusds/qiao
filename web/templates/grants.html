@@ -1,0 +1,18 @@
+{{define "grants"}}{{template "head" .}}
+<main>
+<h1>授权</h1>
+<p class="sub">各设备之间的访问授权 · 生效中或等待批准的 {{.Live}} 条 <span class="src">设备上报</span></p>
+{{if .Gaps}}<div class="card"><p><b>有设备的日志不完整。</b>下表可能缺少或落后于实际情况。详情见<a href="/audit">审计</a>页。</p></div>{{end}}
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>来源</th><th>目的</th><th>端口</th><th>状态</th><th>期限</th><th>最近上报</th></tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td><b>{{.Src}}</b></td><td><b>{{.Dst}}</b></td>
+<td class="nowrap">{{if .AllPorts}}<span class="chip warn">{{.Scope}}</span>{{else}}{{.Scope}}{{end}}</td>
+<td><span class="chip {{.Class}}">{{.State}}</span>{{if .Note}}<br><span class="mute">{{.Note}}</span>{{end}}</td>
+<td class="nowrap">{{if .Until}}{{.Until}}{{else}}—{{end}}</td><td class="when">{{ts .At}}</td>
+</tr>{{else}}<tr><td colspan="6" class="mute">还没有设备上报授权。设备之间有申请、批准或撤回时，会在下一次同步后出现在这里。</td></tr>{{end}}</tbody>
+</table></div>
+<p class="mute">授权由目的设备的所有者在自己的电脑上批准和撤回，<b>网站不能批准、修改或撤回</b>。本页是两端设备签名上报的结果：状态以目的端的上报为准，来源端说法不同时一并列出。它可能比实际情况晚一个同步周期；设备离线期间的变化要等它重新上线才会出现。能申请哪些访问由<a href="/policy">访问策略</a>决定。</p>
+</div>
+</main>
+{{template "foot" .}}{{end}}

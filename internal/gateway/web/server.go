@@ -46,6 +46,11 @@ type Network interface {
 	Drafts(ctx context.Context, pendingOnly bool, limit int) ([]gwsync.Draft, error)
 	Draft(ctx context.Context, id int64) (*gwsync.Draft, error)
 	ResolveDraft(ctx context.Context, id int64, state, by, reason string, resultVersion uint64) error
+	// 设备签名上报的授权事件（ADR 0017）。只读：网站没有批准、撤回授权的入口。
+	Grants(ctx context.Context) ([]gwsync.GrantView, error)
+	AuditEvents(ctx context.Context, device string, limit int) ([]gwsync.AuditEvent, error)
+	AuditGaps(ctx context.Context) ([]gwsync.AuditGap, error)
+	AuditRejects(ctx context.Context, limit int) ([]gwsync.AuditReject, error)
 }
 
 // Enrollments 是待审批的入网申请（只读；批准与签发在 qiao-admin）。
@@ -230,7 +235,7 @@ type navItem struct {
 	roles      []auth.Role // 空：所有角色可见
 }
 
-var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/devices", Text: "设备"}, {Href: "/policy", Text: "访问策略"}, {Href: "/audit", Text: "审计"},
+var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/devices", Text: "设备"}, {Href: "/grants", Text: "授权"}, {Href: "/policy", Text: "访问策略"}, {Href: "/audit", Text: "审计"},
 	{Href: "/accounts", Text: "账号管理", roles: []auth.Role{auth.RoleAdmin}}, {Href: "/account", Text: "账号安全"}}
 
 // page 是所有模板共用的数据。

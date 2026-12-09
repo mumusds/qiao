@@ -189,6 +189,7 @@ func serve(dir, unlockFile string) error {
 	svc.SetRateLimit(cfg.EnrollLimit())
 	syn.SetDirectory(cfg.DirectoryVisible())
 	syn.SetStaleAfter(cfg.StaleAfter(gwsync.DefaultStaleAfter))
+	syn.SetAuditKeep(cfg.AuditKeep(gwsync.DefaultAuditKeep))
 	cert, pin, err := keystore.EnsureServerTLS(dir, nil)
 	if err != nil {
 		return err

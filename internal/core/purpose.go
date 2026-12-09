@@ -31,6 +31,7 @@ const (
 	MsgReceipt           MsgType = "qiao.receipt.v1"
 	MsgPolicyAck         MsgType = "qiao.policy-ack.v1"
 	MsgDeviceName        MsgType = "qiao.device-name.v1"
+	MsgAuditBatch        MsgType = "qiao.audit-batch.v1"
 )
 
 // msgPurpose 规定每种消息只能由哪种用途的密钥签署。未登记的消息类型一律拒绝。
@@ -48,6 +49,7 @@ var msgPurpose = map[MsgType]Purpose{
 	MsgReceipt:           PurposeDeviceAuth,
 	MsgPolicyAck:         PurposeDeviceAuth,
 	MsgDeviceName:        PurposeIdentityIssue,
+	MsgAuditBatch:        PurposeDeviceAudit,
 }
 
 // PurposeOf 返回签署某消息类型所需的密钥用途。

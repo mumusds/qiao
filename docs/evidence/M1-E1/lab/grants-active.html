@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>授权 · 实验网</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app">
+<aside class="side">
+<div class="brand-row"><svg class="logo" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"></rect><path d="M5 19c2-7 6-10 9-10s7 3 9 10M5 19h18M10 19v-5M14 19v-8M18 19v-5"></path></svg><span class="site">实验网</span></div>
+<nav><a href="/overview">总览</a><a href="/devices">设备</a><a href="/grants" class="on" aria-current="page">授权</a><a href="/policy">访问策略</a><a href="/audit">审计</a><a href="/accounts">账号管理</a><a href="/account">账号安全</a></nav>
+<div class="who"><span>admin@corp.test</span><span class="role">管理员</span>
+<form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="（已抹去）"><button class="link" type="submit">退出</button></form></div>
+</aside>
+<div class="content">
+
+
+<main>
+<h1>授权</h1>
+<p class="sub">各设备之间的访问授权 · 生效中或等待批准的 1 条 <span class="src">设备上报</span></p>
+
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>来源</th><th>目的</th><th>端口</th><th>状态</th><th>期限</th><th>最近上报</th></tr></thead>
+<tbody><tr>
+<td><b>node-a</b></td><td><b>node-b</b></td>
+<td class="nowrap">tcp/9000</td>
+<td><span class="chip ok">生效中</span></td>
+<td class="nowrap">直到撤回</td><td class="when">2026-12-09 08:08:04</td>
+</tr></tbody>
+</table></div>
+<p class="mute">授权由目的设备的所有者在自己的电脑上批准和撤回，<b>网站不能批准、修改或撤回</b>。本页是两端设备签名上报的结果：状态以目的端的上报为准，来源端说法不同时一并列出。它可能比实际情况晚一个同步周期；设备离线期间的变化要等它重新上线才会出现。能申请哪些访问由<a href="/policy">访问策略</a>决定。</p>
+</div>
+</main>
+
+<footer>实验网 · 本网站只展示状态与管理账号；它不能代替设备所有者在自己的设备上同意访问。</footer>
+</div>
+</div>
+</body>
+</html>

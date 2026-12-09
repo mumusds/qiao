@@ -124,3 +124,29 @@ policy-ack = {                ; qiao.policy-ack.v1：设备对“某策略版本
   5: tstr,                    ; 未应用时的原因，不含秘密，至多 200 字节
   6: unix-seconds,
 }
+
+audit-event = {               ; 一条授权事件（ADR 0017）。只有元数据
+  1: uint,                    ; seq：本机队列内单调递增，从 1 起，跨批连续
+  2: unix-seconds,            ; 设备观察到的时刻
+  3: "request.sent" / "request.cancelled" / "request.delivered" / "request.received" / "request.expired" /
+     "grant.approved" / "grant.applied" / "grant.active" / "grant.denied" / "grant.withdrawn" / "grant.expired",
+  4: "out" / "in",            ; 上报的设备是访问来源还是目的
+  5: tstr, 6: uint,           ; 申请编号、修订
+  7: tstr,                    ; 对端设备编号
+  8: grant-proto, 9: uint .le 65535,
+  10: uint,                   ; 申请的时长（秒），0 = 永久
+  11: unix-seconds, 12: unix-seconds,   ; 批准的起点与截止；未批准为 0，截止 0 = 永久
+  13: tstr,                   ; rule_id
+  14: uint,                   ; 记录时本机生效的策略版本
+}
+
+audit-batch = {               ; qiao.audit-batch.v1：设备的日志签名密钥（device-audit）签
+  1: tstr, 2: uint, 3: tstr,  ; network_id、世代、device_id
+  4: tstr,                    ; 队列标识：本机队列新建时随机生成
+  5: tstr,                    ; 本次进程启动的标识
+  6: uint,                    ; 批次序号，队列内从 1 起连续
+  7: bstr,                    ; 上一批原文的 SHA-256；首批为空
+  8: uint, 9: uint,           ; 本批首末事件的 seq
+  10: [1*64 audit-event],
+  11: unix-seconds,
+}

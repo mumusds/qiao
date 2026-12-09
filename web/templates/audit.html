@@ -1,9 +1,24 @@
 {{define "audit"}}{{template "head" .}}
 <main>
 <h1>审计</h1>
-<p class="sub">谁在后台做了什么。只读，三种角色都能看。</p>
-<h2>连接审计</h2>
-<div class="card"><p><b>暂无资料。</b>设备签名的连接审计记录（谁在何时访问了谁）尚未提供。这里没有数据<b>不等于</b>没有连接发生；也不能据此判断某台设备是否被访问过。</p></div>
+<p class="sub">设备之间的授权经过，和谁在后台做了什么。只读，三种角色都能看。</p>
+<h2>授权事件 <span class="src">设备上报</span></h2>
+{{if or .Gaps .Rejects}}<div class="card"><p><b>日志不完整。</b>下面的设备有日志没有传到网关，或传来的内容没有通过核对。缺少的部分里发生过什么，这里看不到。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>时间</th><th>设备</th><th>情况</th></tr></thead>
+<tbody>{{range .Gaps}}<tr><td class="nowrap">{{ts .At}}</td><td>{{if .DeviceName}}{{.DeviceName}}{{else}}<span class="mono">{{.DeviceID}}</span>{{end}}</td>
+<td><span class="chip bad">{{if eq .Kind "missing"}}缺少日志{{else}}日志重新开始{{end}}</span> {{if eq .Kind "missing"}}第 {{.From}}{{if ne .From .To}}～{{.To}}{{end}} 批没有收到{{else}}这台设备的本地日志库被重建，此前未上传的事件已经丢失{{end}}</td></tr>{{end}}
+{{range .Rejects}}<tr><td class="nowrap">{{ts .At}}</td><td>{{if .DeviceName}}{{.DeviceName}}{{else}}<span class="mono">{{.DeviceID}}</span>{{end}}</td>
+<td><span class="chip bad">拒收</span> {{.Reason}}</td></tr>{{end}}</tbody>
+</table></div></div>{{end}}
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>时间</th><th>上报的设备</th><th>事件</th><th>来源</th><th>目的</th><th>端口</th></tr></thead>
+<tbody>{{range .Events}}<tr>
+<td class="nowrap">{{ts .At}}</td><td>{{.Reporter}}</td><td class="nowrap">{{.What}}</td><td>{{.Src}}</td><td>{{.Dst}}</td><td class="nowrap">{{.Scope}}</td>
+</tr>{{else}}<tr><td colspan="6" class="mute">还没有设备上报授权事件。</td></tr>{{end}}</tbody>
+</table></div>
+<p class="mute">最近 300 条。每条都由上报的设备用自己的日志密钥签名，网关只能原样保存，改不了也造不出；网关可能漏存，漏了会在上面标出“缺少日志”。时间是设备自己的时钟。这里只有授权的经过，<b>没有连接记录</b>：不能据此判断某台设备是否真的被访问过。当前各设备之间的授权见<a href="/grants">授权</a>页。</p>
+</div>
 <h2>网关操作记录</h2>
 <div class="row tight filter"><a href="/audit"{{if not .Only}} class="on"{{end}}>全部</a><a href="/audit?result=denied"{{if eq .Only "denied"}} class="on"{{end}}>被拒绝</a><a href="/audit?result=failed"{{if eq .Only "failed"}} class="on"{{end}}>失败</a><a href="/audit?result=ok"{{if eq .Only "ok"}} class="on"{{end}}>成功</a></div>
 <div class="card"><div class="tablewrap"><table>
