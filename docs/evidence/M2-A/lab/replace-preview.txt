@@ -1,0 +1,7 @@
+换机：用新申请替换旧设备
+  旧设备  node-a      10.77.0.2  dev-e8b8b5236180b57c57cfef68  （活跃，将被撤销）
+          指纹 SHA256:48ab-5482-b658-f3a9-5e1e-5845-e751-4cf9-6dee-8b26-0bc8-e0e1-6741-46e1-14f2-f3a1
+  新设备  node-a-new  10.77.0.5  申请 enr-a3c04cfff5ff4b47d0016dd3
+          指纹 SHA256:4adf-b1d1-473d-0b75-f1e4-f6e6-d928-13f9-cfe0-0fe1-24bf-2a38-19bd-8bd5-db3c-8d9e （与 --fingerprint 一致）
+新设备是新编号、新地址、新密钥；旧设备的授权不继承，需要重新申请，由目的设备的所有者重新批准。
+qiao-admin：非交互运行须加 --yes

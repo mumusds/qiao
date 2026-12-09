@@ -42,7 +42,9 @@ const program = "qiao-install"
 const usage = `用法：qiao-install <gateway|client|ui> [选项]
 
   gateway  在网关主机上安装：登记信任根、生成控制通路 TLS 密钥、建库、输出引导文件
+             --rotate 换到同一网络的新信任世代（旧库归档，网页账号迁入；见 docs/dev/13）
   client   在端点上安装并入网：核对信任根指纹、生成本机密钥、提交入网申请、领取身份
+             --rejoin 网络换到新信任世代后重新入网（旧状态归档，全新密钥，授权不继承）
              --ui auto|cli|tray 选择操作界面：auto（默认）在有 GTK 4 的桌面上装托盘，否则只用命令行
   ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
 
@@ -119,6 +121,7 @@ func installGateway(args []string) (int, error) {
 	smtpPwFile := fs.String("smtp-password-file", "", "存放 SMTP 口令的文件（仅属主可读）；不给则在终端上隐藏输入")
 	smtpCA := fs.String("smtp-ca-file", "", "校验 SMTP 服务器证书用的 CA（PEM）")
 	recoveryOut := fs.String("recovery-out", "", "把独立恢复凭据写入这个新文件（仅属主可读）；首次配置网站时必须给出")
+	rotate := fs.Bool("rotate", false, "换到同一网络的新信任世代（--trust 新信任根 --trust-fingerprint 新指纹）：旧库与密钥归档，网页账号迁入新库；网关须先停止")
 	fs.Parse(args)
 	ctx := context.Background()
 
@@ -161,6 +164,16 @@ func installGateway(args []string) (int, error) {
 	if err := cfg.Validate(); err != nil {
 		return cli.ExitUsage, err
 	}
+	var archived string
+	if *rotate {
+		// 换库之后要用解锁秘密新建隧道密钥：在动任何文件之前确认拿得到。
+		if _, _, err := cli.Unlock(*dir, *unlockFile, false); err != nil {
+			return cli.ExitUsage, err
+		}
+		if archived, _, err = rotateGateway(ctx, *dir, cfg, *trustPath, *trustFP); err != nil {
+			return cli.ExitFailed, err
+		}
+	}
 
 	// 信任根：首次须与带外指纹核对；之后只接受同一个网络。
 	var trust *core.TrustBundle
@@ -180,6 +193,9 @@ func installGateway(args []string) (int, error) {
 				return cli.ExitFailed, err
 			}
 			if nt.Fingerprint() != trust.Fingerprint() {
+				if nt.NetworkID == trust.NetworkID && nt.Generation > trust.Generation {
+					return cli.ExitFailed, fmt.Errorf("信任根是本网络的第 %d 世代（网关是第 %d 世代）：停止网关后加 --rotate 换过去", nt.Generation, trust.Generation)
+				}
 				return cli.ExitFailed, errors.New("这台网关已属于另一个网络；不覆盖现有信任根")
 			}
 		}
@@ -290,6 +306,9 @@ func installGateway(args []string) (int, error) {
 	if err := os.WriteFile(bootPath, data, 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
+	if archived != "" {
+		fmt.Printf("已换到第 %d 世代：旧世代的库、信任根、引导文件、控制通路 TLS 与隧道密钥已移到 %s；网页账号已迁入新库，网页会话全部失效。\n", trust.Generation, archived)
+	}
 	fmt.Printf("网关已安装（重复执行不会改变已有密钥与数据）。\n  网络标识：%s\n  组网网段：%s\n  控制服务：%s（端点访问 %s）\n  隧道：%s/udp（端点访问 %s），中继%s\n  引导文件：%s\n",
 		trust.NetworkID, trust.Overlay, cfg.Listen, cfg.PublicURL, cfg.TunnelListen, cfg.TunnelPublic, map[bool]string{true: "开启", false: "关闭"}[cfg.RelayEnabled()], bootPath)
 	if haveCert {
@@ -338,6 +357,7 @@ func installClient(args []string) (int, error) {
 	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
 	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
 	abandon := fs.Bool("abandon", false, "放弃尚未完成的入网申请（保留本机密钥）")
+	rejoin := fs.Bool("rejoin", false, "换到同一网络的新信任世代后重新入网（--bootstrap 新引导文件 --trust-fingerprint 新指纹 --invite-file 新邀请）：旧状态归档，用全新的密钥按新设备入网；qiaod 须先停止")
 	ui := fs.String("ui", desktopui.ModeAuto, "操作界面：auto（有 GTK 4 就装托盘）、cli（只用命令行）、tray（必须装托盘）")
 	fs.Parse(args)
 	ctx := context.Background()
@@ -386,8 +406,25 @@ func installClient(args []string) (int, error) {
 		return cli.ExitUsage, err
 	}
 	o.Secret = secret
+	if *rejoin {
+		arch, oldName, err := rejoinClient(*dir, o.Bootstrap, *trustFP)
+		if err != nil {
+			return cli.ExitFailed, err
+		}
+		if arch != "" {
+			fmt.Printf("旧世代的状态（身份、密钥、授权、审计记录）已移到 %s；本机将用全新的密钥按新设备入网，原有授权不继承。\n", arch)
+		}
+		if *name == "" && oldName != "" {
+			o.Name = oldName
+		}
+	}
 
 	st, err := endpoint.Enroll(ctx, o)
+	if errors.Is(err, endpoint.ErrOtherNetwork) && o.Bootstrap != nil {
+		if cur, lerr := endpoint.LoadBootstrap(*dir); lerr == nil && cur.Trust.NetworkID == o.Bootstrap.Trust.NetworkID && o.Bootstrap.Trust.Generation > cur.Trust.Generation {
+			return cli.ExitFailed, fmt.Errorf("引导文件是本网络的第 %d 世代（本机是第 %d 世代）：停止 qiaod 后加 --rejoin 重新入网", o.Bootstrap.Trust.Generation, cur.Trust.Generation)
+		}
+	}
 	if err != nil {
 		return cli.ExitFailed, err
 	}

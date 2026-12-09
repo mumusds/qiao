@@ -519,7 +519,7 @@ var actionText = map[string]string{
 	"access.denied": "越权访问", "request.forged": "伪造或过期的请求", "totp.begin": "生成动态码种子", "totp.confirm": "确认动态码", "totp.enable": "开启动态码",
 	"account.add": "添加账号", "account.set": "修改账号", "policy.draft": "提交策略草稿", "policy.draft.withdraw": "撤回策略草稿",
 	"policy.draft.signed": "签署并发布草稿", "policy.draft.rejected": "退回草稿", "smtp.test": "邮件试发",
-	"device.renew": "续证", "device.rename": "设备改名",
+	"device.renew": "续证", "device.rename": "设备改名", "gateway.rotate": "信任世代轮换",
 }
 
 // actorText 是不属于任何登录账号的操作者：页面上写明它是谁，不显示内部名。

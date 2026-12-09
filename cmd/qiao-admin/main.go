@@ -34,17 +34,21 @@ const program = "qiao-admin"
 const usage = `用法：qiao-admin <命令> [选项]
 
   init      建立一个新网络：生成角色密钥、根证书与信任根文件
+            init --next-generation --from 旧目录 --dir 新目录：同一网络的下一个信任世代，密钥全部重新生成
   pending   列出网关上等待批准的入网申请
   approve   核对设备指纹后签发，并把结果交给网关
   reject    拒绝一条入网申请
-  devices   列出签发登记簿（第 6 列是证书到期时间）；--history 设备编号 查看它的续证与改名历史
+  devices   列出签发登记簿（第 6 列是证书到期时间，换机换上的设备第 7 列是“替换自”）；
+            --history 设备编号 查看它的续证与改名历史
   renew     换发隧道证书：--device 设备编号，或 --due 240h 续所有 10 天内到期的；身份与地址不变，授权照旧
   rename    改名：--device 设备编号 --name 新名称；旧名留在历史里
+  replace   换机：--old 旧设备编号 --id 新申请编号 --fingerprint 新机指纹；批准新机、撤销旧机，
+            新机沿用旧名字；授权不继承，需要重新申请
   revoke    撤销一台设备：登记簿与签名的撤销状态同时更新，由状态签名器随下一份证明发布
   backup    写一份加密备份：--out 文件 [--secret-file 文件]（默认用解锁秘密加密）
   restore   从备份恢复到空目录：--from 文件 --dir 目录；恢复后处于恢复模式，什么都不签
   reconcile 恢复后按证据核对并解除恢复模式：从网关取当前状态，[--evidence 文件]... [--margin 100]
-  redeliver 网关从备份恢复后，把它缺少或落后的设备登记重新交给它（只交已签的对象）
+  redeliver 把网关缺少或落后的设备登记与名称重新交给它（网关从备份恢复后，或换机后名称没交上时；只交已签的对象）
   gateway-cert  为网关的隧道公钥签发证书（--pub 文件 --out 文件）
   policy        签署并发布策略（--file 规则文件）；不带 --file 时显示当前策略
                 policy drafts [--all]      列出网站提交的策略草稿
@@ -88,8 +92,14 @@ func main() {
 	case "init":
 		overlay := fs.String("overlay", preflight.DefaultOverlay, "组网 IPv4 网段")
 		defPol := fs.String("default-policy", "open", "从未签过策略时的默认规则：open（设备之间都可以申请，由目的设备所有者决定）或 closed（没有规则，全部拒绝）")
+		next := fs.Bool("next-generation", false, "为 --from 里的网络建立下一个信任世代（信任根泄露或不可信时；见 docs/dev/13）")
+		from := fs.String("from", "", "--next-generation：旧世代的管理端目录（只读，不改动）")
 		fs.Parse(args)
-		err = cmdInit(ctx, c, *overlay, *defPol)
+		if *next {
+			err = cmdInitNext(ctx, c, *from)
+		} else {
+			err = cmdInit(ctx, c, *overlay, *defPol)
+		}
 	case "pending":
 		fs.Parse(args)
 		err = cmdPending(ctx, c)
@@ -117,6 +127,8 @@ func main() {
 		err = cmdRenew(ctx, c, fs, args)
 	case "rename":
 		err = cmdRename(ctx, c, fs, args)
+	case "replace":
+		err = cmdReplace(ctx, c, fs, args)
 	case "revoke":
 		dev := fs.String("device", "", "设备编号")
 		fs.Parse(args)
@@ -238,6 +250,31 @@ func cmdInit(ctx context.Context, c common, overlayIn, defPol string) error {
 	fmt.Printf("网络标识：%s\n组网网段：%s（网关 %s，可容纳 %d 台设备）\n", trust.NetworkID, trust.Overlay, preflight.GatewayAddr(overlay), preflight.UsableDevices(overlay))
 	fmt.Printf("信任根文件：%s\n信任根指纹：%s\n", filepath.Join(*c.dir, "trust.json"), trust.Fingerprint())
 	fmt.Println("把信任根文件拷到网关主机用于 qiao-install gateway；指纹要经另一条途径（当面、电话）交给每个安装设备的人核对。")
+	if local {
+		fmt.Println("注意：解锁秘密存放在状态目录内，角色密钥的保护只相当于文件权限。生产环境请改用 --unlock-file 指向受保护的位置。")
+	}
+	return nil
+}
+
+// cmdInitNext 建立下一个信任世代（ADR 0022 第 2 条）。旧世代的一切（设备、授权、策略、状态）都不带过去，
+// 只带默认策略；新信任根的指纹与首次建网一样要带外交给网关与每台设备的安装者。
+func cmdInitNext(ctx context.Context, c common, from string) error {
+	if from == "" {
+		return errors.New("--next-generation 需要 --from 旧世代的管理端目录，--dir 给一个新的空目录")
+	}
+	secret, local, err := cli.Unlock(*c.dir, *c.unlockFile, *c.unlockLocal)
+	if err != nil {
+		return err
+	}
+	prev, next, err := admin.InitNext(ctx, from, *c.dir, secret, keystore.DefaultKDF, time.Now)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("网络标识：%s（不变）\n组网网段：%s（不变）\n信任世代：第 %d 世代 → 第 %d 世代\n", next.NetworkID, next.Overlay, prev.Generation, next.Generation)
+	fmt.Printf("新信任根文件：%s\n新信任根指纹：%s\n", filepath.Join(*c.dir, "trust.json"), next.Fingerprint())
+	fmt.Printf("旧目录 %s 没有改动；旧的状态签名器须已停止。\n", from)
+	fmt.Println("下一步：网关 qiao-install gateway --rotate，各设备 qiao-install client --rejoin，再逐台批准、发布策略、重新申请授权（docs/dev/13-信任世代轮换.md）。")
+	fmt.Println("新指纹要经另一条途径（当面、电话）交给网关与每台设备的安装者核对。")
 	if local {
 		fmt.Println("注意：解锁秘密存放在状态目录内，角色密钥的保护只相当于文件权限。生产环境请改用 --unlock-file 指向受保护的位置。")
 	}

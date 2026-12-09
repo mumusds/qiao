@@ -35,7 +35,8 @@ const (
 	DefaultTun        = "qiao0"
 )
 
-const localUnlockFile = "unlock.local"
+// LocalUnlockFile 是 --unlock-local 存放随机解锁秘密的文件名（在状态目录内）。
+const LocalUnlockFile = "unlock.local"
 
 // ErrNoUnlock 表示没有指定解锁秘密的来源。
 var ErrNoUnlock = errors.New("需要解锁秘密：用 --unlock-file 指定一个仅属主可读的文件；" +
@@ -51,7 +52,7 @@ func Unlock(dir, file string, local bool) (secret []byte, isLocal bool, err erro
 		s, err := keystore.ReadSecretFile(file)
 		return s, false, err
 	}
-	p := filepath.Join(dir, localUnlockFile)
+	p := filepath.Join(dir, LocalUnlockFile)
 	if s, err := keystore.ReadSecretFile(p); err == nil {
 		return s, true, nil
 	} else if !errors.Is(err, os.ErrNotExist) {

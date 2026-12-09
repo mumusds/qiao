@@ -93,7 +93,7 @@ create table used_keys(pubkey blob primary key, device_id text not null) strict;
 `}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}, {Version: 4, SQL: `
 -- 显示名对象（core.DeviceName，签发密钥签署）。早先登记的设备在下次批准重试或改名时补签。
 alter table devices add column name_obj blob;
-`}, {Version: 5, SQL: migrationsV5}, {Version: 6, SQL: recovery.Migration}}
+`}, {Version: 5, SQL: migrationsV5}, {Version: 6, SQL: recovery.Migration}, {Version: 7, SQL: migrationReplace}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {
@@ -144,14 +144,68 @@ func Init(ctx context.Context, dir string, overlay netip.Prefix, secret []byte, 
 	if _, err := preflight.ParseOverlay(overlay.String()); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
 	idRaw := make([]byte, 8)
 	if _, err := rand.Read(idRaw); err != nil {
 		return nil, err
 	}
-	t := &core.TrustBundle{NetworkID: "net-" + hex.EncodeToString(idRaw), Generation: 1, Overlay: overlay.String()}
+	return create(dir, &core.TrustBundle{NetworkID: "net-" + hex.EncodeToString(idRaw), Generation: 1, Overlay: overlay.String()}, nil, secret, kdf, now)
+}
+
+// ErrSameDir：新世代必须建在另一个目录里，旧目录留作记录。
+var ErrSameDir = errors.New("admin: 新世代须建在另一个目录（--dir），旧世代的目录（--from）不改动")
+
+// InitNext 为 from 里的网络建立下一个信任世代（ADR 0022 第 2 条）：网络编号与网段不变，世代加一，
+// 三把角色密钥与根证书全部重新生成；登记簿、策略、签名器状态从空开始，只带过去默认策略。
+// 旧目录只读不改。可重入：dir 里已是这个网络的下一世代时原样返回。返回旧、新两份信任根。
+func InitNext(ctx context.Context, from, dir string, secret []byte, kdf keystore.KDFParams, now func() time.Time) (prev, next *core.TrustBundle, err error) {
+	if now == nil {
+		now = time.Now
+	}
+	data, err := os.ReadFile(filepath.Join(from, fileTrust))
+	if err != nil {
+		return nil, nil, fmt.Errorf("读不到旧世代的信任根：%w", err)
+	}
+	if prev, err = core.ParseTrustBundle(data); err != nil {
+		return nil, nil, err
+	}
+	if fi, err := os.Stat(from); err == nil {
+		if di, err := os.Stat(dir); err == nil && os.SameFile(fi, di) {
+			return nil, nil, ErrSameDir
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, fileTrust)); err == nil {
+		t, err := core.ParseTrustBundle(data)
+		if err != nil {
+			return nil, nil, err
+		}
+		if t.NetworkID != prev.NetworkID || t.Generation != prev.Generation+1 || t.Overlay != prev.Overlay {
+			return nil, nil, fmt.Errorf("admin: %s 已初始化为网络 %s 第 %d 世代，不是 %s 第 %d 世代的下一世代", dir, t.NetworkID, t.Generation, prev.NetworkID, prev.Generation)
+		}
+		return prev, t, nil
+	}
+	next, err = create(dir, &core.TrustBundle{NetworkID: prev.NetworkID, Generation: prev.Generation + 1, Overlay: prev.Overlay}, prev, secret, kdf, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !HasDefaultPolicy(dir) {
+		v := "open"
+		if raw, err := os.ReadFile(filepath.Join(from, fileDefaultPolicy)); err == nil {
+			v = strings.TrimSpace(string(raw))
+		}
+		if err := SetDefaultPolicy(dir, v); err != nil {
+			return nil, nil, err
+		}
+	}
+	return prev, next, nil
+}
+
+// create 在 dir 里生成（或沿用上次中断留下的）三把角色密钥与根证书，最后写出信任根。
+// prev 非空时，新密钥不得与上一世代的任何一把相同：轮换不能沿用旧密钥（比如误把旧目录的密钥文件拷了过来）。
+func create(dir string, t *core.TrustBundle, prev *core.TrustBundle, secret []byte, kdf keystore.KDFParams, now func() time.Time) (*core.TrustBundle, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	overlay := t.Prefix()
 	keys := map[string]core.Purpose{fileIssuer: core.PurposeIdentityIssue, filePolicy: core.PurposePolicy, fileFreshness: core.PurposeFreshness}
 	made := map[core.Purpose]*keystore.Key{}
 	for file, purpose := range keys {
@@ -186,6 +240,15 @@ func Init(ctx context.Context, dir string, overlay netip.Prefix, secret []byte, 
 	t.IssuerKey, t.PolicyKey, t.FreshnessKey, t.CACertPEM = issuer.Public(), made[core.PurposePolicy].Public(), made[core.PurposeFreshness].Public(), string(caPEM)
 	if err := t.Validate(); err != nil {
 		return nil, err
+	}
+	if prev != nil {
+		for _, k := range [][]byte{t.IssuerKey, t.PolicyKey, t.FreshnessKey} {
+			for _, o := range [][]byte{prev.IssuerKey, prev.PolicyKey, prev.FreshnessKey} {
+				if bytes.Equal(k, o) {
+					return nil, fmt.Errorf("admin: %s 里的角色密钥与上一世代相同；新世代须在空目录里生成新密钥", dir)
+				}
+			}
+		}
 	}
 	data, _ := json.MarshalIndent(t, "", "  ")
 	// 信任根最后写：它存在即表示初始化完成。
@@ -323,87 +386,97 @@ func (a *Admin) Approve(ctx context.Context, rawRequest []byte, candidateIP, exp
 	if !core.EqualFingerprint(rv.Fingerprint, expectFingerprint) {
 		return nil, ErrFingerprint
 	}
-	req := rv.Request
 	var out *Issued
 	err = a.db.Update(ctx, func(tx *sql.Tx) error {
 		if err := notRecovering(ctx, tx); err != nil {
 			return err
 		}
+		var fresh bool
+		if out, fresh, err = a.approveTx(ctx, tx, rv); err != nil || !fresh {
+			return err
+		}
+		_, _, err = a.signState(ctx, tx, nil) // 成员变了：同一事务里更新成员快照与策略
+		return err
+	})
+	return out, err
+}
+
+// approveTx 是 Approve 在事务里的部分，不重签状态。fresh 为真表示这次新登记了一台设备；
+// 同一授权公钥已登记且仍活跃时原样返回（幂等）。
+func (a *Admin) approveTx(ctx context.Context, tx *sql.Tx, rv *Review) (out *Issued, fresh bool, err error) {
+	req := rv.Request
+	{
 		var id, state, ip, certPEM, name string
 		var binding, nameObj []byte
 		err := tx.QueryRowContext(ctx, `select device_id, state, virtual_ip, binding, cert_pem, name, name_obj from devices where auth_key = ?`, req.AuthPublicKey).Scan(&id, &state, &ip, &binding, &certPEM, &name, &nameObj)
 		if err == nil {
 			if state != "active" {
-				return ErrAlreadyOther
+				return nil, false, ErrAlreadyOther
 			}
 			if ip != rv.CandidateIP {
-				return fmt.Errorf("%w: 该设备已登记在 %s", identity.ErrIPInUse, ip)
+				return nil, false, fmt.Errorf("%w: 该设备已登记在 %s", identity.ErrIPInUse, ip)
 			}
 			if nameObj == nil { // 本功能之前登记的设备：补签初始名称
 				if nameObj, err = a.signName(id, name, 1); err != nil {
-					return err
+					return nil, false, err
 				}
 				if _, err := tx.ExecContext(ctx, `update devices set name_obj = ? where device_id = ?`, nameObj, id); err != nil {
-					return err
+					return nil, false, err
 				}
 			}
-			out = &Issued{DeviceID: id, Binding: binding, CertPEM: []byte(certPEM), Name: nameObj}
-			return nil
+			return &Issued{DeviceID: id, Binding: binding, CertPEM: []byte(certPEM), Name: nameObj}, false, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return nil, false, err
 		}
-		var holder string
-		if err := tx.QueryRowContext(ctx, `select device_id from devices where virtual_ip = ? and state = 'active'`, rv.CandidateIP).Scan(&holder); err == nil {
-			return fmt.Errorf("%w: %s 由 %s 持有", identity.ErrIPInUse, rv.CandidateIP, holder)
+	}
+	var holder string
+	if err := tx.QueryRowContext(ctx, `select device_id from devices where virtual_ip = ? and state = 'active'`, rv.CandidateIP).Scan(&holder); err == nil {
+		return nil, false, fmt.Errorf("%w: %s 由 %s 持有", identity.ErrIPInUse, rv.CandidateIP, holder)
+	}
+	for _, k := range [][]byte{req.TunnelPublicKey, req.AuthPublicKey, req.AuditPublicKey} {
+		var owner string
+		if err := tx.QueryRowContext(ctx, `select device_id from used_keys where pubkey = ?`, k).Scan(&owner); err == nil {
+			return nil, false, fmt.Errorf("%w: 已登记于 %s", identity.ErrKeyReuse, owner)
 		}
-		for _, k := range [][]byte{req.TunnelPublicKey, req.AuthPublicKey, req.AuditPublicKey} {
-			var owner string
-			if err := tx.QueryRowContext(ctx, `select device_id from used_keys where pubkey = ?`, k).Scan(&owner); err == nil {
-				return fmt.Errorf("%w: 已登记于 %s", identity.ErrKeyReuse, owner)
-			}
+	}
+	idRaw := make([]byte, 12)
+	if _, err := rand.Read(idRaw); err != nil {
+		return nil, false, err
+	}
+	deviceID := "dev-" + hex.EncodeToString(idRaw)
+	now := a.now()
+	b := core.DeviceBinding{NetworkID: a.Trust.NetworkID, DeviceID: deviceID, VirtualIP: rv.CandidateIP,
+		TunnelPublicKey: req.TunnelPublicKey, AuthPublicKey: req.AuthPublicKey, AuditPublicKey: req.AuditPublicKey,
+		BindingVersion: 1, NameVersion: 1}
+	pem, err := a.issueCert(&b)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := identity.CheckBinding(a.Trust.NetworkID, a.Trust.Prefix(), b); err != nil {
+		return nil, false, err
+	}
+	raw, err := core.Sign(a.issuer, b)
+	if err != nil {
+		return nil, false, err
+	}
+	nameObj, err := a.signName(deviceID, rv.Name, b.NameVersion)
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `insert into devices(device_id, auth_key, virtual_ip, name, state, binding, cert_pem, created_at, name_obj) values(?,?,?,?,'active',?,?,?,?)`,
+		deviceID, req.AuthPublicKey, rv.CandidateIP, rv.Name, raw, string(pem), now.Unix(), nameObj); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
+			return nil, false, fmt.Errorf("%w: %v", identity.ErrIPInUse, err)
 		}
-		idRaw := make([]byte, 12)
-		if _, err := rand.Read(idRaw); err != nil {
-			return err
+		return nil, false, err
+	}
+	for _, k := range [][]byte{req.TunnelPublicKey, req.AuthPublicKey, req.AuditPublicKey} {
+		if _, err := tx.ExecContext(ctx, `insert into used_keys(pubkey, device_id) values(?,?)`, k, deviceID); err != nil {
+			return nil, false, fmt.Errorf("%w: %v", identity.ErrKeyReuse, err)
 		}
-		deviceID := "dev-" + hex.EncodeToString(idRaw)
-		now := a.now()
-		b := core.DeviceBinding{NetworkID: a.Trust.NetworkID, DeviceID: deviceID, VirtualIP: rv.CandidateIP,
-			TunnelPublicKey: req.TunnelPublicKey, AuthPublicKey: req.AuthPublicKey, AuditPublicKey: req.AuditPublicKey,
-			BindingVersion: 1, NameVersion: 1}
-		pem, err := a.issueCert(&b)
-		if err != nil {
-			return err
-		}
-		if err := identity.CheckBinding(a.Trust.NetworkID, a.Trust.Prefix(), b); err != nil {
-			return err
-		}
-		raw, err := core.Sign(a.issuer, b)
-		if err != nil {
-			return err
-		}
-		nameObj, err = a.signName(deviceID, rv.Name, b.NameVersion)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `insert into devices(device_id, auth_key, virtual_ip, name, state, binding, cert_pem, created_at, name_obj) values(?,?,?,?,'active',?,?,?,?)`,
-			deviceID, req.AuthPublicKey, rv.CandidateIP, rv.Name, raw, string(pem), now.Unix(), nameObj); err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
-				return fmt.Errorf("%w: %v", identity.ErrIPInUse, err)
-			}
-			return err
-		}
-		for _, k := range [][]byte{req.TunnelPublicKey, req.AuthPublicKey, req.AuditPublicKey} {
-			if _, err := tx.ExecContext(ctx, `insert into used_keys(pubkey, device_id) values(?,?)`, k, deviceID); err != nil {
-				return fmt.Errorf("%w: %v", identity.ErrKeyReuse, err)
-			}
-		}
-		out = &Issued{DeviceID: deviceID, Binding: raw, CertPEM: pem, Name: nameObj}
-		_, _, err = a.signState(ctx, tx, nil) // 成员变了：同一事务里更新成员快照与策略
-		return err
-	})
-	return out, err
+	}
+	return &Issued{DeviceID: deviceID, Binding: raw, CertPEM: pem, Name: nameObj}, true, nil
 }
 
 // issueCert 为绑定 b 签一张隧道证书（设备编号、地址、隧道公钥取自 b），有效期从现在起算，
@@ -448,16 +521,24 @@ func (a *Admin) Revoke(ctx context.Context, deviceID string) error {
 		if err := notRecovering(ctx, tx); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `update devices set state='revoked', revoked_at=? where device_id=? and state='active'`, a.now().Unix(), deviceID)
-		if err != nil {
+		if err := a.revokeTx(ctx, tx, deviceID); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return identity.ErrUnknownDevice
-		}
-		_, _, err = a.signState(ctx, tx, nil) // 同一事务里更新成员、撤销与策略
+		_, _, err := a.signState(ctx, tx, nil) // 同一事务里更新成员、撤销与策略
 		return err
 	})
+}
+
+// revokeTx 把一台活跃设备记为已撤销，不重签状态。
+func (a *Admin) revokeTx(ctx context.Context, tx *sql.Tx, deviceID string) error {
+	res, err := tx.ExecContext(ctx, `update devices set state='revoked', revoked_at=? where device_id=? and state='active'`, a.now().Unix(), deviceID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return identity.ErrUnknownDevice
+	}
+	return nil
 }
 
 // Device 是登记簿里的一行。
@@ -466,13 +547,15 @@ type Device struct {
 	// NotAfter 是当前证书的截止时间；BindingVersion 每续证一次加一。取自登记簿里验过签的绑定。
 	NotAfter       time.Time
 	BindingVersion uint64
+	// Replaces 是这台设备换掉的旧设备编号（qiao-admin replace），没有为空。只作记录。
+	Replaces string
 }
 
 // Devices 列出登记簿。
 func (a *Admin) Devices(ctx context.Context) ([]Device, error) {
 	var out []Device
 	err := a.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `select device_id, virtual_ip, name, state, auth_key, binding from devices order by created_at, device_id`)
+		rows, err := tx.QueryContext(ctx, `select device_id, virtual_ip, name, state, auth_key, binding, coalesce(replaces, '') from devices order by created_at, device_id`)
 		if err != nil {
 			return err
 		}
@@ -480,7 +563,7 @@ func (a *Admin) Devices(ctx context.Context) ([]Device, error) {
 		for rows.Next() {
 			var d Device
 			var key, raw []byte
-			if err := rows.Scan(&d.DeviceID, &d.VirtualIP, &d.Name, &d.State, &key, &raw); err != nil {
+			if err := rows.Scan(&d.DeviceID, &d.VirtualIP, &d.Name, &d.State, &key, &raw, &d.Replaces); err != nil {
 				return err
 			}
 			d.Fingerprint = core.KeyFingerprint(key)

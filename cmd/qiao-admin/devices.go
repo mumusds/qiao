@@ -13,6 +13,8 @@ import (
 	"github.com/mumusds/qiao/internal/admin"
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/control"
+	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
 
@@ -36,9 +38,17 @@ func cmdDevices(ctx context.Context, c common, history string) error {
 			return nil
 		}
 		ds, err := a.Devices(ctx)
+		names := map[string]string{}
 		for _, d := range ds {
-			// 制表符分隔，便于脚本处理；第 6 列是证书到期时间。
-			fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", d.DeviceID, d.VirtualIP, d.State, d.Name, d.Fingerprint, expiryText(d.NotAfter))
+			names[d.DeviceID] = d.Name
+		}
+		for _, d := range ds {
+			// 制表符分隔，便于脚本处理；第 6 列是证书到期时间，换机换上的设备多一列“替换自”。
+			line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", d.DeviceID, d.VirtualIP, d.State, d.Name, d.Fingerprint, expiryText(d.NotAfter))
+			if d.Replaces != "" {
+				line += fmt.Sprintf("\t替换自 %s（%s）", names[d.Replaces], d.Replaces)
+			}
+			fmt.Println(line)
 		}
 		return err
 	})
@@ -152,6 +162,120 @@ func cmdRename(ctx context.Context, c common, fs *flag.FlagSet, args []string) e
 			return fmt.Errorf("已在登记簿改名，但交给网关失败（可原样重试）：%w", err)
 		}
 		fmt.Printf("✓ %s 已改名\n→ 各端在下次同步后显示新名称；本机待审批卡片会重新展示，按旧卡片给出的 --expect 不再匹配。\n", *dev)
+		return nil
+	})
+}
+
+// cmdReplace 换机（T08、ID-01；ADR 0022 第 1 条）：并排显示新旧两台，确认后在签发端一个事务里批准新申请、
+// 撤销旧设备、记下替换关系，交给网关；撤销送达网关、旧名字释放后，把新设备改成旧名字。授权不继承。
+func cmdReplace(ctx context.Context, c common, fs *flag.FlagSet, args []string) error {
+	oldID := fs.String("old", "", "被替换的旧设备编号")
+	id := fs.String("id", "", "新机的入网申请编号")
+	fp := fs.String("fingerprint", "", "新机屏幕上显示的完整指纹")
+	life := fs.Duration("cert-lifetime", admin.DefaultCertLifetime, "新设备证书的有效期（不超过 90 天）")
+	wait := fs.Duration("wait", 30*time.Second, "等网关释放旧名字、把新设备改成旧名字的最长时间；0 表示不改名")
+	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
+	fs.Parse(args)
+	if *oldID == "" || *id == "" || *fp == "" {
+		return errors.New("需要 --old 旧设备编号、--id 新申请编号与 --fingerprint（从新机屏幕带外读到的完整指纹）")
+	}
+	if err := checkLifetime(*life); err != nil {
+		return err
+	}
+	if *wait < 0 {
+		return errors.New("--wait 不能为负")
+	}
+	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
+		a.CertLifetime = *life
+		all, err := a.Devices(ctx)
+		if err != nil {
+			return err
+		}
+		var old *admin.Device
+		for i := range all {
+			if all[i].DeviceID == *oldID {
+				old = &all[i]
+			}
+		}
+		if old == nil {
+			return fmt.Errorf("登记簿里没有设备 %s", *oldID)
+		}
+		items, err := gw.Pending(ctx, a)
+		if err != nil {
+			return err
+		}
+		var it *control.PendingItem
+		for i := range items {
+			if items[i].EnrollmentID == *id {
+				it = &items[i]
+			}
+		}
+		if it == nil {
+			return fmt.Errorf("网关上没有编号为 %s 的待批申请", *id)
+		}
+		rv, err := a.Inspect(it.Request, it.CandidateIP)
+		if err != nil {
+			return err
+		}
+		if !core.EqualFingerprint(rv.Fingerprint, *fp) {
+			return admin.ErrFingerprint
+		}
+		st := cli.StyleFor(os.Stdout)
+		oldState := "活跃，将被撤销"
+		if old.State != "active" {
+			oldState = "已撤销"
+		}
+		w := max(cli.Width(old.Name), cli.Width(rv.Name))
+		fmt.Println("换机：用新申请替换旧设备")
+		fmt.Printf("  旧设备  %s  %s  %s  （%s）\n          指纹 %s\n", cli.Pad(old.Name, w), old.VirtualIP, old.DeviceID, oldState, old.Fingerprint)
+		fmt.Printf("  新设备  %s  %s  申请 %s\n          指纹 %s %s\n", cli.Pad(rv.Name, w), rv.CandidateIP, *id, rv.Fingerprint, st.OK("（与 --fingerprint 一致）"))
+		fmt.Println("新设备是新编号、新地址、新密钥；旧设备的授权不继承，需要重新申请，由目的设备的所有者重新批准。")
+		if !*yes {
+			if !cli.IsTTY(os.Stdin) {
+				return errors.New("非交互运行须加 --yes")
+			}
+			fmt.Print("确认换机？输入 yes 确认：")
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if strings.TrimSpace(line) != "yes" {
+				return errors.New("已取消，没有改动")
+			}
+		}
+		iss, err := a.Replace(ctx, *oldID, it.Request, it.CandidateIP, *fp)
+		if err != nil {
+			return err
+		}
+		if err := gw.Issue(ctx, a, control.IssuePayload{EnrollmentID: *id, Binding: iss.Binding, CertPEM: string(iss.CertPEM), Name: iss.Name}); err != nil {
+			return fmt.Errorf("已在登记簿换机（旧设备已撤销），但交给网关失败（原样重新运行本命令即可重试）：%w", err)
+		}
+		fmt.Printf("%s 新设备 %s 已签发，替换自 %s（%s）；旧设备已撤销，由状态签名器随下一份证明发布\n", st.OK("✓"), iss.DeviceID, old.Name, old.DeviceID)
+		_, oldKey, _ := identity.NormalizeName(old.Name)
+		_, newKey, _ := identity.NormalizeName(rv.Name)
+		if oldKey == newKey || *wait == 0 {
+			return nil
+		}
+		// 旧名字在网关上要等撤销送达（签名器发现登记簿变了即签发推送）才释放；先在签发端签好新名称，再等网关接受。
+		raw, err := a.Rename(ctx, iss.DeviceID, old.Name)
+		if err != nil {
+			return fmt.Errorf("新设备保留名称 %s：改回旧名字没有签成：%w", rv.Name, err)
+		}
+		deadline := time.Now().Add(*wait)
+		for {
+			err = gw.Rename(ctx, a, control.NamePayload{Name: raw})
+			var ae *control.APIError
+			if err == nil || !errors.As(err, &ae) || ae.Code != control.CodeNameTaken || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if err != nil {
+			why := err.Error()
+			if ae := (*control.APIError)(nil); errors.As(err, &ae) && ae.Code == control.CodeNameTaken {
+				why = "旧设备的撤销还没送达网关，名字仍记在旧设备名下"
+			}
+			fmt.Printf("%s 新设备已在签发端改名为 %s，网关还没有接受：%s。\n→ 确认状态签名器在运行；撤销送达后运行 qiao-admin redeliver 补交新名称。\n", st.Warn("!"), old.Name, why)
+			return nil
+		}
+		fmt.Printf("%s 新设备已改名为 %s\n", st.OK("✓"), old.Name)
 		return nil
 	})
 }

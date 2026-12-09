@@ -26,7 +26,7 @@ func TestUnlockSources(t *testing.T) {
 	if err != nil || !local || !bytes.Equal(s1, s2) {
 		t.Fatalf("复用本地秘密: %v", err)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, localUnlockFile)); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, LocalUnlockFile)); fi.Mode().Perm() != 0o600 {
 		t.Errorf("本地秘密文件权限 %v", fi.Mode().Perm())
 	}
 	// 指定文件优先；权限过宽的文件被拒。

@@ -226,3 +226,31 @@ func SignAck(auth *keystore.Key, network, deviceID string, version uint64, appli
 	reason = core.TruncateReason(reason, 200)
 	return core.Sign(auth, core.PolicyAck{NetworkID: network, DeviceID: deviceID, PolicyVersion: version, Applied: applied, Reason: reason, IssuedAt: now.Unix()})
 }
+
+// CurrentName 返回本机当前的显示名：目录里签发端签的本机名称对象中版本最高的一份（改过名的取新名），
+// 没有时取入网时记下的名称。只验签、不看证明是否过期：重新入网（ADR 0022 第 4 条）沿用旧名时用。
+func CurrentName(dir string) string {
+	st, err := LoadState(dir)
+	if err != nil {
+		return ""
+	}
+	boot, err := loadBootstrap(dir)
+	if err != nil || st.DeviceID == "" {
+		return st.Name
+	}
+	var df directoryFile
+	if data, err := os.ReadFile(filepath.Join(dir, fileDirectory)); err != nil || cbor.Unmarshal(data, &df) != nil {
+		return st.Name
+	}
+	name, best := st.Name, uint64(0)
+	for _, raw := range df.Names {
+		var n core.DeviceName
+		if core.Verify(raw, boot.Trust.NetworkID, boot.Trust.Resolver(), &n) != nil || n.DeviceID != st.DeviceID || n.NameVersion <= best {
+			continue
+		}
+		if disp, _, err := identity.NormalizeName(n.Name); err == nil && disp == n.Name {
+			name, best = n.Name, n.NameVersion
+		}
+	}
+	return name
+}
