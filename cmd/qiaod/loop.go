@@ -672,7 +672,7 @@ func (d *daemon) startAudit(ctx context.Context) {
 }
 
 // makeAck 为当前策略版本签一份应用结果（GW-03、X03）。“已应用”的含义是：本机已按这个版本
-// 和有效的状态证明完成规则下发并读回；否则报告未应用与原因。
+// 和有效的状态证明完成规则下发并读回；否则报告未应用与原因。已应用时一并报告执行的撤销名单版本（T07）。
 func (d *daemon) makeAck() {
 	v := d.loaded.PolicyVersion
 	if v == 0 {
@@ -682,11 +682,12 @@ func (d *daemon) makeAck() {
 	if reason == "" {
 		reason = d.loaded.ProofProblem
 	}
-	key := fmt.Sprintf("%d/%s", v, reason)
+	rev := d.loaded.RevocationVersion
+	key := fmt.Sprintf("%d/%d/%s", v, rev, reason)
 	if key == d.ackFor {
 		return
 	}
-	raw, err := endpoint.SignAck(d.auth, d.world().NetworkID, d.en.Binding.DeviceID, v, reason == "", reason, time.Now())
+	raw, err := endpoint.SignAck(d.auth, d.world().NetworkID, d.en.Binding.DeviceID, v, rev, reason == "", reason, time.Now())
 	if err != nil {
 		d.log.Warn("签策略应用确认失败", "error", err)
 		return

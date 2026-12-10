@@ -37,6 +37,14 @@ type Device struct {
 	AckApplied bool   `json:"ack_applied"`
 	AckReason  string `json:"ack_reason,omitempty"`
 	AckAt      int64  `json:"ack_at"`
+	// 撤销名单（T07）：Revocation 是当前版本；AckRevocation 只取自设备签名的确认。
+	Revocation    uint64 `json:"revocation"`
+	AckRevocation uint64 `json:"ack_revocation"`
+}
+
+// RevocationConfirmed 报告这台设备是否已签名确认按当前撤销名单执行。
+func (d *Device) RevocationConfirmed() bool {
+	return d.AckRevocation >= d.Revocation
 }
 
 // Effective 报告这台设备是否已签名确认当前发布的版本在本机生效。
@@ -108,10 +116,10 @@ func (s *Service) Devices(ctx context.Context) ([]Device, error) {
 	err = s.db.View(ctx, func(tx *sql.Tx) error {
 		for _, m := range v.byID {
 			d := Device{DeviceID: m.deviceID, Name: m.name, IP: m.ip.String(), Fingerprint: core.KeyFingerprint(m.authKey),
-				CertFingerprint: m.certFP, CertNotAfter: m.notAfter, IssuedAt: m.issuedAt, Published: pub, Presence: PresenceUnknown}
+				CertFingerprint: m.certFP, CertNotAfter: m.notAfter, IssuedAt: m.issuedAt, Published: pub, Presence: PresenceUnknown, Revocation: v.revVersion}
 			var ap int
-			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at from policy_status where device_id = ?`, m.deviceID).
-				Scan(&d.Delivered, &d.LastSync, &d.AckVersion, &ap, &d.AckReason, &d.AckAt)
+			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at, ack_revocation from policy_status where device_id = ?`, m.deviceID).
+				Scan(&d.Delivered, &d.LastSync, &d.AckVersion, &ap, &d.AckReason, &d.AckAt, &d.AckRevocation)
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
 				return e
 			}

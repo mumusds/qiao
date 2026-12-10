@@ -32,7 +32,9 @@
 <td class="state"><span class="chip bad">已撤销</span></td>
 </tr>{{end}}</tbody>
 </table></div>
-<p class="mute">这些设备已被管理员在签发端撤销：网关不再让任何成员发现它们，也不把它们列给别的设备；各成员收到新状态后拒绝与它们通信。撤销不能在网站上做，也不能撤回；设备要回来须重新入网并重新审批，原有的授权不会继承。</p>
+<p>撤销名单版本 {{.Rev.Version}}，各成员的执行情况 <span class="src">设备签名确认</span>：{{if .Rev.Missing}}<span class="chip warn">{{len .Rev.Missing}} 台未确认</span>
+{{range $i, $m := .Rev.Missing}}{{if $i}}、{{end}}<b>{{$m.Name}}</b>（{{if $m.LastSync}}最后同步 {{ts $m.LastSync}}{{else}}从未同步{{end}}）{{end}}{{else}}<span class="chip ok">全部 {{.Rev.Members}} 台已确认</span>{{end}}</p>
+<p class="mute">这些设备已被管理员在签发端撤销：网关不再让任何成员发现它们，也不把它们列给别的设备；各成员收到新状态后拒绝与它们通信。没有确认的成员可能离线或还没取到新状态：在那之前它按旧名单执行，最迟到它手里那份状态证明截止时停止全部业务。撤销不能在网站上做，也不能撤回；设备要回来须重新入网并重新审批，原有的授权不会继承。</p>
 </div>
 {{end}}<h2>待审批的入网申请</h2>
 <div class="card">

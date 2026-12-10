@@ -97,6 +97,9 @@ type PolicyAck struct {
 	Applied       bool   `cbor:"4,keyasint"`
 	Reason        string `cbor:"5,keyasint"` // 未应用时的原因，不含秘密
 	IssuedAt      int64  `cbor:"6,keyasint"`
+	// RevocationVersion 是本机已按其执行的撤销名单版本（T07：网站据此标出还没确认撤销的设备）；只在 Applied 为真时非零。
+	// 为零时省略：不带它的确认与原先的编码逐字节相同。
+	RevocationVersion uint64 `cbor:"7,keyasint,omitempty"`
 }
 
 func (PolicyAck) MsgType() MsgType  { return MsgPolicyAck }

@@ -253,6 +253,15 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total := len(devs)
+	// 撤销名单的确认（T07“界面标注缺报”）：按全部成员算，不受查找条件影响。
+	var rev revConfirm
+	for _, d := range devs {
+		rev.Version = d.Revocation
+		if !d.RevocationConfirmed() {
+			rev.Missing = append(rev.Missing, d)
+		}
+	}
+	rev.Members = len(devs)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) > 100 {
 		q = q[:100]
@@ -280,8 +289,16 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		Rows       []deviceRow
 		Pending    []enroll.Enrollment
 		Revoked    []gwsync.Device
+		Rev        revConfirm
 		StaleAfter string
-	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, s.cfg.Net.RevokedDevices(), control.DurationText(s.cfg.StaleAfter)})
+	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, s.cfg.Net.RevokedDevices(), rev, control.DurationText(s.cfg.StaleAfter)})
+}
+
+// revConfirm：当前撤销名单的版本，成员数，还没签名确认按它执行的成员。
+type revConfirm struct {
+	Version uint64
+	Members int
+	Missing []gwsync.Device
 }
 
 // ---------- 访问策略 ----------

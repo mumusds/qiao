@@ -394,7 +394,7 @@ components:
       required: [auth]
       properties:
         auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1}
-        ack: {type: string, format: byte, description: 可选。签名的 qiao.policy-ack.v1：本机对某策略版本的应用结果。签名者须是请求设备；无效的确认被忽略，不影响同步}
+        ack: {type: string, format: byte, description: 可选。签名的 qiao.policy-ack.v1：本机对某策略版本的应用结果，已应用时带上执行的撤销名单版本（T07）。签名者须是请求设备；无效的确认被忽略，不影响同步}
     AuditUpload:
       type: object
       required: [auth, batches]

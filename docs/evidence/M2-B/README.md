@@ -10,6 +10,7 @@
 - [第二批：路径诊断、控制面失联、回切冷却](#第二批路径诊断控制面失联回切冷却)
 - [第三批：存储、审计与过载](#第三批存储审计与过载)
 - [第四批：底层网络](#第四批底层网络)
+- [第五批：长期保密核对与收尾](#第五批长期保密核对与收尾)
 
 # 第一批：收紧途中中断、截止与时钟
 
@@ -482,3 +483,133 @@ M1-B 的 `paths_lab.sh` 第 3、6 步原来在恢复直连后只发约 30 秒业
 ## 6. 下一批输入
 
 第 5 批：长期保密核对与收尾。每条真实路径的数据端、应用加密终止点、实测协商与认证方式（SSH、模型 API 的 TLS、控制通路、网站、隧道、对端控制端口、邮件），`docs/dev/14-数据路径与长期保密.md`，X02 收口，T07 缺报，T03、T05、T18、T30 的归并与全量回归。
+
+# 第五批：长期保密核对与收尾
+
+关联：卡面工作“对每条真实路径标识数据端、应用加密终止点、实测协商、认证方式”与通过条件“对有长期保密要求的 SSH/HTTPS，验证实际 SSH 引擎或应用库的协商结果，未覆盖的端口逐项声明”；T03（路径等价）、T07（界面标注缺报）、X02（套件与密钥配置交集）；CRY-01～03、KEY-02、GW-04；T05、T18、T30 的归并。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 运维文档：每条路径的数据端、终止点、实测协商、认证、是否抗“现在保存，将来解密”；首版隧道是经典密码；怎样核对协商、怎样强制混合交换（sshd `KexAlgorithms`、OpenSSL `Groups`、Go `CurvePreferences`）；部署方逐项登记端口的表 | [`docs/dev/14-数据路径与长期保密.md`](../../dev/14-数据路径与长期保密.md)（新） |
+| 控制通路被降级时的诊断：对端不接受 TLS 1.3 · X25519MLKEM768 时报“控制通路 TLS 协商失败……本机不退回经典组”，`doctor` 配处置（核对版本、找改写 TLS 的中间设备、不要改用经典组）；以前报成“网关不可达，检查网络” | `control.ErrNegotiate`、`handshakeErr`（握手放进 `DialTLSContext`）；`doctor.checkGateway` |
+| 配置文件里本版本没有的设置（如 `tunnel.cipher`）一律拒绝，网关不启动；以前静默忽略 | `gateway/conf.Load`（`DisallowUnknownFields`，末尾多余内容也拒绝） |
+| T07“界面标注缺报”：设备的策略回执带上已执行的撤销名单版本；网关记下每台设备确认到的版本；网站“设备”页的已撤销一栏写“撤销名单版本 N，各成员的执行情况：K 台未确认”，列出名字与最后同步时刻；`policy-status` 每行加“撤销名单 N：已确认 / 未确认” | `core.PolicyAck.RevocationVersion`（键 7）；`endpoint.SignAck`；`cmd/qiaod`（`makeAck`）；`gateway/sync`（迁移 10、`Device.RevocationConfirmed`）；`web/templates/devices.html`；`qiao-gateway policy-status` |
+| 被撤销的设备仍来同步（据此得知自己已被撤销）时，它带来的策略回执不记，也不再每 3 秒报一行“设备的策略确认无效” | `gwsync.ErrAckRevoked` |
+| 实验网：线路上读 SSH 的 KEXINIT 与 TLS 的 ClientHello / ServerHello，算出实际协商；G 上逐类统计隧道头与包长，查身份信息与明文标记出现在哪类包里；实验网节点可用本机自动解锁 | `test/integration/lib/wirekex.py`、`nebwatch.py`（新，只读算法标识与头部，不存载荷）；`lib/lab.sh`（`UNLOCKOF[节点]=local`）；`test/integration/m2b/secrecy_lab.sh`（新） |
+
+接口：签名对象 `qiao.policy-ack.v1` 增加可选键 7（`api/schema/objects.cddl`、[11-签名对象与密钥](../../dev/11-签名对象与密钥.md)）；`POST /v1/sync` 的 `ack` 说明同步（`api/openapi/v1.yaml`）；`policy-status --json` 每行增加 `revocation`、`ack_revocation`；网关库迁移 10。没有新增参数与依赖，没有改 `third_party/nebula/`。
+
+### 修掉的缺口
+
+1. **降级时的诊断误导**（X02“降级协商失败并给出诊断”）：控制通路只提供 X25519MLKEM768（ADR 0023），对端只给经典组时握手失败是对的，但错误被当成连不上，`doctor` 报“网关不可达”、让人去查网络。改为区分：对端回了 TLS 告警（握手进行到一半被拒）归为协商失败；连不上、超时、对端直接断开仍按连不上报。
+2. **配置文件里写未实现的组合被静默忽略**（X02“未实现组合在配置文件中被拒”）：`gateway.json` 用标准库解析，未知字段直接丢掉，写了 `tunnel.cipher` 的人会以为生效了。改为拒绝并停止启动。qiaod 没有配置文件，命令行未知选项本来就拒绝。
+3. **撤销名单没有按设备的确认**（T07“界面标注缺报”）：网关只知道撤销名单送到了谁（“已送达”），不知道谁已按新名单执行。设备的回执原来只报策略版本；撤销 C 不改策略版本时，看不出离线的 A 仍按旧名单执行。
+4. **被撤销设备的回执刷日志**：第 3 条的实验网复现时看到，被撤销的设备每次同步都让网关记一行警告。
+
+### 实验方法上的更正
+
+1. 证明与同步状态的字段在 `qiaoctl peers --json` 里，脚本起初从 `status --json` 读，第 0 步的等待一直等到超时。
+2. qiaod 的同步复用已建的 HTTPS 长连接（空闲 30 秒才关），4 秒的抓包窗口里抓不到它的握手；降级一步加的 DNAT 也只改新连接，qiaod 照旧走旧连接、看不出失败。两处都改为重启 A 的 qiaod，让它新建连接。
+3. nft 单行写法里链的右括号后要加分号（`}; }`）。
+4. 统计取值时把“没有 ServerHello”写成了 `None`，期望值是“无”。
+5. T07 一步：入网时已有一版空的撤销名单（版本 1），撤销 C 之前 B 就是“1 / 1 已确认”，等待条件当场满足，核对的是撤销之前的状态。改为先记下撤销前的版本，等版本变大且 B 确认后再核对。同一遍里“A 回来后两台都已确认”的核对紧跟在 A 同步之后，B 还没到下一次同步（3 秒一次），也随之改掉。那一遍的网关日志与库停在 A 重启后的一秒，起初被当成网关停止服务；对照脚本的结束时刻，是实验网在下一秒收尾、网关被停掉，不是故障。
+
+## 2. 已运行验证（netns）
+
+### 2.1 实验网
+
+`test/integration/m2b/secrecy_lab.sh`（新增），输出 [`lab/secrecy_lab.txt`](lab/secrecy_lab.txt)，40 项通过、4 项记录，全部通过。A 用本机自动解锁，B、C 用解锁文件；B 上跑真实 sshd（OpenSSH 9.6p1），C 上跑模型 API（Python，OpenSSL 3.5.9）。
+
+1. **X02**：
+   - qiaod、qiao-install、qiao-gateway 的命令行没有套件、曲线、硬件密钥的选项；密钥保护只有解锁文件与本机自动解锁两种。
+   - `qiaod --cipher chachapoly` 拒绝（退出码 2）；`gateway.json` 里写 `tunnel.cipher`，网关拒绝启动（“本版本没有的设置一律拒绝”）。
+   - 两种保护方式的设备互通（A→B:7201）。
+2. **A→B:22 真实 SSH**（线路上读 B 的隧道口，[`lab/secrecy-kx-ssh.json`](lab/secrecy-kx-ssh.json)）：
+   - 默认配置协商 `sntrup761x25519-sha512@openssh.com`（混合：sntrup761 + X25519），主机密钥 ssh-ed25519 按 known_hosts 核对，加密 chacha20-poly1305。
+   - 默认配置的 sshd 也接受只给经典交换（`curve25519-sha256`）的客户端：要长期保密的服务器须自己关掉经典交换。
+   - sshd 只开混合交换后，默认客户端照常，只给经典交换的客户端被拒（“no matching key exchange method found”）。
+   - 线路上算出的四次选择与客户端自报（[`lab/secrecy-ssh-client.txt`](lab/secrecy-ssh-client.txt)）、sshd 自己的日志一致。
+3. **B→C:8443 模型 API**（线路上读 C 的隧道口，[`lab/secrecy-kx-api.json`](lab/secrecy-kx-api.json)）：
+   - 同一个端口：curl（OpenSSL 3.0.13）协商 X25519，Python（OpenSSL 3.5.9）协商 X25519MLKEM768，都是 TLS 1.3、TLS_AES_256_GCM_SHA384。
+   - 服务端用 OpenSSL 配置只收 X25519MLKEM768（`Groups = X25519MLKEM768`）后，Python 照常 200，curl 握手失败。
+4. **控制通路 A→G:8443**（线路上读 A 的物理口，[`lab/secrecy-kx-ctl.json`](lab/secrecy-kx-ctl.json)）：
+   - `doctor` 显示“TLS 1.3 · X25519MLKEM768”；`GODEBUG=tlsmlkem=0` 下照旧。
+   - 3 条控制连接（doctor 两次、A 的 qiaod 重启后的同步）只提供、也只协商 X25519MLKEM768。
+   - **降级**：A 到 G:8443 的新连接被 DNAT 到 A 上一个只给经典组的 TLS 服务（模拟旧网关或改写 TLS 的中间设备）。`doctor` 失败并报“控制通路 TLS 协商失败：对端不接受 TLS 1.3 · X25519MLKEM768，本机不退回经典组”，配处置；qiaod 的同步同样失败，状态里写明同一原因；线路上本机只提供 X25519MLKEM768，对端没有给出 ServerHello（2 条连接，[`lab/secrecy-kx-dg.json`](lab/secrecy-kx-dg.json)）。撤掉 DNAT 后自动恢复同步。
+5. **网站 G:9443**（[`lab/secrecy-kx-web.json`](lab/secrecy-kx-web.json)）：curl 协商 X25519，Python 与无头 Chromium（Playwright 自带，6 条连接）协商 X25519MLKEM768。网站服务不限组（ADR 0023），协商结果取决于浏览器。
+6. **邮件 G→S:2525**（STARTTLS，[`lab/secrecy-kx-smtp.json`](lab/secrecy-kx-smtp.json)）：网关的邮件客户端提供 Go 的默认组列表（X25519MLKEM768 在前），对实验网的收信桩（Go 写的）协商 X25519MLKEM768。
+7. **T03 路径等价**（G 的物理口，[`lab/secrecy-t03-g.json`](lab/secrecy-t03-g.json)）：
+   - 切断 A↔B 底层直连后约 8971 毫秒改经 G 中继，同一个 SSH 会话继续输出。
+   - B 看到的对端身份（设备编号、身份指纹、证书指纹）不变，路径 direct → relay；两种路径下 A→B:7201 都通、有服务但没有规则的 A→B:7209 都不通，B 的规则列表不变。
+   - G 上看到的：外层地址端口、包长、时刻与隧道头（类型、子类型、对端索引、计数器）；经中继的包里还能看到内层隧道头（“message/relay → message/none”），内层载荷是端到端加密的，带标记的明文一次也没出现。
+   - 设备编号与组网地址只出现在中继的握手包里，而且只有**发起方**的：Noise IX 的第一条消息带发起方证书、不加密，第二条（响应方证书）加密。这一遍发起方是 A：G 上看得到 A 的设备编号与组网地址（中继的 IX 首包，计数器 1），看不到 B 的。开发时的几遍有的发起方是 A、有的是 B，看到的总是发起方那一台的。
+8. **T07 缺报**（A 停机时撤销 C）：
+   - `policy-status`：撤销名单 1 → 2，B 已签名确认，离线的 A 标“未确认”（[`lab/secrecy-policy-status-a-offline.txt`](lab/secrecy-policy-status-a-offline.txt)）。
+   - 网站“设备”页的已撤销一栏写“撤销名单版本 2……1 台未确认”，列出 node-a 与它的最后同步时刻（截图 [`lab/pages/devices.png`](lab/pages/devices.png)，另有浅色与窄屏）。
+   - A 回来同步后自动确认，网站改为“全部 2 台已确认”。
+9. **路径表**（[`lab/secrecy-paths.txt`](lab/secrecy-paths.txt)）：10 行，与 dev/14 的表一致。未覆盖的端口：A→B:7201（明文测试服务）与端点控制端口 4243 只有经典隧道保护。
+
+最后核对证据目录里没有 API 令牌、解锁秘密（含本机自动解锁的那份）、SMTP 口令与网站会话。
+
+### 2.2 单元测试
+
+- `internal/control`：`TestControlTLSHybridOnly` 第 3 种情况改为：只给经典组的服务、只到 TLS 1.2 的服务都报 `ErrNegotiate`，不报“无法连接”；对照：关着的端口不是协商失败，换了证书的是 `ErrPin`。
+- `internal/doctor`：`TestGatewayDowngradeDiagnosis`（失败、写明 TLS 协商失败与组名、不说“不可达”、处置提到改写 TLS 的设备）。
+- `internal/gateway/conf`：`TestLoadRejectsUnknownSettings`（往返；`tunnel.cipher`、`web.tls_groups`、末尾多余的 `{}` 都拒绝）。
+- `internal/endpoint`：`TestSignAck` 的“撤销名单版本（T07）”（已应用带版本、未应用为 0、为 0 时编码与旧结构逐字节相同）；`TestAcceptWithProof` 核对载入的撤销名单版本。
+- `internal/gateway/sync`：`TestGatewayAbsorbsRevocation` 增加按设备的确认、`policy-status` 两列、被撤销设备的回执返回 `ErrAckRevoked`。
+- `internal/gateway/web`：`TestGrantsAndDeviceEvents` 的 T07 一段（未确认的台数与名单、从未同步的写“从未同步”、全部确认）。
+
+## 3. 已从源码核实
+
+- **中继那一段只认证、不加密**：网关转发时 `prepareSendVia`（`inside.go`，受保护文件）用 `EncryptDanger(out, out, nil, …)`，外层只加认证标签，内层是端到端加密的原包（第 7 步在 G 上看到内层隧道头即此）。
+- **只有发起方的身份明文可见**：IX 握手第一条消息带发起方证书、不加密，第二条加密（上游 `handshake` 包，受保护）。见 dev/14“网关看得到什么”。
+- **控制通路的组不受 `GODEBUG=tlsmlkem=0` 影响**：客户端与控制服务都显式设了 `CurvePreferences`，只在不设时才看这个开关（ADR 0023；第 4 步实测）。
+- **Python 3.13 的 ssl 模块没有查询协商组的接口**：模型 API 的协商只能在线路上读，`wirekex.py` 只读 ServerHello 的 key_share，不存载荷。
+- **新旧版本混用**：旧网关解码回执时拒绝未知字段，新设备带键 7 的回执会被它当作无效、不记（同步本身不受影响，`policy-status` 显示“已送达，未确认”）；旧设备的回执没有键 7，新网关照收。升级时先升网关。
+- **撤销名单的“确认”只说明设备已按它执行**：回执只在“已应用”时带撤销名单版本，未应用时为 0；网关不能替设备声称已执行（GW-03 同理）。
+
+## 4. 尚待验证（真机）
+
+- 部署里实际的 OpenSSH 版本与配置：参考稿说 9.9 加入 `mlkem768x25519-sha256`、10.0 起为默认，本项目没有核实（容器只有 9.6p1）。
+- 部署里实际的浏览器（Chrome、Firefox、Safari、Edge 的具体版本）与网站的协商；实验网只有 Playwright 自带的 Chromium。
+- 真实邮件服务器的 STARTTLS 协商（实验网的收信桩是 Go 写的）。
+- 部署里实际的模型 API 服务与客户端用的 TLS 库。
+- 网关前面有做 TLS 检查的代理或防火墙时，降级诊断是否如实（实验网用 DNAT 模拟）。
+- T03 的密码状态机评审属于外部独立评审，未执行。
+
+## 5. 本批涉及的用例
+
+| 用例 | 结论（本批） | 说明 |
+|---|---|---|
+| X02 套件与密钥配置交集 | 通过（netns） | 一种套件、两种密钥保护互通；命令行与配置文件里的未实现组合都被拒；控制通路被降级时协商失败并给出诊断 |
+| T03 路径等价 | 部分通过（netns） | 同一 SSH 会话直连转中继，身份与 ACL 一致，G 只见外层信息与握手首包里发起方的证书；密码状态机评审未执行 |
+| T07 撤销与断网（界面标注缺报） | 通过（netns） | 网站与 `policy-status` 标出未确认的设备及最后同步时刻，回来后自动确认 |
+| 卡面“实测协商、未覆盖端口逐项声明” | 通过（netns） | SSH、模型 API（两种客户端）、控制通路、网站、邮件都在线路上读出；隧道与控制端口单列；部署方的登记方法见 dev/14 |
+
+## 6. 归并与全卡结论
+
+全卡（M2-B 第一～五批，加上以前各卡的证据）的用例结论。“netns”指开发容器里的实验网；真机项一律待内网验收。
+
+| 用例 | 结论 | 依据 |
+|---|---|---|
+| T03 路径等价 | 部分通过（netns） | 本批第 7 步；M0-A `relay_ciphertext`（G 上无明文）；M1-B 直连与中继切换。密码状态机的外部评审未执行 |
+| T05 端口与方向 | 通过（netns） | M2-A 第六批 `business_lab` 第 1 步：只有 A→B:22、B→C:8443 生效，反向、其他端口、C 的管理页都不通，SSH 与模型 API 各自完成应用认证，三端各自只列与本机有关的规则；M1-C `grants_lab` 第 1 步。本批补了这两条路径的实测协商 |
+| T06 本地否决与主动通知 | 通过（netns，G 断开） | 第一批 `interrupt_lab`：四个时点齐全，P95 在 1 秒内。真机数值待验 |
+| T07 撤销与断网 | 部分通过 | 消息可达与网关持续给旧状态：M2-A `revoke_lab` 第 2、3 步（旧状态最多用到证明到期）；在线撤销见 M2-A 第六批 `business_lab` 第 4 步（撤销 A 送达后约 2 秒，A 经自起的节点也连不上 B:22）；界面标注缺报：本批第 8 步。时钟回退只有单元测试（第一批，实验网改墙上时钟会影响整台虚拟机），证据不足 |
+| T12 失效与过载 | 部分通过（netns） | 第三批。真实磁盘的只读与读写出错只有单元测试 |
+| T18 邮件故障与出口 | 通过（netns） | M2-A 第六批 `mail_lab`：退信、延迟、不可达、恢复，过期邮件不重投，SSH 长会话不受影响，G 主动外连只有 S:2525；M0-C 明文发送路径。本批补了 STARTTLS 的实测协商。真实邮件服务器待真机 |
+| T23 我的授权与身份可见性 | 通过（netns，仅中继一种情况） | 第二批；其他情况见 M1-D、M1-E、M2-A |
+| T26 网络和控制面故障 | 部分通过（netns） | 第二、四批。真实的换网、休眠与 NAT 设备待真机 |
+| T29 自定义网段与分流 | 通过（netns） | 第四批与 M1-A；其他平台待真机 |
+| T30 状态证明与授权世代 | 通过（单元测试与 netns） | M0-B `TestBundleCombinationsExhaustive`（32 种组合，3 种接受）与 `TestNewProofCannotActivateOldPolicy`；M1-C `grants_lab` 第 6 步（签名器停机时截止不延后、到截止停流、恢复后不复活）与第 7 步（删规则后重建，旧同意不复用；无关授权不受打扰）；第一批的截止与时钟 |
+| T31 主机执行与中断 | 通过（netns） | 第一批 |
+| T32 自动选路、出站隐私与审计 | 部分通过（netns） | 第二批（直连 → 中继 → 直连、两条都断时退避重试）；本批 G 的中继观察；M2-A `mail_lab` 记了 G 的实际外连。端点一侧的实际出站记录留给 M3-A 的出站报告 |
+| X02 套件与密钥配置交集 | 通过（netns） | 本批第 1、4 步；M0-B、M1-B 的固定套件与 `TestCipherMismatchFails` |
+
+卡面通过条件：
+
+- “一端到所有数据路径均无可用 UDP 时有明确诊断”：第二批第 6 步（只通 HTTPS，诊断为“没有可用数据路径”，控制面在线、本地撤回可用）。通过（netns）。第四批在 50 毫秒 RTT 下只核对了放开后的重连，没有再核对诊断文字。
+- “对有长期保密要求的 SSH/HTTPS，验证实际 SSH 引擎或应用库的协商结果，未覆盖的端口逐项声明”：本批。通过（netns）；各部署按 dev/14 登记自己的端口并在真机上核对。

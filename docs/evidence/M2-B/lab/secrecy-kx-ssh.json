@@ -1,0 +1,118 @@
+[
+ {
+  "proto": "ssh",
+  "client_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "server_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "client_kex": [
+   "sntrup761x25519-sha512@openssh.com",
+   "curve25519-sha256",
+   "curve25519-sha256@libssh.org",
+   "ecdh-sha2-nistp256",
+   "ecdh-sha2-nistp384",
+   "ecdh-sha2-nistp521",
+   "diffie-hellman-group-exchange-sha256",
+   "diffie-hellman-group16-sha512",
+   "diffie-hellman-group18-sha512",
+   "diffie-hellman-group14-sha256",
+   "ext-info-c",
+   "kex-strict-c-v00@openssh.com"
+  ],
+  "server_kex": [
+   "sntrup761x25519-sha512@openssh.com",
+   "curve25519-sha256",
+   "curve25519-sha256@libssh.org",
+   "ecdh-sha2-nistp256",
+   "ecdh-sha2-nistp384",
+   "ecdh-sha2-nistp521",
+   "diffie-hellman-group-exchange-sha256",
+   "diffie-hellman-group16-sha512",
+   "diffie-hellman-group18-sha512",
+   "diffie-hellman-group14-sha256",
+   "ext-info-s",
+   "kex-strict-s-v00@openssh.com"
+  ],
+  "kex": "sntrup761x25519-sha512@openssh.com",
+  "host_key": "ssh-ed25519",
+  "cipher_c2s": "chacha20-poly1305@openssh.com",
+  "client": "10.77.0.2:49314",
+  "server": "10.77.0.3:22"
+ },
+ {
+  "proto": "ssh",
+  "client_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "server_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "client_kex": [
+   "curve25519-sha256",
+   "ext-info-c",
+   "kex-strict-c-v00@openssh.com"
+  ],
+  "server_kex": [
+   "sntrup761x25519-sha512@openssh.com",
+   "curve25519-sha256",
+   "curve25519-sha256@libssh.org",
+   "ecdh-sha2-nistp256",
+   "ecdh-sha2-nistp384",
+   "ecdh-sha2-nistp521",
+   "diffie-hellman-group-exchange-sha256",
+   "diffie-hellman-group16-sha512",
+   "diffie-hellman-group18-sha512",
+   "diffie-hellman-group14-sha256",
+   "ext-info-s",
+   "kex-strict-s-v00@openssh.com"
+  ],
+  "kex": "curve25519-sha256",
+  "host_key": "ssh-ed25519",
+  "cipher_c2s": "chacha20-poly1305@openssh.com",
+  "client": "10.77.0.2:49330",
+  "server": "10.77.0.3:22"
+ },
+ {
+  "proto": "ssh",
+  "client_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "server_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "client_kex": [
+   "sntrup761x25519-sha512@openssh.com",
+   "curve25519-sha256",
+   "curve25519-sha256@libssh.org",
+   "ecdh-sha2-nistp256",
+   "ecdh-sha2-nistp384",
+   "ecdh-sha2-nistp521",
+   "diffie-hellman-group-exchange-sha256",
+   "diffie-hellman-group16-sha512",
+   "diffie-hellman-group18-sha512",
+   "diffie-hellman-group14-sha256",
+   "ext-info-c",
+   "kex-strict-c-v00@openssh.com"
+  ],
+  "server_kex": [
+   "sntrup761x25519-sha512@openssh.com",
+   "ext-info-s",
+   "kex-strict-s-v00@openssh.com"
+  ],
+  "kex": "sntrup761x25519-sha512@openssh.com",
+  "host_key": "ssh-ed25519",
+  "cipher_c2s": "chacha20-poly1305@openssh.com",
+  "client": "10.77.0.2:49344",
+  "server": "10.77.0.3:22"
+ },
+ {
+  "proto": "ssh",
+  "client_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "server_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+  "client_kex": [
+   "curve25519-sha256",
+   "ext-info-c",
+   "kex-strict-c-v00@openssh.com"
+  ],
+  "server_kex": [
+   "sntrup761x25519-sha512@openssh.com",
+   "ext-info-s",
+   "kex-strict-s-v00@openssh.com"
+  ],
+  "kex": null,
+  "host_key": "ssh-ed25519",
+  "cipher_c2s": "chacha20-poly1305@openssh.com",
+  "client": "10.77.0.2:49350",
+  "server": "10.77.0.3:22"
+ }
+]

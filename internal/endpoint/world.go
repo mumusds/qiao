@@ -24,8 +24,9 @@ type Loaded struct {
 	World *grants.World
 	// Peers 是与本机之间有中央规则的对端（可以建立隧道、交换控制消息），按地址排序。
 	Peers []Peer
-	// PolicyVersion 是本机保存的策略版本；ProofSequence 是已接受证明的提交序号。
-	PolicyVersion, ProofSequence uint64
+	// PolicyVersion 是本机保存的策略版本；ProofSequence 是已接受证明的提交序号；
+	// RevocationVersion 是随已接受证明执行的撤销名单版本（没有可用证明时为 0）。
+	PolicyVersion, ProofSequence, RevocationVersion uint64
 	// ProofIssuedAt、ProofExpiresAt 是已接受证明自己写的签发与截止时间（Unix 秒），只用于显示签名器健康：
 	// 签发距今超过寿命的一半，说明签名器至少错过了一次续签（docs/dev/10）。没有已接受的证明时为 0。
 	ProofIssuedAt, ProofExpiresAt int64
@@ -82,7 +83,7 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	revokedFP := map[string]bool{}
 	member := map[string][]byte{}
 	if st != nil {
-		out.ProofSequence = st.Proof.Sequence
+		out.ProofSequence, out.RevocationVersion = st.Proof.Sequence, st.Revocation.Version
 		out.ProofIssuedAt, out.ProofExpiresAt = st.Proof.IssuedAt, st.Proof.ExpiresAt
 		for _, id := range st.Revocation.RevokedDeviceIDs {
 			revoked[id] = true
@@ -226,9 +227,14 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 }
 
 // SignAck 签一份“策略版本在本机的应用结果”（GW-03）。
-func SignAck(auth *keystore.Key, network, deviceID string, version uint64, applied bool, reason string, now time.Time) ([]byte, error) {
+// revocation 是本机已按其执行的撤销名单版本；未应用时不报（置零）。
+func SignAck(auth *keystore.Key, network, deviceID string, version, revocation uint64, applied bool, reason string, now time.Time) ([]byte, error) {
 	reason = core.TruncateReason(reason, 200)
-	return core.Sign(auth, core.PolicyAck{NetworkID: network, DeviceID: deviceID, PolicyVersion: version, Applied: applied, Reason: reason, IssuedAt: now.Unix()})
+	if !applied {
+		revocation = 0
+	}
+	return core.Sign(auth, core.PolicyAck{NetworkID: network, DeviceID: deviceID, PolicyVersion: version, Applied: applied, Reason: reason, IssuedAt: now.Unix(),
+		RevocationVersion: revocation})
 }
 
 // CurrentName 返回本机当前的显示名：目录里签发端签的本机名称对象中版本最高的一份（改过名的取新名），

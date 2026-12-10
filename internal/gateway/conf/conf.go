@@ -2,6 +2,7 @@
 package conf
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -233,9 +234,16 @@ func Load(dir string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 不认识的设置一律拒绝，不静默忽略（X02）：写进去的东西要么生效，要么启动失败。
+	// 套件、曲线、密钥保护方式在本版本都没有可选项，写了也只会在这里被拒。
 	var c Config
-	if err := json.Unmarshal(data, &c); err != nil {
-		return nil, fmt.Errorf("conf: %s 损坏: %w", FileConfig, err)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("conf: %s 无法使用（本版本没有的设置一律拒绝）: %w", FileConfig, err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("conf: %s 无法使用：末尾有多余的内容", FileConfig)
 	}
 	return &c, nil
 }

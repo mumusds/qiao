@@ -285,8 +285,19 @@ func TestGrantsAndDeviceEvents(t *testing.T) {
 		t.Error("没有被撤销的设备时不应出现这一节")
 	}
 	s.net.revoked = []gwsync.Device{{DeviceID: "d9", Name: "<i>旧机</i>", IP: "10.77.0.9", Fingerprint: "SHA256:ffff"}}
+	// T07“界面标注缺报”：没有签名确认按当前撤销名单执行的成员逐个列出。
+	saved := s.net.devs
+	s.net.devs = []gwsync.Device{{DeviceID: "d1", Name: "甲", Revocation: 3, AckRevocation: 3, LastSync: now},
+		{DeviceID: "d2", Name: "<b>乙</b>", Revocation: 3, AckRevocation: 2, LastSync: now - 600}, {DeviceID: "d3", Name: "丙", Revocation: 3}}
 	_, page, _ = u.get("/devices")
-	want(t, page, "已撤销的设备", "&lt;i&gt;旧机&lt;/i&gt;", "10.77.0.9", "原有的授权不会继承")
+	want(t, page, "已撤销的设备", "&lt;i&gt;旧机&lt;/i&gt;", "10.77.0.9", "原有的授权不会继承", "撤销名单版本 3", "2 台未确认", "&lt;b&gt;乙&lt;/b&gt;</b>（最后同步", "丙</b>（从未同步）")
+	if strings.Contains(page, "甲</b>（") {
+		t.Error("已确认的甲不应列为未确认")
+	}
+	s.net.devs[1].AckRevocation, s.net.devs[2].AckRevocation = 3, 4
+	_, page, _ = u.get("/devices")
+	want(t, page, "全部 3 台已确认")
+	s.net.devs = saved
 }
 
 // WEB-04、T14：只读角色改策略、管账号一律 403 并留痕；受限操作者不能管账号。

@@ -18,8 +18,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -414,6 +417,27 @@ const StorageText = "网关存储故障：库写不进或读不出（磁盘已�
 // ErrPin 表示对端出示的 TLS 公钥不是引导文件里登记的那一把。
 var ErrPin = errors.New("control: 网关 TLS 公钥与引导信息中的指纹不符")
 
+// ErrNegotiate 表示 TCP 连上了、TLS 没谈成：对端不接受 TLS 1.3 · X25519MLKEM768（版本过旧、只给经典组），
+// 或者中间有改写 TLS 的设备。本机不会为了连上而退回经典组（ADR 0023、X02）。返回的错误带着 TLS 层的原话。
+var ErrNegotiate = errors.New("control: 控制通路 TLS 协商失败：对端不接受 TLS 1.3 · X25519MLKEM768，本机不退回经典组")
+
+// handshakeErr 把握手失败分成三类：公钥钉选不符（ErrPin）；网络层的失败（连接被重置、超时、对方直接关闭），原样返回；
+// 其余都是 TLS 层的协商失败——对端发来告警，或本端发现对端选了不支持的组、版本，或对端说的不是 TLS。
+func handshakeErr(err error) error {
+	if errors.Is(err, ErrPin) {
+		return ErrPin
+	}
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Op == "remote error" { // 对端发来的 TLS 告警
+		return fmt.Errorf("%w（%v）", ErrNegotiate, err)
+	}
+	if oe != nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	return fmt.Errorf("%w（%v）", ErrNegotiate, err)
+}
+
 // Client 是控制接口客户端。
 type Client struct {
 	base string
@@ -429,32 +453,51 @@ func NewClient(gatewayURL, pinHex string) (*Client, error) {
 	if !strings.HasPrefix(gatewayURL, "https://") {
 		return nil, fmt.Errorf("control: 网关地址必须是 https://")
 	}
+	cfg := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: TLSGroups(), // ADR 0023
+		// 不用系统根证书链；身份完全由下面的公钥指纹比对确定。
+		InsecureSkipVerify: true, //nolint:gosec // 见 VerifyPeerCertificate
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) == 0 {
+				return ErrPin
+			}
+			leaf, err := x509.ParseCertificate(raw[0])
+			if err != nil {
+				return ErrPin
+			}
+			got, _ := hex.DecodeString(keystore.TLSPin(leaf))
+			if subtle.ConstantTimeCompare(got, pin) != 1 {
+				return ErrPin
+			}
+			return nil
+		},
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	tr := &http.Transport{
 		Proxy: nil, // 不读环境变量里的代理：控制通路的目的地是固定的
-		TLSClientConfig: &tls.Config{
-			MinVersion:       tls.VersionTLS13,
-			CurvePreferences: TLSGroups(), // ADR 0023
-			// 不用系统根证书链；身份完全由下面的公钥指纹比对确定。
-			InsecureSkipVerify: true, //nolint:gosec // 见 VerifyPeerCertificate
-			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-				if len(raw) == 0 {
-					return ErrPin
-				}
-				leaf, err := x509.ParseCertificate(raw[0])
-				if err != nil {
-					return ErrPin
-				}
-				got, _ := hex.DecodeString(keystore.TLSPin(leaf))
-				if subtle.ConstantTimeCompare(got, pin) != 1 {
-					return ErrPin
-				}
-				return nil
-			},
+		// 自己做 TLS 握手，以便把协商失败与网络不通分开报告（X02）。配置与 http.Transport 自己握手时相同。
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			raw, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			c := cfg.Clone()
+			if host, _, err := net.SplitHostPort(addr); err == nil {
+				c.ServerName = host
+			}
+			hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			tc := tls.Client(raw, c)
+			if err := tc.HandshakeContext(hctx); err != nil {
+				raw.Close()
+				return nil, handshakeErr(err)
+			}
+			return tc, nil
 		},
-		ForceAttemptHTTP2:   false,
-		MaxIdleConns:        2,
-		IdleConnTimeout:     30 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2: false,
+		MaxIdleConns:      2,
+		IdleConnTimeout:   30 * time.Second,
 	}
 	return &Client{base: strings.TrimRight(gatewayURL, "/"), http: &http.Client{Transport: tr, Timeout: 20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
@@ -484,6 +527,10 @@ func (c *Client) doLimit(ctx context.Context, method, path string, in, out any, 
 	if err != nil {
 		if errors.Is(err, ErrPin) || strings.Contains(err.Error(), ErrPin.Error()) {
 			return ErrPin
+		}
+		var ue *url.Error
+		if errors.Is(err, ErrNegotiate) && errors.As(err, &ue) {
+			return ue.Err // 去掉“Get https://…”这层包装：协商失败的原话本身已经说清楚
 		}
 		return fmt.Errorf("control: 无法连接网关 %s: %w", c.base, err)
 	}

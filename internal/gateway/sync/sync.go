@@ -77,7 +77,9 @@ create table policy_drafts(
   created_at     integer not null,
   resolved_at    integer not null default 0
 ) strict;
-`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew}, store.Migration{Version: 8, SQL: recovery.Migration}, auth.MigrationRecover)
+`}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew}, store.Migration{Version: 8, SQL: recovery.Migration}, auth.MigrationRecover,
+	// 设备签名确认的撤销名单版本（T07：网站标出还没确认撤销的设备）。
+	store.Migration{Version: 10, SQL: `alter table policy_status add column ack_revocation integer not null default 0;`})
 
 var (
 	ErrStale = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -85,6 +87,8 @@ var (
 	ErrFork       = errors.New("sync: 同一版本出现了与网关已有的不同的内容")
 	ErrDeviceAuth = errors.New("sync: 设备凭据无效")
 	ErrBadPolicy  = errors.New("sync: 策略快照未通过验证")
+	// ErrAckRevoked：被撤销的设备送来的策略确认。它仍会来同步（据此得知自己已被撤销），确认不记，也不当作无效凭据报警。
+	ErrAckRevoked = errors.New("sync: 设备已被撤销，确认不记")
 )
 
 // RequestSkew 是设备调用凭据允许的时间偏差。默认值见 docs/dev/10。
@@ -120,6 +124,8 @@ type view struct {
 	ips     map[netip.Addr]struct{}
 	policy  []byte
 	version uint64
+	// revVersion：签名器交来的撤销名单的版本（验签通过的那份；没有时为 0）。
+	revVersion uint64
 	// rec：恢复模式的记录（ADR 0020）。恢复模式期间谁也发现不了谁，同步只说“恢复中”，什么都不给。
 	rec recovery.State
 }
@@ -222,6 +228,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 			for _, fp := range rev.RevokedCertFingerprints {
 				revFP[fp] = struct{}{}
 			}
+			v.revVersion = rev.Version
 		}
 		rows, err := tx.QueryContext(ctx, `select binding, cert_pem, prev_binding, prev_cert, state, name, name_obj, updated_at from enrollments where state in ('issued','revoked')`)
 		if err != nil {
@@ -613,8 +620,14 @@ func (s *Service) bundle(ctx context.Context) (*control.StateBundle, error) {
 
 // RecordAck 保存一台设备的策略应用确认。确认必须由该设备的授权密钥签署。
 func (s *Service) RecordAck(ctx context.Context, deviceID string, raw []byte) error {
-	m := s.cur.Load().byID[deviceID]
+	v := s.cur.Load()
+	m := v.byID[deviceID]
 	if m == nil {
+		for _, r := range v.revoked {
+			if r.deviceID == deviceID {
+				return ErrAckRevoked
+			}
+		}
 		return ErrDeviceAuth
 	}
 	var ack core.PolicyAck
@@ -633,10 +646,10 @@ func (s *Service) RecordAck(ctx context.Context, deviceID string, raw []byte) er
 		applied = 1
 	}
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `insert into policy_status(device_id, ack_version, ack_applied, ack_reason, ack_at, ack_raw) values(?,?,?,?,?,?)
+		_, err := tx.ExecContext(ctx, `insert into policy_status(device_id, ack_version, ack_applied, ack_reason, ack_at, ack_raw, ack_revocation) values(?,?,?,?,?,?,?)
 			on conflict(device_id) do update set ack_version=excluded.ack_version, ack_applied=excluded.ack_applied,
-			ack_reason=excluded.ack_reason, ack_at=excluded.ack_at, ack_raw=excluded.ack_raw
-			where excluded.ack_at >= policy_status.ack_at`, deviceID, ack.PolicyVersion, applied, reason, ack.IssuedAt, raw)
+			ack_reason=excluded.ack_reason, ack_at=excluded.ack_at, ack_raw=excluded.ack_raw, ack_revocation=excluded.ack_revocation
+			where excluded.ack_at >= policy_status.ack_at`, deviceID, ack.PolicyVersion, applied, reason, ack.IssuedAt, raw, ack.RevocationVersion)
 		return err
 	})
 }
@@ -650,6 +663,9 @@ type DeviceStatus struct {
 	AckApplied         bool   `json:"ack_applied"`
 	AckReason          string `json:"ack_reason,omitempty"`
 	DeliveredAt, AckAt int64  `json:"-"`
+	// Revocation 是当前撤销名单的版本；AckRevocation 是设备签名确认已执行的版本（T07）。
+	Revocation    uint64 `json:"revocation"`
+	AckRevocation uint64 `json:"ack_revocation"`
 }
 
 // Status 列出每台已入网设备的策略三态。
@@ -658,10 +674,10 @@ func (s *Service) Status(ctx context.Context) ([]DeviceStatus, error) {
 	out := []DeviceStatus{}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
 		for id := range v.byID {
-			d := DeviceStatus{DeviceID: id, Published: v.version}
+			d := DeviceStatus{DeviceID: id, Published: v.version, Revocation: v.revVersion}
 			var ap int
-			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at from policy_status where device_id = ?`, id).
-				Scan(&d.Delivered, &d.DeliveredAt, &d.AckVersion, &ap, &d.AckReason, &d.AckAt)
+			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at, ack_revocation from policy_status where device_id = ?`, id).
+				Scan(&d.Delivered, &d.DeliveredAt, &d.AckVersion, &ap, &d.AckReason, &d.AckAt, &d.AckRevocation)
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
 				return e
 			}
@@ -870,7 +886,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		}
 		resp, dev, err := s.Sync(r.Context(), req.Auth)
 		if err == nil && req.Ack != nil {
-			if aerr := s.RecordAck(r.Context(), dev, req.Ack); aerr != nil {
+			if aerr := s.RecordAck(r.Context(), dev, req.Ack); aerr != nil && !errors.Is(aerr, ErrAckRevoked) {
 				l.Warn("设备的策略确认无效，已忽略", "device", dev)
 			}
 		}

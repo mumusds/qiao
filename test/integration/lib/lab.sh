@@ -13,7 +13,7 @@ for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BI
 
 G="$(lab_ns g)"; S="$(lab_ns s)"; A="$(lab_ns a)"; B="$(lab_ns b)"; C="$(lab_ns c)"
 GIP="$(lab_ip g)"; AIP="$(lab_ip a)"; BIP="$(lab_ip b)"; CIP="$(lab_ip c)"
-declare -A NSOF=([a]="$A" [b]="$B" [c]="$C") DEV VIP QPID UNLOCKOF LISTENOF   # UNLOCKOF：节点各自的解锁文件；没设的用 $W/unlock。LISTENOF：隧道监听地址，没设的用底层地址:4242
+declare -A NSOF=([a]="$A" [b]="$B" [c]="$C") DEV VIP QPID UNLOCKOF LISTENOF   # UNLOCKOF：节点各自的解锁文件；没设的用 $W/unlock；写 local 时用本机自动解锁（--unlock-local）。LISTENOF：隧道监听地址，没设的用底层地址:4242
 PIDS=()
 FAILS=0
 SYNC_INTERVAL="${SYNC_INTERVAL:-3s}"
@@ -72,10 +72,12 @@ lab_setup() {
   "${GWI[@]}" --tunnel-cert "$W/gw.crt" >"$W/gwi2.out"
   start_gw
 }
+# unlock_of 节点：安装器的解锁参数；qiaod 用本机自动解锁时不带参数（它自己找状态目录里的 unlock.local）。
+unlock_of() { if [ "${UNLOCKOF[$1]:-}" = local ]; then [ "${2:-}" = qiaod ] || echo --unlock-local; else echo --unlock-file "${UNLOCKOF[$1]:-$W/unlock}"; fi; }
 enroll() { # 节点 [名称]
   local n="$1" ns="${NSOF[$1]}" d="$W/$1" name="${2:-node-$1}"
   in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$d.invite" >/dev/null
-  local inst=(in_ns "$ns" "$BIN/qiao-install" client --dir "$d" --unlock-file "${UNLOCKOF[$n]:-$W/unlock}")
+  local inst=(in_ns "$ns" "$BIN/qiao-install" client --dir "$d" $(unlock_of "$n"))
   [ "$(rc "${inst[@]}" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$d.invite" --name "$name")" = 3 ] || { bad "$n 提交申请"; cat "$W/last.out"; }
   local st; st="$(ctl "$n" status --json || true)"
   "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$st" | jget enrollment_id)" --fingerprint "$(echo "$st" | jget fingerprint)" "${APPROVE_ARGS[@]}" >/dev/null
@@ -85,7 +87,7 @@ enroll() { # 节点 [名称]
 }
 start_qiaod() { # 节点
   local n="$1" ns="${NSOF[$1]}"
-  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" --unlock-file "${UNLOCKOF[$n]:-$W/unlock}" --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>>"$W/$n.qiaod.log" >/dev/null &
+  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>>"$W/$n.qiaod.log" >/dev/null &
   QPID[$n]=$!; PIDS+=(${QPID[$n]}); echo "${QPID[$n]}" >"$W/$n.pid"
   for _ in $(seq 50); do in_ns "$ns" ip link show qiao0 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
 }

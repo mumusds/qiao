@@ -49,7 +49,7 @@ const usage = `用法：qiao-gateway <命令> [选项]
   account      管理账号白名单：add|list|disable|enable|role（--email --role admin|operator|auditor）；
                recover：邮箱与认证器都失去时，凭 --credential-file 清除该账号的动态码与会话（可加 --new-email）
   recovery-credential  生成独立恢复凭据，写入 --out 指定的新文件；已有一份未用的时拒绝
-  policy-status  每台设备的策略三态：已发布 / 已送达 / 设备确认已在本机生效（GW-03）；--json
+  policy-status  每台设备的策略三态：已发布 / 已送达 / 设备确认已在本机生效（GW-03），及是否已确认当前撤销名单（T07）；--json
   backup       加密备份网关状态到 --out 指定的新文件（--secret-file 或 --unlock-file）
   restore      从 --from 指定的加密备份恢复到空的 --dir，并进入恢复模式
   checkpoint-check  对照独立检查点（--file）核对网关库：审计链与状态序号
@@ -378,6 +378,12 @@ func policyStatus(dir string, asJSON bool) error {
 		if r.State == "failed" {
 			fmt.Printf("：%s", r.AckReason)
 		}
+		// 撤销名单（T07）：设备签名确认已按当前版本执行，否则标“未确认”。
+		rev := "已确认"
+		if r.AckRevocation < r.Revocation {
+			rev = "未确认"
+		}
+		fmt.Printf("\t撤销名单 %d：%s", r.Revocation, rev)
 		fmt.Println()
 	}
 	return nil

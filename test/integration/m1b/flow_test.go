@@ -775,7 +775,7 @@ func TestStateProofFlow(t *testing.T) {
 	expectWorld(t, "甲", w.load(a), v1, []string{b.id, c.id}, set1)
 
 	// 设备交回“已在本机生效”的签名确认；网关的三态只从这份确认里取“已生效”。
-	ack, err := endpoint.SignAck(a.auth, w.boot.Trust.NetworkID, a.id, v1, true, "", w.now)
+	ack, err := endpoint.SignAck(a.auth, w.boot.Trust.NetworkID, a.id, v1, 0, true, "", w.now)
 	if err != nil {
 		t.Fatal(err)
 	}

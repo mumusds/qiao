@@ -678,6 +678,46 @@ func TestGatewayAbsorbsRevocation(t *testing.T) {
 	if rv := w.syn.RevokedDevices(); len(rv) != 1 || rv[0].DeviceID != c.id {
 		t.Errorf("已撤销的设备: %+v", rv)
 	}
+	// T07“界面标注缺报”：甲签名确认按新撤销名单执行，乙没有确认；乙报了“未应用”时带来的撤销名单版本也不算。
+	revOf := func() map[string]gwsync.Device {
+		t.Helper()
+		devs, err := w.syn.Devices(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]gwsync.Device{}
+		for _, d := range devs {
+			m[d.DeviceID] = d
+		}
+		return m
+	}
+	cur := revOf()[a.id].Revocation
+	if cur < 2 {
+		t.Fatalf("撤销后的撤销名单版本 %d", cur)
+	}
+	if err := w.syn.RecordAck(ctx, a.id, w.ack(a, func(p *core.PolicyAck) { p.RevocationVersion = cur })); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.syn.RecordAck(ctx, b.id, w.ack(b, func(p *core.PolicyAck) { p.RevocationVersion = cur - 1 })); err != nil {
+		t.Fatal(err)
+	}
+	// 被撤销的丙仍会来同步并带上确认：不记，也不当作无效凭据（网关不为它每次同步报警）。
+	if err := w.syn.RecordAck(ctx, c.id, w.ack(c, nil)); !errors.Is(err, gwsync.ErrAckRevoked) {
+		t.Errorf("被撤销设备的确认：%v", err)
+	}
+	m := revOf()
+	if da, db := m[a.id], m[b.id]; !da.RevocationConfirmed() || db.RevocationConfirmed() {
+		t.Errorf("甲 %d/%d 乙 %d/%d", da.AckRevocation, da.Revocation, db.AckRevocation, db.Revocation)
+	}
+	st, err := w.syn.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range st {
+		if d.Revocation != cur || (d.DeviceID == a.id) != (d.AckRevocation == cur) {
+			t.Errorf("policy-status：%+v", d)
+		}
+	}
 	// 重新从库里算视图（网关重启）结果不变。
 	if err := w.syn.Refresh(ctx); err != nil {
 		t.Fatal(err)

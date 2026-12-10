@@ -234,6 +234,10 @@ func (r *Report) checkGateway(ctx context.Context, url, pin, network string, tim
 	switch {
 	case errors.Is(err, control.ErrPin):
 		r.add("gateway", Fail, "网关出示的 TLS 公钥与引导信息登记的不符（可能有人冒充网关）", "不要继续；向管理员带外核对")
+	case errors.Is(err, control.ErrNegotiate):
+		// X02“让一端降级”：对端或中间设备只给经典组、只到 TLS 1.2。不是网络问题，也不会退回经典组再连。
+		r.add("gateway", Fail, strings.TrimPrefix(short(err), "control: "),
+			"核对网关是否与本机同一版本；检查到网关之间有没有改写 TLS 的设备（代理、防火墙的 TLS 检查），让它直接放行；不要为了连上而改用经典组")
 	case err != nil:
 		r.add("gateway", Fail, "网关控制通路不可达："+short(err), "检查到 "+url+" 的网络与防火墙")
 	case h.NetworkID != network:

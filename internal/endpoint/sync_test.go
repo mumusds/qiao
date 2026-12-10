@@ -775,8 +775,8 @@ func TestAcceptWithProof(t *testing.T) {
 	}
 
 	l := f.world()
-	if l.ProofProblem != "" || l.ProofSequence != 1 || l.PolicyVersion != 3 {
-		t.Errorf("序号 %d 版本 %d 问题 %q", l.ProofSequence, l.PolicyVersion, l.ProofProblem)
+	if l.ProofProblem != "" || l.ProofSequence != 1 || l.PolicyVersion != 3 || l.RevocationVersion != hw.Revocation.Version || l.RevocationVersion == 0 {
+		t.Errorf("序号 %d 版本 %d 撤销名单 %d 问题 %q", l.ProofSequence, l.PolicyVersion, l.RevocationVersion, l.ProofProblem)
 	}
 	// 本机证书 24 小时后才到期：截止时刻取证明的。
 	if want := f.now.Add(proofLife); !l.World.ValidUntil.Equal(want) {
@@ -1316,7 +1316,7 @@ func TestSyncSignsRequestAndAccepts(t *testing.T) {
 	b := f.peer("dev-b", "10.77.0.3")
 	s := f.state(1, 2, []core.Rule{r(f.self.id, b.id, "tcp", 22)}, f.self, b)
 	gw := &fakeGateway{resp: s.resp(b)}
-	ack, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 2, true, "", f.now)
+	ack, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 2, 0, true, "", f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1394,7 +1394,7 @@ func TestSignAck(t *testing.T) {
 	}
 
 	t.Run("已应用", func(t *testing.T) {
-		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 42, true, "", f.now)
+		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 42, 0, true, "", f.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1419,8 +1419,43 @@ func TestSignAck(t *testing.T) {
 			t.Error("确认被当作同步凭据验过了")
 		}
 	})
+	t.Run("撤销名单版本（T07）", func(t *testing.T) {
+		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 42, 3, true, "", f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := verify(t, raw); a.RevocationVersion != 3 || !a.Applied {
+			t.Errorf("得到 %+v", a)
+		}
+		// 未应用时不报撤销名单版本：本机没有按有效状态执行，不能让网站把它算作已确认撤销。
+		raw, err = SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 42, 3, false, "状态证明不可用", f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := verify(t, raw); a.RevocationVersion != 0 {
+			t.Errorf("未应用的确认带了撤销名单版本 %d", a.RevocationVersion)
+		}
+		// 版本为 0 时字段省略：载荷与没有这个字段时逐字节相同（旧网关照样收）。
+		zero, err := cbor.CoreDetEncOptions().EncMode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		type oldAck struct {
+			NetworkID     string `cbor:"1,keyasint"`
+			DeviceID      string `cbor:"2,keyasint"`
+			PolicyVersion uint64 `cbor:"3,keyasint"`
+			Applied       bool   `cbor:"4,keyasint"`
+			Reason        string `cbor:"5,keyasint"`
+			IssuedAt      int64  `cbor:"6,keyasint"`
+		}
+		a, _ := zero.Marshal(core.PolicyAck{NetworkID: "n", DeviceID: "d", PolicyVersion: 1, Applied: true, IssuedAt: 5})
+		b, _ := zero.Marshal(oldAck{NetworkID: "n", DeviceID: "d", PolicyVersion: 1, Applied: true, IssuedAt: 5})
+		if !bytes.Equal(a, b) {
+			t.Error("撤销名单版本为 0 时编码与原先不同")
+		}
+	})
 	t.Run("未应用并带原因", func(t *testing.T) {
-		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 7, false, "下发规则失败", f.now)
+		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 7, 0, false, "下发规则失败", f.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1430,7 +1465,7 @@ func TestSignAck(t *testing.T) {
 	})
 	t.Run("过长的原因被截短（ASCII）", func(t *testing.T) {
 		long := strings.Repeat("x", 1000)
-		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 7, false, long, f.now)
+		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 7, 0, false, long, f.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1442,7 +1477,7 @@ func TestSignAck(t *testing.T) {
 		// 错误信息是中文的（每字 3 字节）：按字节截到 200 会落在一个字的中间。
 		// 截短后的确认必须仍能被网关解出来，否则“未生效”的原因越长越报不上去。
 		long := strings.Repeat("规则下发失败；", 40)
-		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 7, false, long, f.now)
+		raw, err := SignAck(f.self.auth, f.trust.NetworkID, f.self.id, 7, 0, false, long, f.now)
 		if err != nil {
 			t.Fatalf("签署: %v", err)
 		}
@@ -1456,7 +1491,7 @@ func TestSignAck(t *testing.T) {
 	})
 	t.Run("只能用授权密钥签", func(t *testing.T) {
 		for _, p := range []core.Purpose{core.PurposeDeviceAudit, core.PurposePolicy, core.PurposeIdentityIssue, core.PurposeFreshness} {
-			if raw, err := SignAck(mustKey(t, p), f.trust.NetworkID, f.self.id, 1, true, "", f.now); err == nil || raw != nil {
+			if raw, err := SignAck(mustKey(t, p), f.trust.NetworkID, f.self.id, 1, 0, true, "", f.now); err == nil || raw != nil {
 				t.Errorf("%s 用途的密钥签出了确认", p)
 			}
 		}
