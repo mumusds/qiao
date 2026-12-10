@@ -1,0 +1,12 @@
+== r2（192.0.2.50/24）的 UDP 映射
+ipv4     2 udp      17 119 src=172.17.0.2 dst=192.0.2.1 sport=4242 dport=4242 src=192.0.2.1 dst=192.0.2.50 sport=4242 dport=4242 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 5 src=172.17.0.2 dst=192.0.2.20 sport=4242 dport=4242 [UNREPLIED] src=192.0.2.20 dst=192.0.2.50 sport=4242 dport=4242 mark=0 zone=0 use=2
+ipv4     2 udp      17 6 src=172.17.0.2 dst=192.0.2.60 sport=4242 dport=4242 [UNREPLIED] src=192.0.2.60 dst=192.0.2.50 sport=4242 dport=53670 mark=0 zone=0 use=2
+ipv4     2 udp      17 119 src=172.17.0.2 dst=192.0.2.30 sport=4242 dport=4242 src=192.0.2.30 dst=192.0.2.50 sport=4242 dport=4242 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 5 src=192.0.2.60 dst=192.0.2.50 sport=4242 dport=4242 [UNREPLIED] src=192.0.2.50 dst=192.0.2.60 sport=4242 dport=4242 mark=0 zone=0 use=2
+== r3（192.0.2.60/24）的 UDP 映射
+ipv4     2 udp      17 6 src=192.0.2.50 dst=192.0.2.60 sport=53670 dport=4242 [UNREPLIED] src=192.0.2.60 dst=192.0.2.50 sport=4242 dport=53670 mark=0 zone=0 use=2
+ipv4     2 udp      17 119 src=172.18.0.20 dst=192.0.2.30 sport=4242 dport=4242 src=192.0.2.30 dst=192.0.2.60 sport=4242 dport=4242 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 5 src=172.18.0.20 dst=192.0.2.50 sport=4242 dport=4242 [UNREPLIED] src=192.0.2.50 dst=192.0.2.60 sport=4242 dport=4242 mark=0 zone=0 use=2
+ipv4     2 udp      17 4 src=172.18.0.20 dst=192.0.2.10 sport=4242 dport=4242 [UNREPLIED] src=192.0.2.10 dst=192.0.2.60 sport=4242 dport=4242 mark=0 zone=0 use=2
+ipv4     2 udp      17 119 src=172.18.0.20 dst=192.0.2.1 sport=4242 dport=4242 src=192.0.2.1 dst=192.0.2.60 sport=4242 dport=4242 [ASSURED] mark=0 zone=0 use=2
