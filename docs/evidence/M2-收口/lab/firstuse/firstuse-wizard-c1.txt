@@ -1,0 +1,34 @@
+qiao 端点安装向导。直接回车接受方括号里的默认值；每答一项都保存在 /tmp/tmp.BHYxuMOxxO/c/install-progress.json（不含秘密），中断后再运行从断点继续。
+
+引导文件路径（网关安装后生成的 bootstrap.json，由管理员分发）：/tmp/tmp.BHYxuMOxxO/g/bootstrap.json
+信任根指纹（管理员经另一条途径告诉你的）：SHA256:c58e-1a4f-73cc-50b7-6b61-5712-80ee-78a8-f100-3bd2-9999-5d80-bbfe-e24b-155c-bcc1
+  指纹核对通过：网络 net-2c31b31e4c0e8bf8，组网网段 10.77.0.0/24，网关 https://192.0.2.1:8443
+邀请码文件（仅属主可读；直接回车则在这里隐藏输入邀请码）：
+邀请码（输入时不显示）：
+设备名称（管理员审批与对端列表里显示的名字） [vm]：
+解锁秘密（加密保护本机密钥；qiaod 每次启动都要用）：
+  1) 用一个仅属主可读的文件（推荐放在另一块磁盘或可移除介质上）
+  2) 随机生成，存在状态目录内（保护只相当于文件权限）
+选择 [1]：1
+解锁秘密文件路径：/tmp/tmp.BHYxuMOxxO/unlock
+操作界面：
+  1) auto：有 GTK 4 的桌面就装托盘，否则只用 qiaoctl
+  2) cli：只用 qiaoctl
+  3) tray：必须装托盘
+选择 [1]：
+加进操作组的本机账户（可以批准、拒绝、撤回；直接回车跳过）：
+
+即将执行，等价于：
+  qiao-install client --bootstrap /tmp/tmp.BHYxuMOxxO/g/bootstrap.json --dir /tmp/tmp.BHYxuMOxxO/c --name vm --trust-fingerprint SHA256:c58e-1a4f-73cc-50b7-6b61-5712-80ee-78a8-f100-3bd2-9999-5d80-bbfe-e24b-155c-bcc1 --ui auto --unlock-file /tmp/tmp.BHYxuMOxxO/unlock
+  邀请码是在终端上输入的，只在内存里，不出现在命令里
+对本机的影响：
+  - 状态目录 /tmp/tmp.BHYxuMOxxO/c（0700）：本机密钥（用解锁秘密加密）、引导信息、身份与授权库；已有的密钥与身份不变
+  - 向网关 https://192.0.2.1:8443 提交入网申请；管理员批准后再运行一次领取身份
+  - qiaod 运行时新增隧道接口 qiao0 与一条 10.77.0.0/24 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变
+确认执行？输入 yes 执行，其他回答退出：yes
+
+入网申请已提交，等待签发端批准。
+  名称：vm
+  申请编号：enr-68bd1d1718c2d51a807cf4af
+  本机指纹：SHA256:8b20-0124-d50f-2213-3c99-1970-387a-7b99-49b4-1d29-11d4-db6a-40bc-2ff9-10bd-b9e8
+请把上面的指纹经另一条途径（当面、电话）告诉管理员核对；批准后再次运行本命令即可完成。

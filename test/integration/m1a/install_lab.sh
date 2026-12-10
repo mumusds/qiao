@@ -10,7 +10,10 @@
 #   - 服务停止后出站保护仍在，doctor 以非零码报告；
 #   - 网段与本机已有网络重叠时安装器拒绝并指出接口与前缀，不落任何文件；
 #   - 自定义网段可用；不合规的网段在建网时被拒；
-#   - 进程参数、网关日志、网关库里都找不到邀请码与解锁秘密。
+#   - 交互向导（伪终端驱动）：网段不合规时指出问题再问；还没有信任根时只预检网段并给出管理端命令；
+#     每答一项都保存，被杀后从断点继续；向导停在提问上时别的安装进不来；
+#     向导、它给出的等价命令、参数文件三种方式得到同一份网关配置；端点向导里隐藏输入的邀请码不进屏幕、进度与命令；
+#   - 进程参数、网关日志、网关库、向导记录里都找不到邀请码与解锁秘密。
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 source scripts/lab/env.sh
@@ -202,15 +205,86 @@ all="$(hashes "$W/c3" '*.key binding.cbor cert.pem bootstrap.json')"
 [ "$(rc "${c3[@]}" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$W/c.invite")" != 0 ] && [ "$all" = "$(hashes "$W/c3" '*.key binding.cbor cert.pem bootstrap.json')" ] \
   && ok "已入网设备拒绝被另一个网络的引导文件覆盖" || bad "另一个网络的引导文件覆盖了现有身份"
 
-say "== 8 秘密不外泄（T01、PRIV-01、OPS-01）"
-secrets=("$(cat "$W/g.unlock")" "$(cat "$W/a.invite")" "$(cat "$W/b.invite")" "$(cat "$W/a.unlock")" "$(cat "$W/s.unlock")")
+say "== 8 交互向导与参数文件（OPS-01、OPS-05；T20）"
+# 伪终端驱动：每一步等提示里的一段文字出现再回答；记录文件是终端上看到的全部内容（隐藏输入不回显）。
+steps() { local f="$W/$1.script"; shift; : >"$f"; while [ $# -gt 0 ]; do printf '%s\t%s\n' "$1" "$2" >>"$f"; shift 2; done; }
+drive() { local n="$1"; shift; set +e; python3 test/integration/lib/ptydrive.py "$W/$n.script" "$OUT/wizard-$n.txt" -- "$@" >/dev/null 2>>"$W/drive.err"; local r=$?; set -e; echo $r; }
+gw3=(ip netns exec "$G" "$BIN/qiao-install" gateway --dir "$W/g3")   # 交给伪终端驱动执行：不能用 shell 函数 in_ns
+r="$(rc in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g6" </dev/null)"
+[ "$r" = 2 ] && [ ! -e "$W/g6" ] && ok "标准输入不是终端时不进向导、不等提问：缺参数直接报错（退出码 2），不落文件" || bad "非终端（退出码 $r）"
+steps w1 "信任根文件路径" "" "组网网段 [" "10.66.8.1/24" "组网网段 [" "8.8.8.0/24" "组网网段 [" "10.66.8.0/24"
+r="$(drive w1 "${gw3[@]}")"
+[ "$r" = 3 ] && grep -q "主机位不为零" "$OUT/wizard-w1.txt" && grep -q "不在 RFC 1918 私有地址范围内" "$OUT/wizard-w1.txt" && grep -q "qiao-admin init --overlay 10.66.8.0/24" "$OUT/wizard-w1.txt" \
+  && ok "网关向导：还没有信任根时先选网段；10.66.8.1/24、8.8.8.0/24 各被指出问题后重问，10.66.8.0/24 在本机预检通过，给出管理端要运行的命令（退出码 3）" || bad "网关向导选网段（退出码 $r）"
+[ "$(ls -A "$W/g3")" = install-progress.json ] && [ "$(stat -c %a "$W/g3")" = 700 ] && ok "此时状态目录（0700）里只有进度文件，没有密钥与配置" || bad "选网段后状态目录：$(ls -A "$W/g3")"
+in_ns "$S" "$BIN/qiao-admin" init --dir "$W/s3" --unlock-file "$W/s.unlock" --overlay 10.66.8.0/24 >"$W/init3.out"
+FP3="$(sed -n 's/^信任根指纹：//p' "$W/init3.out")"
+steps w2 "从断点继续" "" "信任根文件路径" "$W/s3/trust.json" "信任根指纹" "0000-1111" "信任根指纹" "$FP3" \
+  "端点访问网关用的地址" "https://$GIP:8445" "控制服务监听地址" "$GIP:8445" "隧道 UDP 监听地址" "<KILL>"
+r="$(drive w2 "${gw3[@]}")"
+[ "$r" = 137 ] && grep -q "与文件的指纹不符" "$OUT/wizard-w2.txt" && grep -q "组网网段：10.66.8.0/24（上次的回答）" "$OUT/wizard-w2.txt" \
+  && ok "带回管理端按所选网段生成的信任根后从断点继续：指纹不符时说明并重问；答到一半被 SIGKILL（退出码 137）" || bad "网关向导第二段（退出码 $r）"
+# 向导停在提问上时持有状态目录锁：同一目录的另一个安装（参数方式）进不来。
+steps w3 "从断点继续" "" "隧道 UDP 监听地址" "<WAIT 6>" "" "" "端点访问隧道用的" "" "转发密文" "" "现在配置后台网站" "n" \
+  "选择 [1]" "1" "解锁秘密文件路径" "$W/g.unlock" "确认执行" "yes"
+drive w3 "${gw3[@]}" >"$W/w3.rc" & DW=$!
+for _ in $(seq 50); do grep -q "隧道 UDP 监听地址" "$OUT/wizard-w3.txt" 2>/dev/null && break; sleep 0.1; done
+r="$(rc "${gw3[@]}" --trust "$W/s3/trust.json" --trust-fingerprint "$FP3" --listen "$GIP:8445" --public-url "https://$GIP:8445" --unlock-file "$W/g.unlock")"
+[ "$r" = 1 ] && grep -q "另一个安装正在进行" "$W/last.out" && ok "向导进行中，同一目录的参数方式安装被拒：$(cat "$W/last.out")" || bad "并发安装（退出码 $r）：$(cat "$W/last.out")"
+wait $DW || true
+r="$(cat "$W/w3.rc")"
+[ "$r" = 0 ] && [ "$(grep -c "（上次的回答）" "$OUT/wizard-w3.txt")" = 5 ] && [ -e "$W/g3/gateway.json" ] && [ ! -e "$W/g3/install-progress.json" ] \
+  && ok "再运行从断点继续：已答的 5 项不再问，装完删掉进度文件（退出码 0）" || bad "网关向导第三段（退出码 $r）"
+# 三种方式同一份配置：向导给出的等价命令换个目录照样执行；参数文件也一样。
+cmd="$(grep -a -o "qiao-install gateway --.*" "$OUT/wizard-w3.txt" | tr -d '\r' | head -1)"
+cmd4="$(echo "$cmd" | sed "s#--dir $W/g3 #--dir $W/g4 #")"
+eval "in_ns \"\$G\" \"\$BIN/\"$cmd4" >/dev/null
+cat >"$W/g5.yml" <<YML
+# 网关无人值守安装（qiao-install gateway --config）
+trust: $W/s3/trust.json
+trust-fingerprint: "$FP3"
+network-cidr: 10.66.8.0/24
+public-url: https://$GIP:8445
+listen: "$GIP:8445"
+tunnel-listen: "0.0.0.0:4242"
+tunnel-public: "$GIP:4242"
+unlock-file: $W/g.unlock
+YML
+in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g5" --config "$W/g5.yml" >/dev/null
+cmp -s "$W/g3/gateway.json" "$W/g4/gateway.json" && cmp -s "$W/g3/gateway.json" "$W/g5/gateway.json" && cmp -s "$W/g3/trust.json" "$W/g5/trust.json" \
+  && ok "向导、它给出的等价命令（$(echo "$cmd" | wc -w) 个词）、参数文件三种方式得到逐字节相同的网关配置与信任根" || bad "三种方式的配置不同：$(diff "$W/g3/gateway.json" "$W/g5/gateway.json" | tr '\n' ' ')"
+printf 'listen: "%s:9999"\n' "$GIP" >"$W/g7.yml"
+r="$(rc in_ns "$G" "$BIN/qiao-install" gateway --dir "$W/g7" --config "$W/g7.yml" --listen "$GIP:8445")"
+[ "$r" = 2 ] && grep -q "命令行的 --listen" "$W/last.out" && [ ! -e "$W/g7" ] && ok "参数文件与命令行给了不同的值：报错（退出码 2），不落文件" || bad "参数文件冲突（退出码 $r）"
+# 端点向导：邀请码在终端上隐藏输入；第一次提交申请，批准后再运行从断点领取身份。
+in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$W/cw.invite" >/dev/null
+INV="$(cat "$W/cw.invite")"
+printf 'unlock-cw-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/cw.unlock"; chmod 600 "$W/cw.unlock"
+cw=(ip netns exec "$C" "$BIN/qiao-install" client --dir "$W/cw")
+steps c1 "引导文件路径" "$W/g/bootstrap.json" "信任根指纹" "$FP" "邀请码文件" "" "邀请码（输入时不显示）" "$INV" "设备名称" "向导机" \
+  "选择 [1]" "1" "解锁秘密文件路径" "$W/cw.unlock" "选择 [1]" "2" "加进操作组的本机账户" "" "确认执行" "yes"
+r="$(drive c1 "${cw[@]}")"
+[ "$r" = 3 ] && grep -q "邀请码是在终端上输入的" "$OUT/wizard-c1.txt" && [ -e "$W/cw/install-progress.json" ] \
+  && ok "端点向导：提交入网申请（退出码 3），进度留着等批准后再运行" || bad "端点向导提交（退出码 $r）：$(tail -3 "$OUT/wizard-c1.txt")"
+! grep -qF -- "$INV" "$OUT/wizard-c1.txt" "$W/cw/install-progress.json" && ! grep -a "qiao-install client --" "$OUT/wizard-c1.txt" | grep -q -- "--invite" \
+  && ok "隐藏输入的邀请码不在屏幕记录、进度文件与等价命令里" || bad "邀请码外泄"
+st="$(in_ns "$C" "$BIN/qiaoctl" status --dir "$W/cw" --json || true)"   # 待批准时 status 以退出码 3 结束
+in_ns "$S" "$BIN/qiao-admin" approve --dir "$W/s" --unlock-file "$W/s.unlock" --bootstrap "$W/g/bootstrap.json" \
+  --id "$(echo "$st" | python3 -c 'import json,sys;print(json.load(sys.stdin)["enrollment_id"])')" --fingerprint "$(echo "$st" | python3 -c 'import json,sys;print(json.load(sys.stdin)["fingerprint"])')" >/dev/null
+steps c2 "从断点继续" "" "确认执行" "yes"
+r="$(drive c2 "${cw[@]}")"
+[ "$r" = 0 ] && grep -q "入网申请：已提交" "$OUT/wizard-c2.txt" && grep -q "本机已入网" "$OUT/wizard-c2.txt" && [ ! -e "$W/cw/install-progress.json" ] \
+  && ok "批准后再运行：不再问邀请码与名称，领取身份（退出码 0），删掉进度文件" || bad "端点向导领取（退出码 $r）：$(tail -3 "$OUT/wizard-c2.txt")"
+
+say "== 9 秘密不外泄（T01、PRIV-01、OPS-01）"
+secrets=("$(cat "$W/g.unlock")" "$(cat "$W/a.invite")" "$(cat "$W/b.invite")" "$(cat "$W/a.unlock")" "$(cat "$W/s.unlock")" "$INV" "$(cat "$W/cw.unlock")")
 leak=0
 for s in "${secrets[@]}"; do
   for p in "${PIDS[@]}"; do [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' <"/proc/$p/cmdline" | grep -qF -- "$s" && leak=1; done
-  grep -qF -- "$s" "$W/gw.log" "$W"/*.qiaod.log "$LOG" && leak=1
+  grep -qF -- "$s" "$W/gw.log" "$W"/*.qiaod.log "$LOG" "$OUT"/wizard-*.txt && leak=1
   grep -qaF -- "$s" "$W/g/gateway.db" "$W/g/gateway.db-wal" 2>/dev/null && leak=1
 done
-[ "$leak" = 0 ] && ok "进程参数、服务日志、网关库中都没有邀请码与解锁秘密" || bad "发现秘密外泄"
+[ "$leak" = 0 ] && ok "进程参数、服务日志、网关库、向导的屏幕记录中都没有邀请码与解锁秘密" || bad "发现秘密外泄"
 ls "$W/g" | grep -Eq '^(auth|audit|issuer|policy|freshness)\.key$' && bad "网关目录里有不该有的私钥" || ok "网关目录里只有控制通路 TLS 密钥与网关自己的隧道密钥，没有任何签名私钥：$(ls "$W/g" | tr '\n' ' ')"
 find "$W/a" "$W/b" "$W/s" -name '*.key' ! -perm 600 | grep -q . && bad "有密钥文件权限不是 600" || ok "所有密钥文件权限均为 600"
 

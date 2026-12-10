@@ -51,6 +51,8 @@ const usage = `用法：qiao-install <gateway|client|ui> [选项]
              --operator 账户 把这个本机账户加进操作组（可批准、撤回）；组不存在时先建
   ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
 
+只给 gateway 或 client（可加 --dir）且在终端上运行时进入交互向导：逐项提问，回答随时保存，中断后再运行从断点继续。
+无人值守时用 --config 参数文件（YAML 或 JSON，键与选项名一一对应）。三种方式走同一套预检。
 都可重复执行。加 -h 查看各自选项。
 `
 
@@ -99,55 +101,151 @@ func preflightOverlay(overlay netip.Prefix, tun string) error {
 	return errors.New(b.String())
 }
 
-func installGateway(args []string) (int, error) {
-	fs := flag.NewFlagSet(program+" gateway", flag.ExitOnError)
-	dir := fs.String("dir", cli.DefaultGatewayDir, "网关状态目录")
-	trustPath := fs.String("trust", "", "管理端 qiao-admin init 生成的信任根文件")
-	trustFP := fs.String("trust-fingerprint", "", "经另一条途径拿到的信任根指纹")
-	listen := fs.String("listen", ":8443", "控制服务监听地址")
-	publicURL := fs.String("public-url", "", "端点访问网关用的地址，如 https://203.0.113.5:8443")
-	tunnelListen := fs.String("tunnel-listen", fmt.Sprintf("0.0.0.0:%d", defaultTunnelPort), "隧道（发现与中继）的 UDP 监听地址")
-	tunnelPublic := fs.String("tunnel-public", "", "端点访问隧道用的 host:port，默认取 --public-url 的主机加隧道端口")
-	tunnelCert := fs.String("tunnel-cert", "", "管理端 qiao-admin gateway-cert 签发的证书")
-	noRelay := fs.Bool("no-relay", false, "只做发现，不转发密文")
-	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（保护网关隧道密钥）")
-	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
-	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
-	webListen := fs.String("web-listen", "", "后台网站监听地址（管理入口，不与控制端口合用）；给出即配置网站")
-	webURL := fs.String("web-url", "", "浏览器访问后台网站用的地址，如 https://admin.corp.example:9443")
-	siteName := fs.String("site-name", "", "邮件与页面上显示的站点名")
-	adminEmail := fs.String("admin-email", "", "首位管理员的邮箱（加入登录白名单）")
-	smtpAddr := fs.String("smtp-addr", "", "内网 SMTP 服务器 host:port")
-	smtpTLS := fs.String("smtp-tls", mail.TLSStartTLS, "starttls / implicit / none（none 只用于本机测试）")
-	smtpFrom := fs.String("smtp-from", "", "发件地址")
-	smtpUser := fs.String("smtp-username", "", "SMTP 用户名；空则不认证")
-	smtpPwFile := fs.String("smtp-password-file", "", "存放 SMTP 口令的文件（仅属主可读）；不给则在终端上隐藏输入")
-	smtpCA := fs.String("smtp-ca-file", "", "校验 SMTP 服务器证书用的 CA（PEM）")
-	recoveryOut := fs.String("recovery-out", "", "把独立恢复凭据写入这个新文件（仅属主可读）；首次配置网站时必须给出")
-	rotate := fs.Bool("rotate", false, "换到同一网络的新信任世代（--trust 新信任根 --trust-fingerprint 新指纹）：旧库与密钥归档，网页账号迁入新库；网关须先停止")
-	fs.Parse(args)
-	ctx := context.Background()
+// lockState 锁住状态目录（OPS-01：两个安装不能同时改同一个目录）。目录不存在时，
+// create 为真就先建（0700），否则什么都不做：此时还没有任何东西要保护。
+func lockState(dir string, create bool) error {
+	if create {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	err := cli.LockDir(dir)
+	if errors.Is(err, os.ErrNotExist) && !create {
+		return nil
+	}
+	return err
+}
 
-	savedTrust := filepath.Join(*dir, conf.FileTrust)
-	cfg, err := conf.Load(*dir)
+// overlayOnly 处理“只给了网段、还没有信任根”：在本机预检这个网段，再说明管理端要做什么（OPS-05）。
+// 网段由管理端选定并签进信任根，网关无权签发，所以这里只检查、不落任何文件。
+func overlayOnly(p netip.Prefix, tun string) (int, error) {
+	if err := preflightOverlay(p, tun); err != nil {
+		return cli.ExitConflict, err
+	}
+	fmt.Printf("组网网段 %s 在本机预检通过（可分配给设备的地址 %d 个）。没有做任何改动。\n", p, preflight.UsableDevices(p))
+	fmt.Println("网段由管理端选定并签进信任根，网关不能自行决定。接下来：")
+	fmt.Printf("  1. 在管理端运行：qiao-admin init --overlay %s\n", p)
+	fmt.Println("  2. 把它生成的 trust.json 带到本机；它显示的信任根指纹经另一条途径（当面、电话）带来")
+	fmt.Println("  3. 再运行 qiao-install gateway，给出 --trust 与 --trust-fingerprint（用向导的直接再运行 sudo qiao-install gateway）")
+	return cli.ExitPending, nil
+}
+
+type gatewayFlags struct {
+	fs                                            *flag.FlagSet
+	dir, trustPath, trustFP, networkCIDR, config  string
+	listen, publicURL, tunnelListen, tunnelPublic string
+	tunnelCert, unlockFile, tun                   string
+	noRelay, unlockLocal, rotate                  bool
+	webListen, webURL, siteName, adminEmail       string
+	smtpAddr, smtpTLS, smtpFrom, smtpUser         string
+	smtpPwFile, smtpCA, recoveryOut               string
+}
+
+func newGatewayFlags() *gatewayFlags {
+	g := &gatewayFlags{fs: flag.NewFlagSet(program+" gateway", flag.ExitOnError)}
+	fs := g.fs
+	fs.StringVar(&g.dir, "dir", cli.DefaultGatewayDir, "网关状态目录")
+	fs.StringVar(&g.trustPath, "trust", "", "管理端 qiao-admin init 生成的信任根文件")
+	fs.StringVar(&g.trustFP, "trust-fingerprint", "", "经另一条途径拿到的信任根指纹")
+	fs.StringVar(&g.networkCIDR, "network-cidr", "", "预期的组网网段（OPS-05）：须与信任根里的一致；还没有信任根时只做预检，并给出管理端要运行的 qiao-admin init 命令")
+	fs.StringVar(&g.listen, "listen", ":8443", "控制服务监听地址")
+	fs.StringVar(&g.publicURL, "public-url", "", "端点访问网关用的地址，如 https://203.0.113.5:8443")
+	fs.StringVar(&g.tunnelListen, "tunnel-listen", fmt.Sprintf("0.0.0.0:%d", defaultTunnelPort), "隧道（发现与中继）的 UDP 监听地址")
+	fs.StringVar(&g.tunnelPublic, "tunnel-public", "", "端点访问隧道用的 host:port，默认取 --public-url 的主机加隧道端口")
+	fs.StringVar(&g.tunnelCert, "tunnel-cert", "", "管理端 qiao-admin gateway-cert 签发的证书")
+	fs.BoolVar(&g.noRelay, "no-relay", false, "只做发现，不转发密文")
+	fs.StringVar(&g.unlockFile, "unlock-file", "", "解锁秘密文件（保护网关隧道密钥）")
+	fs.BoolVar(&g.unlockLocal, "unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
+	fs.StringVar(&g.tun, "tun", cli.DefaultTun, "隧道接口名")
+	fs.StringVar(&g.webListen, "web-listen", "", "后台网站监听地址（管理入口，不与控制端口合用）；给出即配置网站")
+	fs.StringVar(&g.webURL, "web-url", "", "浏览器访问后台网站用的地址，如 https://admin.corp.example:9443")
+	fs.StringVar(&g.siteName, "site-name", "", "邮件与页面上显示的站点名")
+	fs.StringVar(&g.adminEmail, "admin-email", "", "首位管理员的邮箱（加入登录白名单）")
+	fs.StringVar(&g.smtpAddr, "smtp-addr", "", "内网 SMTP 服务器 host:port")
+	fs.StringVar(&g.smtpTLS, "smtp-tls", mail.TLSStartTLS, "starttls / implicit / none（none 只用于本机测试）")
+	fs.StringVar(&g.smtpFrom, "smtp-from", "", "发件地址")
+	fs.StringVar(&g.smtpUser, "smtp-username", "", "SMTP 用户名；空则不认证")
+	fs.StringVar(&g.smtpPwFile, "smtp-password-file", "", "存放 SMTP 口令的文件（仅属主可读）；不给则在终端上隐藏输入")
+	fs.StringVar(&g.smtpCA, "smtp-ca-file", "", "校验 SMTP 服务器证书用的 CA（PEM）")
+	fs.StringVar(&g.recoveryOut, "recovery-out", "", "把独立恢复凭据写入这个新文件（仅属主可读）；首次配置网站时必须给出")
+	fs.BoolVar(&g.rotate, "rotate", false, "换到同一网络的新信任世代（--trust 新信任根 --trust-fingerprint 新指纹）：旧库与密钥归档，网页账号迁入新库；网关须先停止")
+	fs.StringVar(&g.config, "config", "", "参数文件（YAML 或 JSON）：每行“选项名: 值”，与命令行选项一一对应；与命令行同时给出且不同时报错")
+	return g
+}
+
+func installGateway(args []string) (int, error) {
+	g := newGatewayFlags()
+	g.fs.Parse(args)
+	if g.config != "" {
+		if err := applyConfig(g.fs, g.config); err != nil {
+			return cli.ExitUsage, err
+		}
+	}
+	var w *wizard
+	if onlyLocation(g.fs) && cli.IsTTY(os.Stdin) && cli.IsTTY(os.Stdout) {
+		w = newWizard(g.dir, "gateway")
+		if err := w.gateway(g); err != nil {
+			return wizardExit(err)
+		}
+	}
+	code, err := runGateway(g)
+	if w != nil && err == nil && code == cli.ExitOK {
+		w.finish()
+	}
+	return code, err
+}
+
+// wizardExit 把向导返回的错误换成退出码。
+func wizardExit(err error) (int, error) {
+	var ee *exitError
+	switch {
+	case errors.As(err, &ee):
+		return ee.code, ee.err
+	case errors.Is(err, errDeclined):
+		fmt.Println(err)
+		return cli.ExitFailed, nil
+	}
+	return cli.ExitFailed, err
+}
+
+// runGateway 是三种方式共用的执行路径。
+func runGateway(g *gatewayFlags) (int, error) {
+	ctx := context.Background()
+	if err := lockState(g.dir, false); err != nil {
+		return cli.ExitFailed, err
+	}
+
+	savedTrust := filepath.Join(g.dir, conf.FileTrust)
+	var wantOverlay netip.Prefix
+	if g.networkCIDR != "" {
+		p, err := preflight.ParseOverlay(g.networkCIDR)
+		if err != nil {
+			return cli.ExitUsage, err
+		}
+		wantOverlay = p
+		if _, err := os.Stat(savedTrust); errors.Is(err, os.ErrNotExist) && g.trustPath == "" {
+			return overlayOnly(p, g.tun)
+		}
+	}
+	cfg, err := conf.Load(g.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		cfg = &conf.Config{}
 	} else if err != nil {
 		return cli.ExitFailed, err
 	}
 	set := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	g.fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if cfg.Listen == "" || set["listen"] {
-		cfg.Listen = *listen
+		cfg.Listen = g.listen
 	}
 	if set["public-url"] {
-		cfg.PublicURL = *publicURL
+		cfg.PublicURL = g.publicURL
 	}
 	if cfg.TunnelListen == "" || set["tunnel-listen"] {
-		cfg.TunnelListen = *tunnelListen
+		cfg.TunnelListen = g.tunnelListen
 	}
 	if set["no-relay"] {
-		relay := !*noRelay
+		relay := !g.noRelay
 		cfg.Relay = &relay
 	}
 	u, err := url.Parse(cfg.PublicURL)
@@ -155,7 +253,7 @@ func installGateway(args []string) (int, error) {
 		return cli.ExitUsage, errors.New("需要 --public-url，且必须是 https:// 地址")
 	}
 	if set["tunnel-public"] {
-		cfg.TunnelPublic = *tunnelPublic
+		cfg.TunnelPublic = g.tunnelPublic
 	}
 	if cfg.TunnelPublic == "" {
 		_, port, err := net.SplitHostPort(cfg.TunnelListen)
@@ -168,12 +266,12 @@ func installGateway(args []string) (int, error) {
 		return cli.ExitUsage, err
 	}
 	var archived string
-	if *rotate {
+	if g.rotate {
 		// 换库之后要用解锁秘密新建隧道密钥：在动任何文件之前确认拿得到。
-		if _, _, err := cli.Unlock(*dir, *unlockFile, false); err != nil {
+		if _, _, err := cli.Unlock(g.dir, g.unlockFile, false); err != nil {
 			return cli.ExitUsage, err
 		}
-		if archived, _, err = rotateGateway(ctx, *dir, cfg, *trustPath, *trustFP); err != nil {
+		if archived, _, err = rotateGateway(ctx, g.dir, cfg, g.trustPath, g.trustFP); err != nil {
 			return cli.ExitFailed, err
 		}
 	}
@@ -186,8 +284,8 @@ func installGateway(args []string) (int, error) {
 		if trust, err = core.ParseTrustBundle(old); err != nil {
 			return cli.ExitFailed, err
 		}
-		if *trustPath != "" {
-			data, err := os.ReadFile(*trustPath)
+		if g.trustPath != "" {
+			data, err := os.ReadFile(g.trustPath)
 			if err != nil {
 				return cli.ExitFailed, err
 			}
@@ -203,42 +301,50 @@ func installGateway(args []string) (int, error) {
 			}
 		}
 	case errors.Is(oldErr, os.ErrNotExist):
-		if *trustPath == "" || *trustFP == "" {
+		if g.trustPath == "" || g.trustFP == "" {
 			return cli.ExitUsage, errors.New("首次安装需要 --trust 与 --trust-fingerprint")
 		}
-		data, err := os.ReadFile(*trustPath)
+		data, err := os.ReadFile(g.trustPath)
 		if err != nil {
 			return cli.ExitFailed, err
 		}
 		if trust, err = core.ParseTrustBundle(data); err != nil {
 			return cli.ExitFailed, err
 		}
-		if !core.EqualFingerprint(trust.Fingerprint(), *trustFP) {
+		if !core.EqualFingerprint(trust.Fingerprint(), g.trustFP) {
 			return cli.ExitFailed, errors.New("信任根文件的指纹与 --trust-fingerprint 不符，未做任何改动")
 		}
 		old = data
 	default:
 		return cli.ExitFailed, oldErr
 	}
-	if err := preflightOverlay(trust.Prefix(), *tun); err != nil {
+	if wantOverlay.IsValid() && trust.Prefix() != wantOverlay {
+		return cli.ExitUsage, fmt.Errorf("信任根里的组网网段是 %s，不是 --network-cidr 给的 %s。网段由管理端 qiao-admin init --overlay 选定并签进信任根，网关不能改；要换网段，须在签发任何设备之前于管理端重新 init", trust.Prefix(), wantOverlay)
+	}
+	if err := preflightOverlay(trust.Prefix(), g.tun); err != nil {
 		return cli.ExitConflict, err
 	}
 	// 证书（若给了）在落盘前先验：根证书签发、地址是网关地址、对应本机隧道密钥。验证放在密钥就绪之后。
-	keyPath := filepath.Join(*dir, conf.FileTunnelKey)
+	keyPath := filepath.Join(g.dir, conf.FileTunnelKey)
 	_, keyErr := os.Stat(keyPath)
 	var secret []byte
 	var local bool
 	if errors.Is(keyErr, os.ErrNotExist) {
 		// 只有需要新建密钥时才要解锁秘密；缺少时在落任何文件之前就停。
-		if secret, local, err = cli.Unlock(*dir, *unlockFile, *unlockLocal); err != nil {
+		if g.unlockLocal {
+			if err := lockState(g.dir, true); err != nil {
+				return cli.ExitFailed, err
+			}
+		}
+		if secret, local, err = cli.Unlock(g.dir, g.unlockFile, g.unlockLocal); err != nil {
 			return cli.ExitUsage, err
 		}
 	}
 
-	if err := os.MkdirAll(*dir, 0o700); err != nil {
+	if err := lockState(g.dir, true); err != nil {
 		return cli.ExitFailed, err
 	}
-	if err := os.Chmod(*dir, 0o700); err != nil {
+	if err := os.Chmod(g.dir, 0o700); err != nil {
 		return cli.ExitFailed, err
 	}
 	if errors.Is(oldErr, os.ErrNotExist) {
@@ -246,7 +352,7 @@ func installGateway(args []string) (int, error) {
 			return cli.ExitFailed, err
 		}
 	}
-	_, pin, err := keystore.EnsureServerTLS(*dir, []string{u.Hostname()})
+	_, pin, err := keystore.EnsureServerTLS(g.dir, []string{u.Hostname()})
 	if err != nil {
 		return cli.ExitFailed, err
 	}
@@ -267,12 +373,12 @@ func installGateway(args []string) (int, error) {
 	if err != nil {
 		return cli.ExitFailed, err
 	}
-	if err := os.WriteFile(filepath.Join(*dir, conf.FileTunnelPub), []byte(hex.EncodeToString(tunnelPub)+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(g.dir, conf.FileTunnelPub), []byte(hex.EncodeToString(tunnelPub)+"\n"), 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
-	crtPath := filepath.Join(*dir, conf.FileTunnelCrt)
-	if *tunnelCert != "" {
-		pem, err := os.ReadFile(*tunnelCert)
+	crtPath := filepath.Join(g.dir, conf.FileTunnelCrt)
+	if g.tunnelCert != "" {
+		pem, err := os.ReadFile(g.tunnelCert)
 		if err != nil {
 			return cli.ExitFailed, err
 		}
@@ -287,17 +393,17 @@ func installGateway(args []string) (int, error) {
 	if pem, err := os.ReadFile(crtPath); err == nil {
 		haveCert = checkGatewayCert(trust, pem, tunnelPub) == nil
 	}
-	db, err := store.Open(ctx, filepath.Join(*dir, conf.FileDB), gwsync.Migrations)
+	db, err := store.Open(ctx, filepath.Join(g.dir, conf.FileDB), gwsync.Migrations)
 	if err != nil {
 		return cli.ExitFailed, err
 	}
-	webNotes, err := installWeb(ctx, *dir, cfg, db, secret, webOpts{set: set, listen: *webListen, url: *webURL, site: *siteName, admin: *adminEmail,
-		smtp: mail.Config{Addr: *smtpAddr, TLS: *smtpTLS, From: *smtpFrom, Username: *smtpUser, CAFile: *smtpCA}, pwFile: *smtpPwFile, recoveryOut: *recoveryOut, unlockFile: *unlockFile})
+	webNotes, err := installWeb(ctx, g.dir, cfg, db, secret, webOpts{set: set, listen: g.webListen, url: g.webURL, site: g.siteName, admin: g.adminEmail,
+		smtp: mail.Config{Addr: g.smtpAddr, TLS: g.smtpTLS, From: g.smtpFrom, Username: g.smtpUser, CAFile: g.smtpCA}, pwFile: g.smtpPwFile, recoveryOut: g.recoveryOut, unlockFile: g.unlockFile})
 	db.Close()
 	if err != nil {
 		return cli.ExitFailed, err
 	}
-	if err := conf.Save(*dir, cfg); err != nil {
+	if err := conf.Save(g.dir, cfg); err != nil {
 		return cli.ExitFailed, err
 	}
 	boot := core.Bootstrap{Trust: *trust, GatewayURL: cfg.PublicURL, GatewayPin: pin, GatewayTunnel: cfg.TunnelPublic}
@@ -305,7 +411,7 @@ func installGateway(args []string) (int, error) {
 		return cli.ExitFailed, err
 	}
 	data, _ := json.MarshalIndent(boot, "", "  ")
-	bootPath := filepath.Join(*dir, conf.FileBootstrap)
+	bootPath := filepath.Join(g.dir, conf.FileBootstrap)
 	if err := os.WriteFile(bootPath, data, 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
@@ -318,7 +424,7 @@ func installGateway(args []string) (int, error) {
 		fmt.Println("  隧道身份：已就绪")
 	} else {
 		fmt.Printf("  隧道身份：尚无证书。把 %s 交给管理端运行 qiao-admin gateway-cert，核对指纹 %s 后，用 --tunnel-cert 把证书装回来。\n",
-			filepath.Join(*dir, conf.FileTunnelPub), core.KeyFingerprint(tunnelPub))
+			filepath.Join(g.dir, conf.FileTunnelPub), core.KeyFingerprint(tunnelPub))
 	}
 	for _, n := range webNotes {
 		fmt.Println("  " + n)
@@ -349,36 +455,76 @@ func checkGatewayCert(trust *core.TrustBundle, pem, tunnelPub []byte) error {
 
 const defaultTunnelPort = 4242
 
+type clientFlags struct {
+	fs                                  *flag.FlagSet
+	dir, bootPath, trustFP, inviteFile  string
+	name, unlockFile, tun, ui, operator string
+	readGroup, opGroup, config          string
+	unlockLocal, abandon, rejoin        bool
+	invite                              string // 向导里隐藏输入的邀请码，只在内存里
+}
+
+func newClientFlags() *clientFlags {
+	c := &clientFlags{fs: flag.NewFlagSet(program+" client", flag.ExitOnError)}
+	fs := c.fs
+	fs.StringVar(&c.dir, "dir", cli.DefaultClientDir, "端点状态目录")
+	fs.StringVar(&c.bootPath, "bootstrap", "", "引导文件")
+	fs.StringVar(&c.trustFP, "trust-fingerprint", "", "经另一条途径拿到的信任根指纹")
+	fs.StringVar(&c.inviteFile, "invite-file", "", "存放邀请码的文件（仅属主可读）")
+	fs.StringVar(&c.name, "name", "", "设备名称，默认取主机名")
+	fs.StringVar(&c.unlockFile, "unlock-file", "", "解锁秘密文件（仅属主可读）")
+	fs.BoolVar(&c.unlockLocal, "unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
+	fs.StringVar(&c.tun, "tun", cli.DefaultTun, "隧道接口名")
+	fs.BoolVar(&c.abandon, "abandon", false, "放弃尚未完成的入网申请（保留本机密钥）")
+	fs.BoolVar(&c.rejoin, "rejoin", false, "换到同一网络的新信任世代后重新入网（--bootstrap 新引导文件 --trust-fingerprint 新指纹 --invite-file 新邀请）：旧状态归档，用全新的密钥按新设备入网；qiaod 须先停止")
+	fs.StringVar(&c.ui, "ui", desktopui.ModeAuto, "操作界面：auto（有 GTK 4 就装托盘）、cli（只用命令行）、tray（必须装托盘）")
+	fs.StringVar(&c.operator, "operator", "", "把这个本机账户加进操作组（托盘与 qiaoctl 的批准、拒绝、撤回）；组不存在时先建")
+	fs.StringVar(&c.readGroup, "read-group", ipc.DefaultReadGroup, "本机接口的读取组，须与 qiaod --read-group 一致")
+	fs.StringVar(&c.opGroup, "operator-group", ipc.DefaultOperatorGroup, "本机接口的操作组，须与 qiaod --operator-group 一致")
+	fs.StringVar(&c.config, "config", "", "参数文件（YAML 或 JSON）：每行“选项名: 值”，与命令行选项一一对应；与命令行同时给出且不同时报错")
+	return c
+}
+
 func installClient(args []string) (int, error) {
-	fs := flag.NewFlagSet(program+" client", flag.ExitOnError)
-	dir := fs.String("dir", cli.DefaultClientDir, "端点状态目录")
-	bootPath := fs.String("bootstrap", "", "引导文件")
-	trustFP := fs.String("trust-fingerprint", "", "经另一条途径拿到的信任根指纹")
-	inviteFile := fs.String("invite-file", "", "存放邀请码的文件（仅属主可读）")
-	name := fs.String("name", "", "设备名称，默认取主机名")
-	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（仅属主可读）")
-	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在状态目录内（保护弱）")
-	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
-	abandon := fs.Bool("abandon", false, "放弃尚未完成的入网申请（保留本机密钥）")
-	rejoin := fs.Bool("rejoin", false, "换到同一网络的新信任世代后重新入网（--bootstrap 新引导文件 --trust-fingerprint 新指纹 --invite-file 新邀请）：旧状态归档，用全新的密钥按新设备入网；qiaod 须先停止")
-	ui := fs.String("ui", desktopui.ModeAuto, "操作界面：auto（有 GTK 4 就装托盘）、cli（只用命令行）、tray（必须装托盘）")
-	operator := fs.String("operator", "", "把这个本机账户加进操作组（托盘与 qiaoctl 的批准、拒绝、撤回）；组不存在时先建")
-	readGroup := fs.String("read-group", ipc.DefaultReadGroup, "本机接口的读取组，须与 qiaod --read-group 一致")
-	opGroup := fs.String("operator-group", ipc.DefaultOperatorGroup, "本机接口的操作组，须与 qiaod --operator-group 一致")
-	fs.Parse(args)
+	c := newClientFlags()
+	c.fs.Parse(args)
+	if c.config != "" {
+		if err := applyConfig(c.fs, c.config); err != nil {
+			return cli.ExitUsage, err
+		}
+	}
+	var w *wizard
+	if onlyLocation(c.fs) && cli.IsTTY(os.Stdin) && cli.IsTTY(os.Stdout) {
+		w = newWizard(c.dir, "client")
+		if err := w.client(c); err != nil {
+			return wizardExit(err)
+		}
+	}
+	code, err := runClient(c)
+	if w != nil && err == nil && code == cli.ExitOK {
+		w.finish()
+	}
+	return code, err
+}
+
+// runClient 是三种方式共用的执行路径。
+func runClient(c *clientFlags) (int, error) {
 	ctx := context.Background()
-	switch *ui {
+	if err := lockState(c.dir, false); err != nil {
+		return cli.ExitFailed, err
+	}
+	switch c.ui {
 	case desktopui.ModeAuto, desktopui.ModeCLI, desktopui.ModeTray:
 	default:
-		return cli.ExitUsage, fmt.Errorf("--ui 须为 auto、cli 或 tray：%q", *ui)
+		return cli.ExitUsage, fmt.Errorf("--ui 须为 auto、cli 或 tray：%q", c.ui)
 	}
 
-	if *abandon {
-		return cli.ExitOK, endpoint.Abandon(*dir)
+	if c.abandon {
+		return cli.ExitOK, endpoint.Abandon(c.dir)
 	}
-	o := endpoint.Options{Dir: *dir, ExpectTrustFP: *trustFP, Name: *name, KDF: keystore.DefaultKDF, Now: time.Now}
-	if *bootPath != "" {
-		data, err := os.ReadFile(*bootPath)
+	o := endpoint.Options{Dir: c.dir, ExpectTrustFP: c.trustFP, Name: c.name, KDF: keystore.DefaultKDF, Now: time.Now}
+	if c.bootPath != "" {
+		data, err := os.ReadFile(c.bootPath)
 		if err != nil {
 			return cli.ExitFailed, err
 		}
@@ -390,44 +536,49 @@ func installClient(args []string) (int, error) {
 	boot := o.Bootstrap
 	if boot == nil {
 		var err error
-		if boot, err = endpoint.LoadBootstrap(*dir); err != nil {
+		if boot, err = endpoint.LoadBootstrap(c.dir); err != nil {
 			return cli.ExitUsage, errors.New("首次安装需要 --bootstrap、--trust-fingerprint 与 --invite-file")
 		}
 	}
-	if err := preflightOverlay(boot.Trust.Prefix(), *tun); err != nil {
+	if err := preflightOverlay(boot.Trust.Prefix(), c.tun); err != nil {
 		return cli.ExitConflict, err
 	}
-	if *inviteFile != "" {
-		inv, err := keystore.ReadSecretFile(*inviteFile)
+	if c.inviteFile != "" {
+		inv, err := keystore.ReadSecretFile(c.inviteFile)
 		if err != nil {
 			return cli.ExitFailed, fmt.Errorf("读取邀请码：%w", err)
 		}
 		o.Invite = strings.TrimSpace(string(inv))
+	} else if c.invite != "" {
+		o.Invite = c.invite
 	}
 	if o.Name == "" {
 		o.Name, _ = os.Hostname()
 	}
-	secret, local, err := cli.Unlock(*dir, *unlockFile, *unlockLocal)
+	if err := lockState(c.dir, true); err != nil {
+		return cli.ExitFailed, err
+	}
+	secret, local, err := cli.Unlock(c.dir, c.unlockFile, c.unlockLocal)
 	if err != nil {
 		return cli.ExitUsage, err
 	}
 	o.Secret = secret
-	if *rejoin {
-		arch, oldName, err := rejoinClient(*dir, o.Bootstrap, *trustFP)
+	if c.rejoin {
+		arch, oldName, err := rejoinClient(c.dir, o.Bootstrap, c.trustFP)
 		if err != nil {
 			return cli.ExitFailed, err
 		}
 		if arch != "" {
 			fmt.Printf("旧世代的状态（身份、密钥、授权、审计记录）已移到 %s；本机将用全新的密钥按新设备入网，原有授权不继承。\n", arch)
 		}
-		if *name == "" && oldName != "" {
+		if c.name == "" && oldName != "" {
 			o.Name = oldName
 		}
 	}
 
 	st, err := endpoint.Enroll(ctx, o)
 	if errors.Is(err, endpoint.ErrOtherNetwork) && o.Bootstrap != nil {
-		if cur, lerr := endpoint.LoadBootstrap(*dir); lerr == nil && cur.Trust.NetworkID == o.Bootstrap.Trust.NetworkID && o.Bootstrap.Trust.Generation > cur.Trust.Generation {
+		if cur, lerr := endpoint.LoadBootstrap(c.dir); lerr == nil && cur.Trust.NetworkID == o.Bootstrap.Trust.NetworkID && o.Bootstrap.Trust.Generation > cur.Trust.Generation {
 			return cli.ExitFailed, fmt.Errorf("引导文件是本网络的第 %d 世代（本机是第 %d 世代）：停止 qiaod 后加 --rejoin 重新入网", o.Bootstrap.Trust.Generation, cur.Trust.Generation)
 		}
 	}
@@ -438,20 +589,20 @@ func installClient(args []string) (int, error) {
 		fmt.Println("注意：解锁秘密存放在状态目录内，本机密钥的保护只相当于文件权限。")
 	}
 	// 账户组（ADR 0012）：默认安装位置总是建组；别的状态目录（测试、同机多实例）只在给了 --operator 时动系统账户库。
-	if *operator != "" || *dir == cli.DefaultClientDir {
-		if err := setupGroups(ctx, *readGroup, *opGroup, *operator); err != nil {
+	if c.operator != "" || c.dir == cli.DefaultClientDir {
+		if err := setupGroups(ctx, c.readGroup, c.opGroup, c.operator); err != nil {
 			return cli.ExitFailed, err
 		}
 	}
 	switch st.Phase {
 	case endpoint.PhaseEnrolled:
 		fmt.Printf("本机已入网（已注册待激活）。\n  名称：%s\n  组网地址：%s\n  设备编号：%s\n", st.Name, st.VirtualIP, st.DeviceID)
-		fmt.Printf("对本机的影响：qiaod 运行时新增隧道接口 %s 与一条 %s 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变。\n", *tun, boot.Trust.Overlay)
+		fmt.Printf("对本机的影响：qiaod 运行时新增隧道接口 %s 与一条 %s 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变。\n", c.tun, boot.Trust.Overlay)
 		// 界面只在默认安装位置处理：给了别的状态目录的是测试或同机多实例，不动系统目录。
-		if *dir != cli.DefaultClientDir {
+		if c.dir != cli.DefaultClientDir {
 			return cli.ExitOK, nil
 		}
-		return applyUI(*ui, "/", desktopui.DefaultPython)
+		return applyUI(c.ui, "/", desktopui.DefaultPython)
 	case endpoint.PhasePending:
 		fmt.Printf("入网申请已提交，等待签发端批准。\n  名称：%s\n  申请编号：%s\n  本机指纹：%s\n", st.Name, st.EnrollmentID, st.Fingerprint)
 		fmt.Println("请把上面的指纹经另一条途径（当面、电话）告诉管理员核对；批准后再次运行本命令即可完成。")

@@ -67,6 +67,22 @@ for n in a b; do
   step 操作 "$n：启动本机服务" start_qiaod $n
   step 投递 "$n：本机服务从网关取得签名状态" wait_proof $n || bad "$n 没取得状态证明"
 done
+# 向导路径（OPS-01、规格 L224）：C 用交互向导入网，伪终端代替真人作答。计的是程序与等待的耗时，真人读题、作答的时间未测。
+PATHNAME=wizard
+steps() { local f="$W/$1.script"; shift; : >"$f"; while [ $# -gt 0 ]; do printf '%s\t%s\n' "$1" "$2" >>"$f"; shift 2; done; }
+drive() { local n="$1"; shift; python3 "$LIB/ptydrive.py" "$W/$n.script" "$OUT/firstuse-wizard-$n.txt" -- "$@"; }
+step 预备 "c：管理员生成邀请" in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$W/c.invite" || bad "生成邀请"
+steps c1 "引导文件路径" "$W/g/bootstrap.json" "信任根指纹" "$FP" "邀请码文件" "" "邀请码（输入时不显示）" "$(cat "$W/c.invite")" "设备名称" "" \
+  "选择 [1]" "1" "解锁秘密文件路径" "$W/unlock" "选择 [1]" "" "加进操作组的本机账户" "" "确认执行" "yes"
+r=0; step 操作 "c：运行向导（只给 --dir）逐项回答、确认后提交入网申请" drive c1 ip netns exec "$C" "$BIN/qiao-install" client --dir "$W/c" || r=$?
+Q="$(cut -f2 "$W/c1.script" | grep -c .)"; D="$(cut -f2 "$W/c1.script" | grep -c '^$')"
+[ $r = 3 ] && grep -q "本机指纹" "$OUT/firstuse-wizard-c1.txt" && ok "c：向导提交申请（退出码 3）：共回答 $(( Q + D )) 次，其中 $D 次直接回车接受默认值" || bad "c 向导提交：$r $(tail -3 "$OUT/firstuse-wizard-c1.txt")"
+st="$(in_ns "$C" "$BIN/qiaoctl" status --dir "$W/c" --json || true)"
+step 审批 "c：管理员核对指纹并批准入网" "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$st" | jget enrollment_id)" --fingerprint "$(echo "$st" | jget fingerprint)" || bad "批准入网"
+steps c2 "从断点继续" "" "确认执行" "yes"
+r=0; step 操作 "c：再运行向导，回车续上、确认后领取身份" drive c2 ip netns exec "$C" "$BIN/qiao-install" client --dir "$W/c" || r=$?
+[ $r = 0 ] && grep -q "本机已入网" "$OUT/firstuse-wizard-c2.txt" && ok "c：批准后再运行向导，只需回车续上并确认一次，领取身份（退出码 0）" || bad "c 向导领取：$r $(tail -3 "$OUT/firstuse-wizard-c2.txt")"
+
 id -nG "$UA" | grep -qw "$OG" && [ "$(rc uctl "$UA" a in)" = 0 ] && ok "$UA 用 qiaoctl 查看本机两栏：可以（组成员关系当场生效，不用重新登录）" || bad "$UA 查看：$(cat "$W/last.out")"
 
 # 中央策略：只有 A→B tcp/22（管理员的预备工作）。B 上另有 80 端口的服务、A 上有 22 端口的服务，用来确认“仅允许”。
@@ -200,9 +216,9 @@ say "== 5 耗时（NFR-01 的四类；毫秒）"
 python3 - "$TIMING" >"$OUT/firstuse-timing.txt" <<'PY'
 import sys,collections
 rows=[l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()]
-names={"install":"安装注册（A、B 各一台）","policy":"中央策略","cli":"命令行：允许 A→B tcp/22，再找到并关闭","tray":"桌面：同上"}
+names={"install":"安装注册（A、B 各一台，参数方式）","wizard":"安装注册（C 一台，交互向导）","policy":"中央策略","cli":"命令行：允许 A→B tcp/22，再找到并关闭","tray":"桌面：同上"}
 cats=["预备","审批","投递","操作"]
-for p in ["install","policy","cli","tray"]:
+for p in ["install","wizard","policy","cli","tray"]:
     rs=[r for r in rows if r[0]==p]
     print("## "+names[p]); print()
     print("| 类别 | 步骤 | 毫秒 |"); print("|---|---|---|")
@@ -222,6 +238,7 @@ note "真人观察（误点、重试、能否说出客户端、IP 与服务、�
 
 say "== 6 秘密"
 grep -rqF -- "$(cat "$W/unlock")" "$OUT"/firstuse-* "$LOG" "$W"/*.qiaod.log 2>/dev/null && bad "证据或日志里有解锁秘密" || ok "证据与日志里没有解锁秘密"
+grep -rqF -- "$(cat "$W/c.invite")" "$OUT"/firstuse-* "$LOG" 2>/dev/null && bad "向导记录里有邀请码" || ok "向导的屏幕记录里没有隐藏输入的邀请码"
 
 say ""
 [ "$FAILS" = 0 ] && say "结果：全部通过" || say "结果：$FAILS 项未通过"

@@ -19,7 +19,7 @@ const (
 	ExitOK       = 0 // 成功；doctor 全部检查通过
 	ExitFailed   = 1 // 操作失败；doctor 有未通过的检查
 	ExitUsage    = 2 // 参数错误
-	ExitPending  = 3 // 入网申请已提交，等待签发端批准
+	ExitPending  = 3 // 等待管理端：入网申请已提交、待签发端批准，或网关待带回信任根
 	ExitConflict = 4 // 预检发现组网网段与本机已有网络重叠
 	// 本机接口（qiaoctl）：
 	ExitForbidden   = 5 // 当前 OS 账户没有这项权限
