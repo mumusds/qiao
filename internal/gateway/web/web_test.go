@@ -229,6 +229,17 @@ func TestLoginFlowAndCookies(t *testing.T) {
 	if sess == nil {
 		t.Fatal("没有会话 cookie")
 	}
+	// 登录记录带上角色（与其他操作记录一致）。
+	ops, _ := s.auth.Ops(context.Background(), 50)
+	found := false
+	for _, o := range ops {
+		if o.Action == "login" && o.Actor == "a@x.test" {
+			found = o.Role == string(auth.RoleAdmin)
+		}
+	}
+	if !found {
+		t.Errorf("登录记录没有角色: %+v", ops)
+	}
 	// 注销后同一个令牌立即失效。
 	old := sess.Value
 	if code, _, loc := u.post("/overview", "/v1/auth/logout", nil); code != 303 || loc != "/login" {
@@ -411,8 +422,14 @@ func TestTOTPEnrollAndTwoStepLogin(t *testing.T) {
 	if code, page, _ := n.get("/account"); code != 200 || !strings.Contains(page, "已开启") {
 		t.Errorf("两步之后: %d", code)
 	}
-	// 记录与日志里没有验证码、动态码、密钥。
+	// 两步登录的每一步都带角色（未知账号的失败记录没有可带的角色）。
 	ops, _ := s.auth.Ops(context.Background(), 200)
+	for _, o := range ops {
+		if strings.HasPrefix(o.Action, "login") && o.Actor == "a@x.test" && o.Role == "" {
+			t.Errorf("登录记录没有角色: %+v", o)
+		}
+	}
+	// 记录与日志里没有验证码、动态码、密钥。
 	dump := fmt.Sprintf("%+v", ops) + s.logs.String()
 	for _, sec := range []string{secret[1], good, s.box.code(t, "a@x.test")} {
 		if strings.Contains(dump, sec) {

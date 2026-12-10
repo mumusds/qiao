@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -26,6 +27,11 @@ type Backend interface {
 	Check(ctx context.Context, id string) (*Service, error)
 	// Denied 记下一次被拒的越权调用。
 	Denied(ctx context.Context, c Caller, action, object string)
+	// Audit 列出本机授权日志（CL-05、X04）。f.Peer 是调用者给的对端：设备编号、组网地址或名称。
+	// 它与 AuditExport 只在主循环里取本机身份，读库、验签在主循环之外做：队列大时不拖住别的操作。
+	Audit(ctx context.Context, f grants.AuditFilter) (*grants.AuditLog, error)
+	// AuditExport 先把还没封批的事件封批签名，再把导出文件逐批写到 w。还没写出任何内容时返回的错误照常回给调用者。
+	AuditExport(ctx context.Context, w io.Writer) error
 }
 
 const (
@@ -87,6 +93,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	mux.HandleFunc("GET /v1/connections", s.guard(RoleRead, "connections", s.links))
 	mux.HandleFunc("POST /v1/ops", s.guard(RoleOperate, "", s.ops))
 	mux.HandleFunc("POST /v1/check", s.guard(RoleOperate, "check", s.check))
+	mux.HandleFunc("GET /v1/audit", s.guard(RoleRead, "audit", s.audit))
+	// 导出会把还没封批的事件封批并用本机日志密钥签名：改动本机库，所以要操作权限。
+	mux.HandleFunc("POST /v1/audit/export", s.guard(RoleOperate, "audit.export", s.auditExport))
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -173,7 +182,7 @@ func (s *Server) deny(ctx context.Context, c Caller, action, object string) {
 
 func validKind(k string) bool {
 	switch k {
-	case OpRequest, OpDraft, OpSubmit, OpEdit, OpCancel, OpApprove, OpDeny, OpWithdraw, OpDelete:
+	case OpRequest, OpDraft, OpSubmit, OpEdit, OpCancel, OpApprove, OpDeny, OpWithdraw, OpShorten, OpDelete:
 		return true
 	}
 	return false
@@ -270,4 +279,74 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request, _ Caller) {
 		return
 	}
 	writeJSON(w, 200, res)
+}
+
+// audit：GET /v1/audit?since=&until=&peer=&kind=&limit=。时间是 Unix 秒。
+func (s *Server) audit(w http.ResponseWriter, r *http.Request, _ Caller) {
+	q := r.URL.Query()
+	var f grants.AuditFilter
+	var bad bool
+	num := func(k string) int64 {
+		v := q.Get(k)
+		if v == "" {
+			return 0
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			bad = true
+		}
+		return n
+	}
+	f.Since, f.Until, f.Limit = num("since"), num("until"), int(min(num("limit"), grants.MaxAuditList))
+	f.Peer, f.Kind = q.Get("peer"), q.Get("kind")
+	if bad || len(f.Peer) > 256 || !validAuditKind(f.Kind) {
+		writeErr(w, Errf(CodeBadRequest, "筛选条件不对：时间与条数须为非负整数，种类形如 grant.withdrawn 或 grant."))
+		return
+	}
+	res, err := s.Backend.Audit(r.Context(), f)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func validAuditKind(k string) bool {
+	if len(k) > 32 {
+		return false
+	}
+	for _, r := range k {
+		if !(r >= 'a' && r <= 'z' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// startWriter 在第一次写出时才发 200：导出在写出任何内容之前失败时，仍能回一个带原因的错误。
+type startWriter struct {
+	w       http.ResponseWriter
+	started bool
+}
+
+func (s *startWriter) Write(p []byte) (int, error) {
+	if !s.started {
+		s.started = true
+		s.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		s.w.Header().Set("Cache-Control", "no-store")
+		s.w.WriteHeader(200)
+	}
+	return s.w.Write(p)
+}
+
+// auditExport：POST /v1/audit/export。应答就是导出文件，可能很大，逐批写出。
+func (s *Server) auditExport(w http.ResponseWriter, r *http.Request, c Caller) {
+	rc := http.NewResponseController(w)
+	rc.SetWriteDeadline(time.Time{})
+	sw := &startWriter{w: w}
+	err := s.Backend.AuditExport(r.Context(), sw)
+	s.Log.Info("本机操作", "uid", c.UID, "kind", "audit.export", "ok", err == nil)
+	if err != nil && !sw.started {
+		writeErr(w, err)
+	}
 }

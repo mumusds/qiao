@@ -9,6 +9,9 @@
 #   2 批量续证：A、B 续上；已过期的 C 被拒（须重新注册）
 #   3 换证：两端领到新证书并换上，对端看到新的证书指纹；编号、地址、身份指纹不变；提醒消失
 #   4 连接不中断：A→B 的 SSH 长会话、B→A 的 TCP 长连接全程不断；重叠窗口结束、对端只认新证书后照常
+#   4a 身份不符提醒（OPS-04）：在 S 上用 A 续证前的证书与密钥起一个隧道节点连 B：B 拆除会话，记一条“身份不符”事件
+#     （同一设备同一原因只一条，不带底层地址与证书指纹）；A 以新证书连着、--alert-after（这里 10 秒）内
+#     不再出现不符才标记已恢复（冒用者在线时 A 会在两次冒用之间重新连上，不能因此记成新事件）
 #   5 被撤销的设备不能续证；撤销送达网关后，它的名字可以给新设备用（新编号、新地址）
 #   6 改名：各端显示新名；历史与网站操作记录里查得到旧名；待批准卡片重新展示，旧的 --expect 失效；
 #     不能改成别人在用的名字
@@ -47,7 +50,7 @@ say "== 0 搭建：建网、网关、设备（A、B 证书 6 分钟，C 2 分钟
 lab_setup
 APPROVE_ARGS=(--cert-lifetime 6m); enroll a; enroll b
 APPROVE_ARGS=(--cert-lifetime 2m); enroll c; TC=$(date +%s)
-QIAOD_ARGS=(--cert-overlap "${OVERLAP}s" --cert-warn-before 7m)
+QIAOD_ARGS=(--cert-overlap "${OVERLAP}s" --cert-warn-before 7m --alert-after 10s)
 start_qiaod a; start_qiaod b
 SIGNER_ARGS=(--interval 3s); start_signer
 web_setup
@@ -95,6 +98,7 @@ sleep 1
 [ "$(pump_conn)" = 1 ] && [ "$(pump_acked)" -gt 5 ] && ok "B→A 的 TCP 长连接在持续往返" || bad "TCP 长连接没有建立：$(cat "$W/pump.state" 2>/dev/null)"
 
 say "== 2 批量续证"
+cp -a "$W/a" "$W/a-old"   # 第 4a 步用：A 续证前的证书（隧道密钥续证后不变）
 while [ "$(date +%s)" -le $(( TC + 62 )) ]; do sleep 1; done   # C 的证书已过期
 R="$(rc "${ADM[@]}" renew "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --due 7m --cert-lifetime 30m --yes)"
 cp "$W/last.out" "$OUT/renew-due.txt"
@@ -135,6 +139,31 @@ out="$("${SSH[@]}" 'echo qiao-ssh-ok' 2>&1 || true)"
 [ "$out" = qiao-ssh-ok ] && ok "新建 SSH 连接成功" || bad "新建 SSH 失败：$out"
 kill $SSHLONG 2>/dev/null || true; pkill -f "ssh -i $W/ssh/id" 2>/dev/null || true
 cp "$W/a.qiaod.log" "$OUT/renew-qiaod-a.log"
+
+say "== 4a 旧证书冒用 A（OPS-04 身份不符提醒）"
+idev() { ctl b events --json | python3 -c 'import json,sys
+ev=[e for e in json.load(sys.stdin) if e["kind"]=="identity_mismatch"]
+print(len(ev), sum(1 for e in ev if not e.get("resolved")), ev[-1]["detail"] if ev else "")'; }
+[ "$(idev | cut -d' ' -f1)" = 0 ] && ok "续证与重叠窗口全程，B 没有记身份不符事件" || bad "续证期间出现身份不符事件：$(idev)"
+go build -o "$BIN/rogue" ./test/tools/rogue
+ip netns exec "$S" "$BIN/rogue" --dir "$W/a-old" --unlock-file "${UNLOCKOF[a]:-$W/unlock}" --listen "$(lab_ip s):4301" --tun rogue1 \
+  --peer "${VIP[b]}=$BIP:4242" >"$W/rogue.log" 2>&1 & ROGUE=$!; PIDS+=($ROGUE)
+for _ in $(seq 50); do in_ns "$S" ip link show rogue1 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
+for _ in $(seq 40); do in_ns "$S" ping -c 1 -W 1 -I rogue1 "${VIP[b]}" >/dev/null 2>&1 || true; [ "$(idev | cut -d' ' -f2)" != 0 ] && break; done
+read -r n open detail <<<"$(idev)"
+[ "$open" = 1 ] && [[ "$detail" == *"${VIP[a]}"*"不是登记的那张"* ]] && ok "S 上的节点出示 A 续证前的证书连 B：B 拆除会话，记一条身份不符事件（$detail）" || bad "身份不符事件：$(idev)；$(tail -3 "$W/rogue.log")"
+[[ "$detail" != *"$(lab_ip s)"* ]] && [[ "$detail" != *"${OLD_A:0:16}"* ]] && ok "事件里没有冒用者的底层地址与证书指纹" || bad "事件里有底层地址或指纹：$detail"
+for _ in $(seq 6); do in_ns "$S" ping -c 1 -W 1 -I rogue1 "${VIP[b]}" >/dev/null 2>&1 || true; done
+[ "$(idev | cut -d' ' -f1)" = 1 ] && ok "再试 6 次：同一设备、同一原因仍是一条" || bad "没有合并：$(idev)"
+ctl b events >"$OUT/renew-events-b.txt" 2>&1 || true
+grep -q "身份不符" "$OUT/renew-events-b.txt" && ok "qiaoctl events 显示“身份不符”（renew-events-b.txt）" || bad "qiaoctl events 没有显示身份不符"
+kill "$ROGUE" 2>/dev/null || true; wait "$ROGUE" 2>/dev/null || true
+T0=$(ms)
+for _ in $(seq 300); do [ "$(idev | cut -d' ' -f2)" = 0 ] && break; sleep 0.2; done
+RT=$(( ($(ms) - T0) / 1000 ))
+[ "$(idev | cut -d' ' -f2)" = 0 ] && [ "$(idev | cut -d' ' -f1)" = 1 ] && [ "$RT" -ge 8 ] && [ "$(peer b "${VIP[a]}" cert_fingerprint)" = "$NEW_A" ] && ok "冒用者停下后 A 以登记的新证书连着，${RT} 秒后事件标记为已恢复（--alert-after 10s 内不再出现不符），全程仍是一条" || bad "事件没有按时恢复（${RT} 秒）：$(idev)，B 看 A 的证书 $(peer b "${VIP[a]}" cert_fingerprint)"
+out="$("${SSH[@]}" 'echo qiao-ssh-ok' 2>&1 || true)"
+[ "$out" = qiao-ssh-ok ] && ok "之后 A→B 新建 SSH 连接成功" || bad "之后 SSH 失败：$out"
 
 say "== 5 撤销与名称回收"
 "${ADM[@]}" revoke "${AF[@]}" --device "${DEV[c]}" >/dev/null && ok "管理端撤销 C" || bad "撤销 C 失败"

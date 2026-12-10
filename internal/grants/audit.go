@@ -60,7 +60,9 @@ CREATE TABLE audit_batches (
 CREATE TABLE audit_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `}
 
-func init() { Migrations = append(Migrations, migrationAudit, migrationLinks, migrationNotice) }
+func init() {
+	Migrations = append(Migrations, migrationAudit, migrationLinks, migrationNotice, migrationNote)
+}
 
 // SetAuditLimit 设定审计队列的字节上限；0 表示不限。
 func (b *Book) SetAuditLimit(max int64) {
@@ -324,6 +326,8 @@ type AuditStatus struct {
 	Full     bool  `json:"full"`      // 已满：新建申请与批准被拒绝
 	// Backlog：中央积压——控制面在线，但连续几轮上传都没被网关收下（规格 L322）。由 qiaod 填写。
 	Backlog bool `json:"backlog,omitempty"`
+	// Rejected：网关最近一次拒收本机批次的原因（“第 n 批：原因”）；之后有批次被收下即清空。由 qiaod 填写。
+	Rejected string `json:"rejected,omitempty"`
 }
 
 func (b *Book) AuditStatus(ctx context.Context) (st AuditStatus, err error) {

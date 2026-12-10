@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/mumusds/qiao/internal/grants"
@@ -118,4 +119,59 @@ func (c *Client) Check(ctx context.Context, id string) (*Service, error) {
 		return nil, err
 	}
 	return &res, nil
+}
+
+// Audit 列出本机授权日志。
+func (c *Client) Audit(ctx context.Context, f grants.AuditFilter) (*grants.AuditLog, error) {
+	q := url.Values{}
+	for k, v := range map[string]int64{"since": f.Since, "until": f.Until, "limit": int64(f.Limit)} {
+		if v != 0 {
+			q.Set(k, strconv.FormatInt(v, 10))
+		}
+	}
+	if f.Peer != "" {
+		q.Set("peer", f.Peer)
+	}
+	if f.Kind != "" {
+		q.Set("kind", f.Kind)
+	}
+	var res grants.AuditLog
+	if err := c.call(ctx, "GET", "/v1/audit?"+q.Encode(), nil, &res, 30*time.Second); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// MaxAuditExport 是客户端接收导出文件的上限：本机审计队列默认上限的四倍（批次在 JSON 里按 base64 写）。
+const MaxAuditExport = 4 * grants.DefaultAuditMaxBytes
+
+// AuditExport 让本机服务封批并导出，把导出文件原样写到 w。
+func (c *Client) AuditExport(ctx context.Context, w io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://qiaod/v1/audit/export", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return Errf(CodeUnavailable, "连不上本机服务 qiaod（%s）：服务没有运行时，本机不放行任何访问", c.Socket)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		var e Error
+		if json.Unmarshal(data, &e) != nil || e.Code == "" {
+			return Errf(CodeFailed, "本机服务返回 %d", resp.StatusCode)
+		}
+		return &e
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, MaxAuditExport+1))
+	if err != nil {
+		return Errf(CodeFailed, "导出中途断开：%v", err)
+	}
+	if n > MaxAuditExport {
+		return Errf(CodeFailed, "导出文件超过 %d 字节，已停止接收", int64(MaxAuditExport))
+	}
+	return nil
 }

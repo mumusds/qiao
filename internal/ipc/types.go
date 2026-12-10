@@ -189,6 +189,7 @@ const (
 	OpApprove  = "approve"  // 入口：批准
 	OpDeny     = "deny"     // 入口：拒绝待处理的申请
 	OpWithdraw = "withdraw" // 入口：立即阻断已批准的访问
+	OpShorten  = "shorten"  // 入口：把已批准的截止提前到从现在起 seconds 之后（只能缩短）
 	OpDelete   = "delete"   // 从列表删除已结束的行
 )
 
@@ -201,7 +202,10 @@ type Op struct {
 	Proto     string `json:"proto,omitempty"`
 	Port      int    `json:"port,omitempty"`
 	Seconds   uint64 `json:"seconds"`
-	// 批准必须带：操作者所见申请的修订号与摘要。拒绝与撤回可以不带（收紧不应被拦住）；带了就必须相符。
+	// Note 是申请说明（request、draft、edit；UX-02），至多 200 个字符，qiaod 按显示名的字符规则规范化。
+	// edit 时不给表示不改，给空串表示删除说明。
+	Note *string `json:"note,omitempty"`
+	// 批准必须带：操作者所见申请的修订号与摘要。拒绝、撤回与缩短可以不带（收紧不应被拦住）；带了就必须相符。
 	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 	ExpectDigest   string `json:"expect_digest,omitempty"`
 }
@@ -244,7 +248,8 @@ func AsError(err error) *Error {
 		return e
 	case errors.Is(err, grants.ErrNotFound):
 		return &Error{CodeNotFound, err.Error()}
-	case errors.Is(err, grants.ErrBadRequest), errors.Is(err, grants.ErrDuration), errors.Is(err, grants.ErrNoPeer), errors.Is(err, grants.ErrNoRule):
+	case errors.Is(err, grants.ErrBadRequest), errors.Is(err, grants.ErrDuration), errors.Is(err, grants.ErrNoPeer), errors.Is(err, grants.ErrNoRule),
+		errors.Is(err, grants.ErrNotShorter):
 		return &Error{CodeBadRequest, err.Error()}
 	case errors.Is(err, grants.ErrState), errors.Is(err, grants.ErrStale), errors.Is(err, grants.ErrMismatch),
 		errors.Is(err, grants.ErrDuplicate), errors.Is(err, grants.ErrTooManyPending), // 状态不允许：已有有效授权、待处理已到上限（UX-03）

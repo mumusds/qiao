@@ -2509,3 +2509,22 @@ func TestPendingLimit(t *testing.T) {
 		t.Fatalf("重新签发 %d 条，预期 4", n)
 	}
 }
+
+// 待批申请的期限可配置（qiaod --request-ttl）：只影响之后签发的申请；目的端按申请里的截止判断。
+func TestPendingTTLConfigurable(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	a.book.SetPendingTTL(2 * time.Hour)
+	id := l.request(a, b, "tcp", 22, h8)
+	if ra := a.out(id); ra.Expires != l.clk.Now().Add(2*time.Hour).Unix() || b.in(id).Expires != ra.Expires {
+		t.Fatalf("待处理截止 A=%d B=%d", ra.Expires, b.in(id).Expires)
+	}
+	l.clk.Advance(2 * time.Hour)
+	noErr(t, b.book.Sweep(bg))
+	wantErr(t, b.book.Approve(bg, b.w, id, h1), ErrState, "过了配置的期限后批准")
+	a.book.SetPendingTTL(0) // 0 取默认值
+	id2 := l.request(a, b, "tcp", 22, h8)
+	if a.out(id2).Expires != l.clk.Now().Add(DefaultPendingTTL).Unix() {
+		t.Fatal("0 没有取默认值")
+	}
+}

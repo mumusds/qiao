@@ -88,6 +88,8 @@ class Column:
 
     def __init__(self, title, subtitle, key, on_action):
         self.key, self.filter, self.query = key, "all", ""
+        self.located = None  # 定位到的那条（UX-03 重复申请时“直接定位原行”），高亮几秒
+        self._located_token = 0
         self._on_action = on_action
         self._rows, self._can_operate, self._has_peers = [], False, False
         self.widget = box(True, 0, 0, "panel")
@@ -134,6 +136,27 @@ class Column:
         self.query = text
         self._render()
 
+    def locate(self, request_id):
+        """切到“全部”，高亮那一行并把焦点移过去（列表随之滚到它）。8 秒后取消高亮。"""
+        self.located = request_id
+        self._located_token += 1
+        token = self._located_token
+        if self.filter != "all":
+            self._buttons["all"].set_active(True)
+        else:
+            self._render()
+        row = self._list.get_first_child()
+        while row is not None and not row.has_css_class("located"):
+            row = row.get_next_sibling()
+        if row is not None:
+            row.grab_focus()
+
+        def clear():
+            if token == self._located_token:
+                self.located = None
+                self._render()
+        GLib.timeout_add(8000, lambda: (clear(), False)[1])
+
     def _render(self):
         c = model.counts(self._rows)
         for fkey, text in model.FILTERS:
@@ -146,6 +169,8 @@ class Column:
             return
         for r in shown:
             self._list.append(self._row(r))
+            if self.located and r.get("request_id") == self.located:
+                self._list.get_last_child().add_css_class("located")
 
     def _row(self, r):
         v = model.row_view(r)
@@ -292,6 +317,14 @@ class MainWindow(Gtk.ApplicationWindow):
         for col in (self.out, self.inn):
             col.set_query(entry.get_text())
         self._render_devices()
+
+    def locate(self, column, request_id):
+        """定位到一行：切到授权页、清掉会挡住它的搜索词，再交给那一栏高亮。"""
+        self.show_view("grants")
+        if self._search.get_text():
+            self._search.set_text("")
+            self._searched(self._search)
+        (self.inn if column == "inbound" else self.out).locate(request_id)
 
     def show_filter(self, column, flt):
         self.show_view("grants")
@@ -496,6 +529,63 @@ class ConfirmWindow(Gtk.Window):
         on_key(self, lambda keyval, _ctrl: keyval == Gdk.KEY_Escape and (self.close() or True))
 
 
+class ShortenWindow(Gtk.Window):
+    """缩短一条已允许的入站访问（UX-07）。只列比现在的截止更早的选项；默认焦点在“取消”，Esc 关闭。"""
+
+    def __init__(self, parent, row, on_pick):
+        v = model.shorten_view(row)
+        super().__init__(title="缩短访问时长", transient_for=parent, modal=True)
+        self.add_css_class("qiao")
+        self.set_default_size(420, -1)
+        self.set_resizable(False)
+        self._key = v["default"]
+        root = box(True, 12, 20)
+        root.append(label(v["headline"], "big"))
+        root.append(label(v["current"], "small", "dim"))
+        opts = box(False, 6, 0)
+        group = None
+        for key, _sec, text in model.DURATIONS[:-1]:
+            b = Gtk.ToggleButton(label=text)
+            b.add_css_class("flat")
+            if group is None:
+                group = b
+            else:
+                b.set_group(group)
+            if key not in v["keys"]:
+                b.set_sensitive(False)
+                b.set_tooltip_text("不比现在的截止更早")
+            b.set_active(key == self._key)
+            b.connect("toggled", self._picked, key)
+            opts.append(b)
+        root.append(opts)
+        self._until = label("", "small")
+        root.append(self._until)
+        root.append(label(v["note"], "small", "dim", wrap=True))
+        acts = box(False, 8, 0)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        acts.append(spacer)
+        cancel = button("取消", self.close)
+        acts.append(cancel)
+        self._go = button("", lambda: (self.close(), on_pick(self._key)), "danger")
+        acts.append(self._go)
+        root.append(acts)
+        self.set_child(root)
+        self.set_focus(cancel)
+        on_key(self, lambda keyval, _ctrl: keyval == Gdk.KEY_Escape and (self.close() or True))
+        self._refresh()
+
+    def _picked(self, b, key):
+        if b.get_active():
+            self._key = key
+            self._refresh()
+
+    def _refresh(self):
+        text = dict((k, t) for k, _s, t in model.DURATIONS).get(self._key, "")
+        self._go.set_label("缩短为 " + text)
+        self._until.set_label(model.shorten_until(self._key))
+
+
 class CardWindow(Gtk.Window):
     """批准卡片（UX-02）。批准针对的是打开卡片时那一份申请：修订号与摘要随操作一起送出。"""
 
@@ -530,6 +620,12 @@ class CardWindow(Gtk.Window):
         hint.append(label(c["hint"], "small", "dim", wrap=True))
         hint.append(label("对端签名", "src"))
         root.append(hint)
+        if c.get("note"):
+            # 申请说明（UX-02）：对方写的一句话，只供参考；核对以名称、地址与指纹为准。
+            blk = box(True, 4, 0, "block")
+            blk.append(label(c["note_source"], "dim", "small"))
+            blk.append(label(c["note"], wrap=True, selectable=True))
+            root.append(blk)
         if c.get("warning"):
             root.append(label(c["warning"], "small", "warn", wrap=True))
         state = "%s · %s" % (c["stage"], c["effective"])
@@ -652,6 +748,12 @@ class RequestWindow(Gtk.Window):
         self._dur.set_selected([k for k, _s, _t in model.DURATIONS].index(model.DEFAULT_REQUEST))
         root.append(self._dur)
         root.append(label("永久指直到任一方撤回；中央策略有上限时以上限为准。", "small", "dim", wrap=True))
+        root.append(label("说明（可选）", "small", "dim"))
+        self._note = Gtk.Entry()
+        self._note.set_placeholder_text("写给对方的一句话，例如用途")
+        self._note.set_max_length(model.NOTE_MAX)
+        self._note.connect("activate", lambda *_: self._submit(False))
+        root.append(self._note)
         self._err = label("", "small", "bad", wrap=True)
         root.append(self._err)
         acts = box(False, 8, 0)
@@ -688,7 +790,7 @@ class RequestWindow(Gtk.Window):
         try:
             op = model.request_op(self._peers[i]["device_id"] if i < len(self._peers) else "", ["tcp", "udp"][self._proto.get_selected()],
                                   self._port.get_text().strip(), model.DURATIONS[self._dur.get_selected()][0], draft,
-                                  all_ports=self._all.get_active())
+                                  all_ports=self._all.get_active(), note=self._note.get_text())
         except ValueError as e:
             self._err.set_label(str(e))
             return

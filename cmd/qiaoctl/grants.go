@@ -162,6 +162,9 @@ func card(st *ipc.Status, r *ipc.Row) {
 	if r.Proto == core.ProtoAny && r.Direction == "in" {
 		fmt.Println("  " + allPortsWarning)
 	}
+	if r.Note != "" {
+		fmt.Printf("  申请说明　　%s（%s）\n", r.Note, noteSource(r))
+	}
 	fmt.Printf("  申请编号　　%s　修订 %d\n", r.RequestID, r.Revision)
 	if r.Digest != "" {
 		fmt.Printf("  申请摘要　　%s\n", r.Digest)
@@ -392,7 +395,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 	proto := fs.String("proto", "tcp", "tcp 或 udp")
 	portArg := fs.String("port", "", "端口；\"*\" 表示全部端口")
 	nonInteractive := fs.Bool("non-interactive", false, "不提问；批准须同时给 --expect")
-	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile *string
+	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile, note *string
 	var limit *int
 	var draft, yes, del, follow *bool
 	switch cmd {
@@ -403,6 +406,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		edit = fs.String("edit", "", "修改这条申请（已发出的会作为新修订重新提交，原批准作废）")
 		cancel = fs.String("cancel", "", "取消这条申请")
 		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
+		note = fs.String("note", "", "申请说明：写给对方的一句话，至多 200 个字符（可选；--edit 时给空串表示删除）")
 	case "inbox", "in":
 		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
 	case "approve":
@@ -412,6 +416,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 	case "deny", "withdraw":
 		expect = fs.String("expect", "", "所见申请的“修订号:摘要”（可选；给了就必须相符）")
 		del = fs.Bool("delete", false, "同时从列表里删除")
+	case "shorten":
+		expect = fs.String("expect", "", "所见申请的“修订号:摘要”（可选；给了就必须相符）")
 	case "delete":
 		direction = fs.String("direction", "", "in 或 out")
 	case "simulate":
@@ -484,7 +490,13 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			if err := scopeArgs(); err != nil {
 				return err
 			}
-			return do(ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: wantProto, Port: wantPort, Seconds: seconds})
+			op := ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: wantProto, Port: wantPort, Seconds: seconds}
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "note" {
+					op.Note = note // 给了才改；没给保留原来的说明
+				}
+			})
+			return do(op)
 		case *to != "":
 			if err := scopeArgs(); err != nil {
 				return err
@@ -493,7 +505,11 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			if *draft {
 				kind = ipc.OpDraft
 			}
-			return do(ipc.Op{Kind: kind, Peer: *to, Proto: wantProto, Port: wantPort, Seconds: seconds})
+			op := ipc.Op{Kind: kind, Peer: *to, Proto: wantProto, Port: wantPort, Seconds: seconds}
+			if *note != "" {
+				op.Note = note
+			}
+			return do(op)
 		}
 		st, err := c.Status(ctx)
 		if err != nil {
@@ -610,11 +626,17 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			}
 		}
 		return do(ipc.Op{Kind: ipc.OpApprove, ID: *id, Seconds: seconds, ExpectRevision: r.Revision, ExpectDigest: r.Digest})
-	case "deny", "withdraw":
+	case "deny", "withdraw", "shorten":
 		if err := need(); err != nil {
 			return err
 		}
 		op := ipc.Op{Kind: cmd, ID: *id}
+		if cmd == "shorten" {
+			if *dur == "" || seconds == 0 {
+				return usageErr("缩短须给 --for 1h、8h 或 24h：从现在起再放行多久（只能比现在的截止更早）")
+			}
+			op.Seconds = seconds
+		}
 		if *expect != "" {
 			st, err := c.Status(ctx)
 			if err != nil {
@@ -630,7 +652,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			op.ExpectRevision, op.ExpectDigest = r.Revision, r.Digest
 		}
 		res, err := c.Do(ctx, op)
-		if err == nil && *del {
+		if err == nil && del != nil && *del {
 			_, err = c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: "in"})
 		}
 		if err := done(res, err); err != nil {

@@ -35,7 +35,13 @@ type AccessRequest struct {
 	IssuedAt        int64  `cbor:"12,keyasint"`
 	ExpiresAt       int64  `cbor:"13,keyasint"` // 待处理截止；过期后不得再批准
 	Cancelled       bool   `cbor:"14,keyasint"` // 源端取消
+	// Note 是申请说明（UX-02）：来源端操作者写给目的端的一句话，已按 identity.NormalizeNote 规范化，
+	// 至多 200 个字符。只给人看，不参与任何判定。没有时省略：编码与没有这个字段的旧对象逐字节相同。
+	Note string `cbor:"15,keyasint,omitempty"`
 }
+
+// MaxNoteRunes 是申请说明的字符上限（与 identity.NoteMaxRunes 相同；字符规则在 identity 里核对）。
+const MaxNoteRunes = 200
 
 func (AccessRequest) MsgType() MsgType  { return MsgAccessRequest }
 func (r AccessRequest) Network() string { return r.NetworkID }
@@ -124,7 +130,7 @@ func validProtoPort(proto string, port uint16) bool { return ValidGrantScope(pro
 func (r *AccessRequest) Validate() error {
 	if r.RequestID == "" || len(r.RequestID) > 64 || r.Revision == 0 || r.SrcDeviceID == "" || r.DstDeviceID == "" ||
 		r.SrcDeviceID == r.DstDeviceID || !validProtoPort(r.Proto, r.Port) || r.RuleID == "" || r.GrantGeneration == 0 ||
-		r.IssuedAt <= 0 || r.ExpiresAt <= r.IssuedAt {
+		r.IssuedAt <= 0 || r.ExpiresAt <= r.IssuedAt || !utf8.ValidString(r.Note) || utf8.RuneCountInString(r.Note) > MaxNoteRunes {
 		return ErrBadGrantObject
 	}
 	return nil

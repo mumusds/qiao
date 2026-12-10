@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
+	"github.com/mumusds/qiao/internal/tunnel"
 )
 
 func TestBackoff(t *testing.T) {
@@ -97,9 +102,94 @@ func TestHealthStorageAndBacklog(t *testing.T) {
 			st.LastSyncOK = 0
 		}
 		d.health(&st, now, true)
-		if st.Storage != c.storage || st.Control != c.ctl || st.Signer != c.signer || st.Audit.Backlog != c.backlog {
+		if st.Storage != c.storage || st.Control != c.ctl || st.Signer != c.signer || d.auditBacklog() != c.backlog {
 			t.Errorf("%s：storage %q control %s signer %s backlog %v；应为 %q %s %s %v", c.name,
-				st.Storage, st.Control, st.Signer, st.Audit.Backlog, c.storage, c.ctl, c.signer, c.backlog)
+				st.Storage, st.Control, st.Signer, d.auditBacklog(), c.storage, c.ctl, c.signer, c.backlog)
 		}
+	}
+}
+
+// 身份不符提醒（OPS-04）：会话证书不符时按设备与原因记下；拆除后到重新连上之间不算恢复；
+// 以登记的证书连上、且 --alert-after 内没有再出现不符，才清掉这台设备的全部原因。
+func TestNoteIdentity(t *testing.T) {
+	d := &daemon{idBad: map[string]time.Time{}, o: options{alertAfter: time.Minute}}
+	t0 := time.Unix(1_800_000_000, 0)
+	un, nc := identityKey("dev-b", tunnel.MismatchUnregistered), identityKey("dev-b", tunnel.MismatchNonconforming)
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathNone, Mismatch: tunnel.MismatchUnregistered}, t0)
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathNone, Mismatch: tunnel.MismatchNonconforming}, t0)
+	d.noteIdentity("dev-c", tunnel.PathInfo{State: tunnel.PathDirect, CertOK: true}, t0)
+	if _, ok := d.idBad[un]; !ok || len(d.idBad) != 2 {
+		t.Fatalf("不符没有按设备与原因记下: %v", d.idBad)
+	}
+	if _, ok := d.idBad[nc]; !ok {
+		t.Fatalf("不符没有按设备与原因记下: %v", d.idBad)
+	}
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathNone, CertOK: true}, t0.Add(2*time.Minute))
+	if len(d.idBad) != 2 {
+		t.Fatalf("会话拆除后、还没重新连上就算恢复了: %v", d.idBad)
+	}
+	// 真设备在两次冒用之间连上：不算恢复，后一次冒用仍是同一件事。
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathDirect, CertOK: true}, t0.Add(5*time.Second))
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathNone, Mismatch: tunnel.MismatchUnregistered}, t0.Add(6*time.Second))
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathRelay, CertOK: true}, t0.Add(61*time.Second))
+	if len(d.idBad) != 1 {
+		t.Fatalf("应只清掉一分钟内没再出现的原因: %v", d.idBad)
+	}
+	d.noteIdentity("dev-b", tunnel.PathInfo{State: tunnel.PathRelay, CertOK: true}, t0.Add(66*time.Second))
+	if len(d.idBad) != 0 {
+		t.Fatalf("以登记的证书连着、一分钟内没有再出现不符后没有清掉: %v", d.idBad)
+	}
+	if s := identityText("10.77.0.3", tunnel.MismatchUnregistered); !strings.Contains(s, "10.77.0.3") || !strings.Contains(s, "不是登记的那张") {
+		t.Fatalf("说明: %q", s)
+	}
+}
+
+// TestRejectText：网关拒收的原因来自网关，显示前只留可打印字符（去掉控制符与双向控制符）并限长。
+func TestRejectText(t *testing.T) {
+	if got := rejectText(3, "签发时间在将来（请检查设备时钟）"); got != "第 3 批：签发时间在将来（请检查设备时钟）" {
+		t.Fatalf("%q", got)
+	}
+	if got := rejectText(1, "a\x1b[2J‮b\nc"); strings.ContainsAny(got, "\x1b‮\n") || !strings.HasSuffix(got, "a[2Jbc") {
+		t.Fatalf("控制符：%q", got)
+	}
+	if got := rejectText(1, strings.Repeat("长", 500)); !strings.HasSuffix(got, "…") || len([]rune(got)) > 100 {
+		t.Fatalf("限长：%d", len([]rune(got)))
+	}
+	if got := rejectText(2, "\x00\x01"); got != "第 2 批：没有给出原因" {
+		t.Fatalf("%q", got)
+	}
+	d := &daemon{}
+	if d.auditReject() != "" {
+		t.Fatal("初始应为空")
+	}
+	why := rejectText(5, "签名不符")
+	d.auditRejected.Store(&why)
+	if d.auditReject() != "第 5 批：签名不符" {
+		t.Fatal(d.auditReject())
+	}
+}
+
+// 状态里的审计一项（AUD-04、X04）：库里的队列情况与本进程观察到的中央积压、网关拒收合在一起给出。
+// 曾经是先填积压与拒收、再用库里读出的值整个覆盖，两项从没到过状态（M2 收口第二批实验网发现）。
+func TestAuditState(t *testing.T) {
+	ctx := context.Background()
+	book, err := grants.Open(ctx, filepath.Join(t.TempDir(), "grants.db"), nil, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	d := &daemon{book: book}
+	a, err := d.auditState(ctx)
+	if err != nil || a.Backlog || a.Rejected != "" {
+		t.Fatalf("初始 %+v %v", a, err)
+	}
+	d.auditFails.Store(controlOfflineAfter)
+	why := rejectText(4, "同一序号已有内容不同的批次")
+	d.auditRejected.Store(&why)
+	if a, err = d.auditState(ctx); err != nil || !a.Backlog || a.Rejected != "第 4 批：同一序号已有内容不同的批次" {
+		t.Fatalf("积压与拒收没有进状态：%+v %v", a, err)
+	}
+	if got, _ := ipc.AuditText(&ipc.Status{Audit: a}); !strings.Contains(got, "第 4 批") {
+		t.Fatalf("显示文字 %q", got)
 	}
 }

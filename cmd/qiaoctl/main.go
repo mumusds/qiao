@@ -35,6 +35,7 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
   show     显示一条申请的卡片（双方名称、地址、完整指纹、方向、端口、时长、修订与摘要）：--id 编号
   request  申请访问另一台设备的端口
              --to 设备编号、组网地址或名称 --port 端口 [--proto tcp|udp] [--for 1h|8h|24h|permanent] [--draft]
+             [--note 说明] 写给对方的一句话（至多 200 个字符），显示在对方的批准卡片上
              --port "*" 申请对方的全部 TCP 与 UDP 端口（须加引号；中央规则可以不允许）
              --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消
   approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]
@@ -42,6 +43,8 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
              --from-file 文件 从权限受限的文件导入事先批准的精确范围
   deny     拒绝一条待处理的入站申请：--id 编号 [--delete]
   withdraw 立即阻断一条已批准的入站访问：--id 编号 [--delete]（新旧连接立即停止，不依赖网关或对端）
+  shorten  缩短一条已批准的入站访问：--id 编号 --for 1h|8h|24h（从现在起再放行多久；只能比现在的截止更早，
+             到点新旧连接一起停止；要延长须由对方重新申请）
   delete   从列表删除一条已结束的记录：--id 编号 --direction in|out
   check    对一条已允许的出口做连接检查（区分服务未监听、无响应、路径不通）：--id 编号
   events   本机事件（新申请、异常、越权尝试）：[--follow]
@@ -49,6 +52,12 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
   rules    显示与本机有关的规则、此刻是否放行及理由
   simulate 判定一次访问此刻能否通过：--direction out|in --peer 对端 --port 端口|"*" [--proto tcp|udp]
   doctor   自检：入网、密钥文件权限、隧道接口、出站保护、路由、网段冲突、网关可达、对外暴露
+  audit    本机授权日志（申请、批准、拒绝、撤回、到期；含已签名上传的）：
+             [--since 时间] [--until 时间] [--peer 对端] [--kind 种类] [--limit 条数]
+             时间可写 2026-12-10、"2026-12-10 15:04" 或多久以前（30m、2h、7d）；种类如 grant.withdrawn，或 grant. 表示一类
+           audit export --out 文件   签名导出（只含签名原文与公开材料）；连接日志不导出
+           audit verify 文件 --trust-fingerprint 指纹（或 --bootstrap 引导文件）   离线验证导出文件，不需要本机服务
+  diag     诊断包：先预览，抹去并扫描秘密，确认后写到你给的目录：[--out 目录] [--yes] [--log 日志文件] [--lines 行数]
   export-state 导出本机持有的签名状态，供签发端从备份恢复后核对：--out 文件（只含签名对象，不含密钥）
 
 授权相关命令经本机服务 qiaod 的受限接口执行：查看需属于 qiao 组，操作需属于 qiao-operator 组或为 root。
@@ -203,8 +212,16 @@ func main() {
 		if st.PendingIn > 0 {
 			fmt.Printf("有 %d 条访问申请待本机处理（qiaoctl in --filter pending）\n", st.PendingIn)
 		}
-	case "request", "out", "inbox", "in", "show", "approve", "deny", "withdraw", "delete", "check", "events", "connections", "rules", "simulate":
+	case "request", "out", "inbox", "in", "show", "approve", "deny", "withdraw", "shorten", "delete", "check", "events", "connections", "rules", "simulate":
 		if err := grantCmd(cmd, fs, client, asJSON); err != nil {
+			cli.Die(program, exitFor(err), err)
+		}
+	case "audit":
+		if err := auditCmd(fs, client, asJSON); err != nil {
+			cli.Die(program, exitFor(err), err)
+		}
+	case "diag":
+		if err := diagCmd(fs, dir, socket, tun, client); err != nil {
 			cli.Die(program, exitFor(err), err)
 		}
 	case "export-state":

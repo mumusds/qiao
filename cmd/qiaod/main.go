@@ -49,6 +49,7 @@ type options struct {
 	checkEvery, alertAfter       time.Duration
 	auditMax                     int64
 	maxPending                   int
+	requestTTL                   time.Duration
 	auditKeep                    time.Duration
 	linksMax                     int
 	staleAfter                   time.Duration
@@ -79,7 +80,8 @@ func main() {
 	fs.DurationVar(&o.checkEvery, "check-interval", 10*time.Second, "同一条授权两次连接检查的最小间隔（UX-04：限频）")
 	fs.StringVar(&o.drillFailFile, "drill-fail-file", "", "演练用：该文件存在期间把规则下发当作失败处理——本机全部阻断，并向网关签名上报“未应用”（X03）。只会收紧，不会放行")
 	fs.DurationVar(&o.staleAfter, "stale-after", 0, "对端最近一次同步早于这么久即显示“状态陈旧”；0 取同步间隔的 3 倍（presence.stale_after）")
-	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件（OPS-04）")
+	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件；身份不符要在这段时间内不再出现才记为已恢复（OPS-04）")
+	fs.DurationVar(&o.requestTTL, "request-ttl", grants.DefaultPendingTTL, "本机发出的申请等待批准的期限，过了对方就不能再批准（UX-06；范围 1h～168h）")
 	fs.IntVar(&o.maxPending, "max-pending-per-peer", grants.DefaultMaxPendingPerPeer, "同一对端之间待处理申请的条数上限：本机发出的超出时不提交，对方发来的超出时先不收、对方稍后重送（UX-03）。0 = 不限")
 	fs.Int64Var(&o.auditMax, "audit-max-bytes", grants.DefaultAuditMaxBytes, "本机审计队列的字节上限；满了以后在日志传到网关之前拒绝新建申请与批准，已生效的授权、拒绝与撤回不受影响（AUD-04）。0 = 不限")
 	fs.DurationVar(&o.auditKeep, "audit-keep", grants.DefaultAuditKeep, "网关已确认的审计批次在本机再保留多久（AUD-04）")
@@ -99,6 +101,9 @@ func main() {
 	}
 	if o.probeEvery < time.Second || o.retryMax < time.Second || o.promoteCool < time.Second || o.promoteMax < time.Second {
 		cli.Die(program, cli.ExitUsage, errors.New("--probe-interval、--retry-interval-max、--promote-cooldown、--promote-interval-max 都不能少于 1 秒"))
+	}
+	if o.requestTTL < grants.MinPendingTTL || o.requestTTL > grants.MaxPendingTTL {
+		cli.Die(program, cli.ExitUsage, fmt.Errorf("--request-ttl 须在 %s～%s 之间（现为 %s）", grants.MinPendingTTL, grants.MaxPendingTTL, o.requestTTL))
 	}
 	if err := run(o); err != nil {
 		cli.Die(program, cli.ExitFailed, err)
@@ -194,6 +199,7 @@ func run(o options) error {
 	defer book.Close()
 	book.SetAuditLimit(o.auditMax)
 	book.SetPendingLimit(o.maxPending)
+	book.SetPendingTTL(o.requestTTL)
 	bootID := make([]byte, 8)
 	if _, err := rand.Read(bootID); err != nil {
 		return err
@@ -204,7 +210,7 @@ func run(o options) error {
 	}
 	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
-		since: map[string]ipc.Peer{}, retry: map[string]*retryState{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
+		since: map[string]ipc.Peer{}, retry: map[string]*retryState{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, idBad: map[string]time.Time{}, calls: make(chan func()),
 		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{}, overlay: overlay, netKey: netsKey(nets), localNets: preflight.LocalNets,
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
 	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。

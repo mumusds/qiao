@@ -73,3 +73,24 @@ func TestSuggestName(t *testing.T) {
 		t.Errorf("长名称候选: %q, %v", got, err)
 	}
 }
+
+func TestNormalizeNote(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		"   ":                    "",
+		" 部署新版本，用一小时 ":           "部署新版本，用一小时", // 全角标点照原样（NFC，不是 NFKC）
+		"a  b":                   "a b",
+		"e\u0301":                "\u00e9",
+		strings.Repeat("字", 200): strings.Repeat("字", 200),
+	} {
+		got, err := NormalizeNote(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeNote(%q) = %q, %v；预期 %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"双向\u202e控制符", "零宽\u200b", "换\n行", "制\t表", "\x00", "\xff", strings.Repeat("字", 201)} {
+		if _, err := NormalizeNote(in); err == nil {
+			t.Errorf("NormalizeNote(%q) 没有报错", in)
+		}
+	}
+}

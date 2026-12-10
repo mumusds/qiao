@@ -44,3 +44,4 @@ window.qiao { background: #0a0e14; color: #e7edf5; }
 .qiao .pad { padding: 14px 16px; }
 .qiao button:disabled label { color: #5d6b80; }
 .qiao button.flat:disabled label { color: #4a586b; text-decoration: line-through; }
+.qiao row.located, .qiao row.located:hover { background: #0f1a26; box-shadow: inset 3px 0 0 #5cc8ff; }

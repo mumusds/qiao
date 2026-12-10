@@ -175,6 +175,12 @@ func ruleMatches(expr []json.RawMessage, c GuardConfig) bool {
 	return oif && dst && drop
 }
 
+// ShowGuard 读出出站保护表的现状（nft 文本），供诊断包使用。需要 root。
+func ShowGuard(ctx context.Context, run Runner) (string, error) {
+	out, err := run(ctx, "", "list", "table", "inet", GuardTable)
+	return string(out), err
+}
+
 // RemoveGuard 移除保护。仅卸载流程使用。
 func RemoveGuard(ctx context.Context, run Runner) error {
 	_, err := run(ctx, fmt.Sprintf("table inet %s\ndelete table inet %s\n", GuardTable, GuardTable), "-f", "-")

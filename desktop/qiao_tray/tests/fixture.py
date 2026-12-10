@@ -30,7 +30,7 @@ def status(now=None, caller="operate"):
         ],
         "proof_valid_until": now + 240, "proof_issued_at": now - 60, "proof_sequence": 41,
         "outbound": [
-            row("out", "req-71aa", "allowed", "✓ 已允许", port=8080, effective=True, not_before=now - 6000, not_after=now + 22320, updated=now - 6000),
+            row("out", "req-71aa", "allowed", "✓ 已允许", port=8080, state="allowed", effective=True, not_before=now - 6000, not_after=now + 22320, updated=now - 6000),
             row("out", "req-80c3", "wait_peer", "已送达 · 待对端批准", updated=now - 180),
             row("out", "req-12f0", "ended", "已过期", peer="dev-c", peer_name="构建机 02", peer_ip="10.77.0.6", peer_fingerprint=FP_C, port=9000, updated=now - 86400),
         ],

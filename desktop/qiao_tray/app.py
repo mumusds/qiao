@@ -210,12 +210,22 @@ class App(Gtk.Application):
             self._card(row)
         elif key == "check":
             self._run(None, check=row["request_id"])
+        elif key == "shorten":
+            window.ShortenWindow(self._win, row, lambda k: self._shorten(row, k)).present()
         else:
             ask = model.confirm_text(key, row)
             if ask is None:
                 self._run(model.simple_op(key, row))
             else:
                 window.ConfirmWindow(self._win, ask[0], ask[1], ask[2], lambda: self._run(model.simple_op(key, row))).present()
+
+    def _shorten(self, row, key):
+        try:
+            op = model.shorten_op(row, key)
+        except ValueError as e:
+            self._done(str(e))
+            return
+        self._run(op)
 
     def _decide(self, kind, row, duration):
         try:
@@ -225,7 +235,17 @@ class App(Gtk.Application):
             return
         self._run(op)
 
+    def _locate(self, request_id):
+        if self._win is not None:
+            self._win.locate("outbound", request_id)
+            self._win.message(model.DUP_TEXT, "warn")
+
     def _run(self, op, check=None):
+        dup = model.duplicate_of(self._status, op)
+        if dup:
+            self._locate(dup)
+            return
+
         def work():
             try:
                 if check:
@@ -235,6 +255,11 @@ class App(Gtk.Application):
                     self._client.do(op)
                     message, tone = model.done_text(op), "ok"
             except ipc.IPCError as e:
+                dup = model.duplicate_id(e.message) if e.code == ipc.CONFLICT else None
+                if dup:
+                    window.idle(self._locate, dup)
+                    window.idle(self._refresh)
+                    return
                 message, tone = "没有执行：" + (_ERRORS.get(e.code) or e.message), "bad"
             window.idle(self._done, message, tone)
         threading.Thread(target=work, daemon=True).start()

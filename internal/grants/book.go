@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -30,6 +31,7 @@ import (
 //   - 来自对端的决定与回执只在 Seq 高于本行已见值时才被采用，所以迟到、重放的旧批准不能恢复权限。
 //   - 批准的起点与绝对截止在第一次批准时确定，之后任何重送、重启、续租都不改它（UX-06）。
 //   - 拒绝或撤回与它的待发通知在同一个事务里落盘（POL-04）。
+//   - 已批准的截止只能提前（缩短，Shorten），不能推后；来源端只采用截止不晚于原截止的更新回执。
 
 // Migrations 是授权库的模式。
 var Migrations = []store.Migration{{Version: 1, SQL: `
@@ -135,7 +137,11 @@ const (
 
 // 默认值（UX-06）。
 const (
-	DefaultPendingTTL = 24 * time.Hour // 待处理申请的截止
+	// DefaultPendingTTL 是本机发出的申请等待批准的期限，过了对方就不能再批准（规格没有给数，取 24 小时）。
+	// 可用 qiaod --request-ttl 改，允许范围 MinPendingTTL～MaxPendingTTL（docs/dev/10）。
+	DefaultPendingTTL = 24 * time.Hour
+	MinPendingTTL     = time.Hour          // 不短于最短的批准时长：留给对方查看与核对指纹的时间
+	MaxPendingTTL     = 7 * 24 * time.Hour // 不让过时的申请长期挂着：其间中央规则与成员可能都已变化
 	// DefaultMaxPendingPerPeer 是同一对端之间待处理申请的条数上限（UX-03“限制重复提交与通知频率”；
 	// 规格没有给数，本项目取 10，见 docs/dev/10）。来源端超出时不提交，目的端超出时拒收、对方稍后重送。
 	DefaultMaxPendingPerPeer = 10
@@ -146,13 +152,15 @@ const (
 )
 
 var (
-	ErrNotFound   = errors.New("grants: 没有这条记录")
-	ErrState      = errors.New("grants: 当前状态不允许这个操作")
-	ErrNoRule     = errors.New("grants: 中央策略没有覆盖这次访问的规则")
-	ErrNoPeer     = errors.New("grants: 对端身份未知或无效")
-	ErrNotForMe   = errors.New("grants: 对象不是发给本机的，或签名者与内容不符")
-	ErrStale      = errors.New("grants: 对象已过期或是旧版本")
-	ErrDuration   = errors.New("grants: 时长须为 1h、8h、24h 或 permanent，且不超过申请与中央上限")
+	ErrNotFound = errors.New("grants: 没有这条记录")
+	ErrState    = errors.New("grants: 当前状态不允许这个操作")
+	ErrNoRule   = errors.New("grants: 中央策略没有覆盖这次访问的规则")
+	ErrNoPeer   = errors.New("grants: 对端身份未知或无效")
+	ErrNotForMe = errors.New("grants: 对象不是发给本机的，或签名者与内容不符")
+	ErrStale    = errors.New("grants: 对象已过期或是旧版本")
+	ErrDuration = errors.New("grants: 时长须为 1h、8h、24h 或 permanent，且不超过申请与中央上限")
+	// ErrNotShorter：缩短后的截止不早于现在的截止。要延长须由来源端重新申请、目的端重新批准（UX-07）。
+	ErrNotShorter = errors.New("grants: 只能缩短：新的截止须早于现在的截止；要延长请由对方重新申请")
 	ErrMismatch   = errors.New("grants: 对象与本机记录的申请不一致")
 	ErrNotFresh   = errors.New("grants: 没有有效的中央状态证明")
 	ErrBadRequest = errors.New("grants: 参数不合法")
@@ -229,6 +237,8 @@ type Row struct {
 	// Digest 是本行所依据的签名申请原文的 SHA-256（十六进制）。本机批准时须回传它与修订号，
 	// 保证批准的就是操作者看到的那一份（OPS-02）。草稿没有原文，为空。
 	Digest string `json:"digest,omitempty"`
+	// Note 是申请说明（UX-02）：来源端操作者写的一句话，已规范化。入口行取自已验签的申请原文。只给人看，不参与判定。
+	Note string `json:"note,omitempty"`
 
 	requestRaw, noticeRaw []byte
 	hidden                uint64
@@ -248,10 +258,21 @@ type Book struct {
 	auditMax int64
 	// maxPending 是同一对端待处理申请的条数上限（UX-03）；0 = 不限。
 	maxPending int
+	// pendingTTL 是本机发出的申请等待批准的期限；0 = DefaultPendingTTL。
+	pendingTTL time.Duration
 	// held 记录“本机已在数据面封住、但拒绝、撤回或取消还没能写进库”的申请（见 heldKey；值是操作者所见的修订号，0 = 不核对）。
 	// 在写成功之前判定一律不放行（规格 L279“持久写入……失败时维持阻断并明确提示‘未完成’”）。只在内存：
 	// 服务重启后库里仍是原状态，调用方须如实告诉操作者重启前要再操作一次。
 	held map[heldKey]uint64
+	// cuts 记录“本机判定已按更早的截止、但缩短还没写进库”的入口申请（见 Shorten）。与 held 一样只在内存，
+	// 写成或遇到终态错误后撤掉；在此之前 JudgeIn 与 Evaluate 取库里截止与它两者中较早的。
+	cuts map[string]cut
+}
+
+// cut 是一次还没写进库的缩短：操作者所见的修订号与新截止（Unix 秒）。
+type cut struct {
+	rev   uint64
+	until int64
 }
 
 // heldKey 区分入口（拒绝、撤回）与出口（取消）：同一个申请编号在两个方向上是两条记录。
@@ -265,6 +286,23 @@ func (b *Book) SetPendingLimit(n int) {
 	b.mu.Lock()
 	b.maxPending = n
 	b.mu.Unlock()
+}
+
+// SetPendingTTL 设定本机发出的申请等待批准的期限（只影响之后签发的申请与取消）；0 表示取默认值。
+// 范围由调用方核对（MinPendingTTL～MaxPendingTTL）。
+func (b *Book) SetPendingTTL(d time.Duration) {
+	b.mu.Lock()
+	b.pendingTTL = d
+	b.mu.Unlock()
+}
+
+func (b *Book) requestTTL() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pendingTTL <= 0 {
+		return DefaultPendingTTL
+	}
+	return b.pendingTTL
 }
 
 func (b *Book) pendingLimit() int {
@@ -319,16 +357,16 @@ func Open(ctx context.Context, path string, signer core.Signer, now func() time.
 	if now == nil {
 		now = time.Now
 	}
-	return &Book{db: db, signer: signer, now: now, synced: map[string]bool{}}, nil
+	return &Book{db: db, signer: signer, now: now, synced: map[string]bool{}, held: map[heldKey]uint64{}, cuts: map[string]cut{}}, nil
 }
 
 func (b *Book) Close() error { return b.db.Close() }
 
-const rowCols = `request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, seq, not_before, not_after, expires, created, updated, request_raw, notice_raw, hidden`
+const rowCols = `request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, seq, not_before, not_after, expires, created, updated, request_raw, notice_raw, hidden, note`
 
 func scanRow(sc interface{ Scan(...any) error }, r *Row, applied *int) error {
 	dst := []any{&r.RequestID, &r.Revision, &r.Peer, &r.Proto, &r.Port, &r.Seconds, &r.RuleID, &r.GrantGen, &r.State, &r.Seq,
-		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw, &r.hidden}
+		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw, &r.hidden, &r.Note}
 	if applied != nil {
 		dst = append(dst, applied, &r.NoticeAt)
 	}
@@ -462,6 +500,31 @@ func enqueue(tx *sql.Tx, peer, id string, kind int, raw []byte, now int64) error
 		ON CONFLICT (peer, request_id) DO UPDATE SET kind = excluded.kind, raw = excluded.raw, created = excluded.created`,
 		peer, id, kind, raw, now)
 	return err
+}
+
+// migrationNote：申请说明（UX-02）。出口行是本机写的（草稿也有），入口行取自已验签的申请原文。
+var migrationNote = store.Migration{Version: 6, SQL: `
+ALTER TABLE outbound ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE inbound ADD COLUMN note TEXT NOT NULL DEFAULT '';
+`}
+
+// SetNote 改一条草稿的申请说明（已按 identity.NormalizeNote 规范化；空串 = 没有说明）。说明随下一次提交签进申请，
+// 所以只有草稿能改：已发出的申请先 Edit 成草稿再提交，目的端看到的是新修订。
+func (b *Book) SetNote(ctx context.Context, id, note string) error {
+	if n, err := identity.NormalizeNote(note); err != nil || n != note {
+		return fmt.Errorf("%w：申请说明须已规范化（%v）", ErrBadRequest, err) // 调用方先用 identity.NormalizeNote
+	}
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "outbound", id)
+		if err != nil {
+			return err
+		}
+		if r.State != StDraft {
+			return ErrState
+		}
+		_, err = tx.Exec(`UPDATE outbound SET note=?, updated=? WHERE request_id=?`, note, b.now().Unix(), id)
+		return err
+	})
 }
 
 // migrationNotice：入口行记拒绝或撤回通知被对端收下的时刻（M2-B，规格 L277、T06）。
@@ -616,7 +679,7 @@ func (b *Book) submit(ctx context.Context, w *World, id string) error {
 		}
 		req := core.AccessRequest{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision + 1,
 			SrcDeviceID: w.Self.DeviceID, DstDeviceID: r.Peer, Proto: r.Proto, Port: r.Port, Seconds: r.Seconds,
-			RuleID: rule.RuleID, GrantGeneration: rule.GrantGeneration, IssuedAt: now.Unix(), ExpiresAt: now.Add(DefaultPendingTTL).Unix()}
+			RuleID: rule.RuleID, GrantGeneration: rule.GrantGeneration, IssuedAt: now.Unix(), ExpiresAt: now.Add(b.requestTTL()).Unix(), Note: r.Note}
 		raw, err := core.Sign(b.signer, req)
 		if err != nil {
 			return err
@@ -664,7 +727,7 @@ func (b *Book) cancel(ctx context.Context, w *World, id string) error {
 		}
 		req := core.AccessRequest{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision + 1,
 			SrcDeviceID: w.Self.DeviceID, DstDeviceID: r.Peer, Proto: r.Proto, Port: r.Port, Seconds: r.Seconds,
-			RuleID: orDash(r.RuleID), GrantGeneration: max(r.GrantGen, 1), IssuedAt: now.Unix(), ExpiresAt: now.Add(DefaultPendingTTL).Unix(), Cancelled: true}
+			RuleID: orDash(r.RuleID), GrantGeneration: max(r.GrantGen, 1), IssuedAt: now.Unix(), ExpiresAt: now.Add(b.requestTTL()).Unix(), Cancelled: true}
 		raw, err := core.Sign(b.signer, req)
 		if err != nil {
 			return err
@@ -841,12 +904,14 @@ func (b *Book) holding(k heldKey, rev uint64, write func() error) error {
 	return err
 }
 
-// writeFinal：这些错误表示不必再写（申请不存在、状态不允许、修订已变），其他错误都当作还要重试。
+// writeFinal：这些错误表示不必再写（申请不存在、状态不允许、修订已变，或参数不合要求——时长不在选项里、
+// 缩短得不比现在短，这时什么都没生效），其他错误都当作还要重试。
 func writeFinal(err error) bool {
-	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrState) || errors.Is(err, ErrStale)
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrState) || errors.Is(err, ErrStale) ||
+		errors.Is(err, ErrBadRequest) || errors.Is(err, ErrDuration) || errors.Is(err, ErrNotShorter)
 }
 
-// Unwritten 说明 Refuse 或 Cancel 返回的错误是“没写进库、已记为 held 并会自动重写”，而不是终态错误。
+// Unwritten 说明 Refuse、Cancel 或 Shorten 返回的错误是“已在本机生效、没写进库，会自动重写”，而不是终态错误。
 func Unwritten(err error) bool { return err != nil && !writeFinal(err) }
 
 func (b *Book) unhold(k heldKey) {
@@ -865,21 +930,36 @@ func (b *Book) isHeld(k heldKey) bool {
 // IsHeld 说明这一行的拒绝、撤回（out 为假）或取消（out 为真）已在本机封住、但还没写进库。
 func (b *Book) IsHeld(out bool, id string) bool { return b.isHeld(heldKey{out: out, id: id}) }
 
-// Held 是已在数据面封住、但决定还没写进库的条数。
+// Held 是已在数据面封住（或已按更早的截止判定）、但决定还没写进库的条数。
 func (b *Book) Held() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.held)
+	return len(b.held) + len(b.cuts)
 }
 
-// RetryHeld 重写所有 held 的拒绝、撤回与取消。返回写成的条数与仍未写成时最后一次的错误。
+// RetryHeld 重写所有 held 的拒绝、撤回与取消，以及没写成的缩短。返回写成的条数与仍未写成时最后一次的错误。
 func (b *Book) RetryHeld(ctx context.Context, w *World) (done int, err error) {
 	b.mu.Lock()
 	todo := make(map[heldKey]uint64, len(b.held))
 	for k, rev := range b.held {
 		todo[k] = rev
 	}
+	cuts := make(map[string]cut, len(b.cuts))
+	for id, c := range b.cuts {
+		cuts[id] = c
+	}
 	b.mu.Unlock()
+	for id, c := range cuts {
+		e := b.shorten(ctx, w, id, c.rev, c.until)
+		if e == nil || writeFinal(e) {
+			b.uncut(id, c.until)
+			if e == nil {
+				done++
+			}
+			continue
+		}
+		err = e
+	}
 	for k, rev := range todo {
 		var e error
 		if k.out {
@@ -945,6 +1025,127 @@ func (b *Book) refuse(ctx context.Context, w *World, id string, rev uint64) erro
 	})
 }
 
+// Shorten 把一条已批准的入口申请的截止提前到“从现在起 seconds 之后”（规格 UX-07 L210、L243、L366）。
+// seconds 取批准用的同一组选项（1h、8h、24h），新截止须早于现在的截止；起点不变（UX-06：时长从首次批准起算）。
+// rev 是操作者看到的修订号（0 = 不核对）。
+//
+// 这是收紧（POL-04）：新截止先在本机判定里生效（JudgeIn、Evaluate 取库里截止与它两者中较早的），再写库；
+// 调用方随后下发规则并读回。批准已生效（签过回执）时，在同一事务里签一份序号更高、起点相同、截止更早的
+// 生效回执并放进待发队列：来源端只采用序号更高且截止不晚于原截止的回执，所以迟到或重放的旧回执不能把时长恢复回去。
+// 写库失败时新截止留在内存里继续生效，RetryHeld 按同一个截止重写；服务在写成之前重启，库里仍是原截止，须再操作一次。
+func (b *Book) Shorten(ctx context.Context, w *World, id string, rev, seconds uint64) error {
+	if b.signer == nil {
+		return ErrState
+	}
+	if seconds == 0 || !validSeconds(seconds) {
+		return ErrDuration
+	}
+	until := b.now().Unix() + int64(seconds)
+	r, err := b.InRow(ctx, id)
+	if err != nil {
+		return err
+	}
+	cur := b.cutRow(r) // 与一次还没写成的缩短比较：后一次只能更短
+	if rev != 0 && cur.Revision != rev {
+		return ErrStale
+	}
+	if cur.State != StApproved {
+		return ErrState
+	}
+	if cur.NotAfter != 0 && until >= cur.NotAfter {
+		return ErrNotShorter
+	}
+	b.mu.Lock()
+	b.cuts[id] = cut{rev: r.Revision, until: until}
+	b.mu.Unlock()
+	err = b.shorten(ctx, w, id, r.Revision, until)
+	if err == nil || writeFinal(err) {
+		b.uncut(id, until)
+	}
+	return err
+}
+
+// Cut 给出一条入口申请上还没写进库的缩短：新截止。界面据此显示“未完成”。
+func (b *Book) Cut(id string) (until int64, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c, ok := b.cuts[id]
+	return c.until, ok
+}
+
+// uncut 撤掉 id 上截止为 until 的那次缩短；其间若已换成另一次（更短的），不动。
+func (b *Book) uncut(id string, until int64) {
+	b.mu.Lock()
+	if c, ok := b.cuts[id]; ok && c.until == until {
+		delete(b.cuts, id)
+	}
+	b.mu.Unlock()
+}
+
+// cutRow 给出按还没写成的缩短修正截止之后的行（没有时原样返回）。
+func (b *Book) cutRow(r *Row) *Row {
+	b.mu.Lock()
+	c, ok := b.cuts[r.RequestID]
+	b.mu.Unlock()
+	if !ok || c.rev != r.Revision || (r.NotAfter != 0 && r.NotAfter <= c.until) {
+		return r
+	}
+	v := *r
+	v.NotAfter = c.until
+	return &v
+}
+
+func (b *Book) shorten(ctx context.Context, w *World, id string, rev uint64, until int64) error {
+	now := b.now()
+	return b.db.Update(ctx, func(tx *sql.Tx) error {
+		r, err := getRow(tx, "inbound", id)
+		if err != nil {
+			return err
+		}
+		if r.Revision != rev {
+			return ErrStale // 新修订已让这份批准作废
+		}
+		if r.State != StApproved {
+			return ErrState // 已撤回、到期等：不再需要缩短
+		}
+		if r.NotAfter != 0 && r.NotAfter <= until {
+			return nil // 库里已经不晚于它（重写时先前那次已写成）
+		}
+		r.NotAfter = until
+		if !r.Applied {
+			// 规则还没生效、回执还没签：只改截止，以后签的回执就用它。
+			if _, err := tx.Exec(`UPDATE inbound SET not_after=?, updated=? WHERE request_id=?`, until, now.Unix(), id); err != nil {
+				return err
+			}
+			return note(tx, core.AuditGrantShortened, "in", r, now.Unix(), w.policyVersion())
+		}
+		peer, ok := w.Peers[r.Peer]
+		if !ok {
+			return ErrNoPeer
+		}
+		seq, err := b.nextSeq(tx)
+		if err != nil {
+			return err
+		}
+		rc := core.Receipt{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision,
+			SrcDeviceID: r.Peer, DstDeviceID: w.Self.DeviceID, SrcIP: peer.VirtualIP, DstIP: w.Self.VirtualIP,
+			Proto: r.Proto, Port: r.Port, Seq: seq, NotBefore: r.NotBefore, NotAfter: until,
+			RuleID: r.RuleID, GrantGeneration: r.GrantGen, PolicyVersion: w.policyVersion(), IssuedAt: now.Unix()}
+		raw, err := core.Sign(b.signer, rc)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE inbound SET seq=?, not_after=?, notice_raw=?, updated=? WHERE request_id=?`,
+			seq, until, raw, now.Unix(), id); err != nil {
+			return err
+		}
+		if err := note(tx, core.AuditGrantShortened, "in", r, now.Unix(), w.policyVersion()); err != nil {
+			return err
+		}
+		return enqueue(tx, r.Peer, id, KindReceipt, raw, now.Unix())
+	})
+}
+
 // ---------- 来自对端的消息 ----------
 
 // Handle 处理对端送来的一条签名对象。from 是传输层认定的对端（隧道会话的证书身份）；
@@ -991,6 +1192,9 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 	}
 	if err := req.Validate(); err != nil {
 		return nil, 0, false, err
+	}
+	if n, err := identity.NormalizeNote(req.Note); err != nil || n != req.Note {
+		return nil, 0, false, ErrBadRequest // 说明须已规范化：卡片上显示的就是对方签的那几个字
 	}
 	now := b.now()
 	if req.Generation != w.Generation || req.SrcDeviceID != from || req.DstDeviceID != w.Self.DeviceID {
@@ -1054,14 +1258,14 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 		}
 		if cur == nil {
 			// 取消一条本机没见过的申请也要留下记录：它的修订号是水位，迟到或重放的旧修订不能再被当成新申请。
-			_, err = tx.Exec(`INSERT INTO inbound (request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, expires, request_raw, created, updated)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, req.RequestID, req.Revision, from, req.Proto, req.Port, req.Seconds, req.RuleID,
-				req.GrantGeneration, state, req.ExpiresAt, raw, now.Unix(), now.Unix())
+			_, err = tx.Exec(`INSERT INTO inbound (request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, expires, request_raw, note, created, updated)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, req.RequestID, req.Revision, from, req.Proto, req.Port, req.Seconds, req.RuleID,
+				req.GrantGeneration, state, req.ExpiresAt, raw, req.Note, now.Unix(), now.Unix())
 			return err
 		}
 		_, err = tx.Exec(`UPDATE inbound SET revision=?, proto=?, port=?, seconds=?, rule_id=?, grant_gen=?, state=?, not_before=0, not_after=0,
-			expires=?, applied=0, request_raw=?, notice_raw=NULL, updated=? WHERE request_id=?`,
-			req.Revision, req.Proto, req.Port, req.Seconds, req.RuleID, req.GrantGeneration, state, req.ExpiresAt, raw, now.Unix(), req.RequestID)
+			expires=?, applied=0, request_raw=?, notice_raw=NULL, note=?, updated=? WHERE request_id=?`,
+			req.Revision, req.Proto, req.Port, req.Seconds, req.RuleID, req.GrantGeneration, state, req.ExpiresAt, raw, req.Note, now.Unix(), req.RequestID)
 		return err
 	})
 	return reply, replyKind, changed, err
@@ -1154,6 +1358,21 @@ func (b *Book) handleReceipt(ctx context.Context, w *World, from string, raw []b
 		}
 		if rc.Seq <= r.Seq {
 			return ErrStale // 迟到或重放的旧回执不能恢复权限
+		}
+		if r.State == StAllowed {
+			// 目的端缩短了已生效的批准：起点不变、截止不晚于原截止的才采用，所以不能借它延长。
+			// 新截止已过也照样采用——这是收紧。
+			if rc.SrcIP != w.Self.VirtualIP || rc.DstIP != w.Peers[from].VirtualIP || rc.RuleID != r.RuleID || rc.GrantGeneration != r.GrantGen ||
+				rc.NotBefore != r.NotBefore || rc.NotAfter == 0 || (r.NotAfter != 0 && rc.NotAfter > r.NotAfter) {
+				return ErrMismatch
+			}
+			changed = true
+			if _, err = tx.Exec(`UPDATE outbound SET seq=?, not_after=?, notice_raw=?, updated=? WHERE request_id=?`,
+				rc.Seq, rc.NotAfter, raw, now.Unix(), rc.RequestID); err != nil {
+				return err
+			}
+			r.NotAfter = rc.NotAfter
+			return note(tx, core.AuditGrantShortened, "out", r, now.Unix(), w.policyVersion())
 		}
 		if r.State != StRequested {
 			// 草稿、已取消：本机没有在等回执。被拒、撤回之后的同一修订也不会再被批准。
@@ -1392,7 +1611,7 @@ func (b *Book) JudgeIn(w *World, r *Row, now time.Time) (bool, string) {
 	default:
 		return false, "本机已拒绝或撤回，或申请已取消、过期"
 	}
-	return window(r, now)
+	return window(b.cutRow(r), now)
 }
 
 // proofAssumed 返回把状态证明当作仍然有效的视图（其余一字不变）。只用来判断一行是否“只差可用的状态证明”，
@@ -1436,7 +1655,7 @@ func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out, 
 	}
 	pw := proofAssumed(w, now)
 	for i := range ins {
-		e, made := mk(&ins[i])
+		e, made := mk(b.cutRow(&ins[i]))
 		if !made {
 			continue
 		}

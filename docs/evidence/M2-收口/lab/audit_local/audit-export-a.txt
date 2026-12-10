@@ -1,0 +1,4 @@
+已导出到 /tmp/tmp.y2Kh7lwUDq/a-audit.json：2 批、13 条授权事件，自查通过。
+文件里信任根的指纹是 SHA256:0779-46b0-a4a2-052c-a890-1260-2936-3b3f-1f40-890d-03eb-f8c3-a0a3-166d-6657-40de。
+离线核对时不要信文件里的指纹，用经独立途径得到的：qiaoctl audit verify /tmp/tmp.y2Kh7lwUDq/a-audit.json --trust-fingerprint 指纹
+导出只含授权事件的签名原文与公开材料，不含密钥；连接日志不导出。

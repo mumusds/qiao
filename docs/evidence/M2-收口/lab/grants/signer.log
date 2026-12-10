@@ -1,0 +1,12 @@
+time=2026-12-10T10:58:18.956Z level=INFO msg=状态签名器已启动 network=net-8770613bddc859d9 lifetime=15m0s interval=5m0s
+time=2026-12-10T10:58:18.967Z level=INFO msg=已写独立检查点 file=/tmp/tmp.nREBpZQXJR/s/checkpoints/checkpoint-20261210T105818Z.json chains=0
+time=2026-12-10T10:58:18.967Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-10T11:01:47.980Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-10T11:01:48.323Z level=INFO msg=状态签名器已启动 network=net-8770613bddc859d9 lifetime=20s interval=5s
+time=2026-12-10T11:01:48.336Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-10T11:01:55.779Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-10T11:02:19.132Z level=INFO msg=状态签名器已启动 network=net-8770613bddc859d9 lifetime=15m0s interval=5m0s
+time=2026-12-10T11:02:19.144Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-10T11:02:25.143Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-10T11:02:31.140Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-10T11:02:39.140Z level=INFO msg=已为新的权威状态签发证明

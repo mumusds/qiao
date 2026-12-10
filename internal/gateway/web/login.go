@@ -116,11 +116,11 @@ func (s *Server) emailVerify(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, cookieMail, "", 0)
 	s.setCookie(w, cookieSession, res.Token, 0)
 	if res.Stage == auth.StageTOTP {
-		s.log(r, res.Email, "", "login.email", "", "ok", "邮件验证通过，待动态码")
+		s.log(r, res.Email, string(res.Role), "login.email", "", "ok", "邮件验证通过，待动态码")
 		redirect(w, r, "/login/totp")
 		return
 	}
-	s.log(r, res.Email, "", "login", "", "ok", "邮件验证码")
+	s.log(r, res.Email, string(res.Role), "login", "", "ok", "邮件验证码")
 	redirect(w, r, "/overview")
 }
 
@@ -157,10 +157,10 @@ func (s *Server) totpVerify(w http.ResponseWriter, r *http.Request) {
 	full, err := s.cfg.Auth.VerifyTOTP(r.Context(), tok, r.PostForm.Get("code"))
 	switch {
 	case errors.Is(err, auth.ErrBadCode):
-		s.log(r, se.Email, "", "login.totp", "", "failed", "动态码不正确")
+		s.log(r, se.Email, string(se.Role), "login.totp", "", "failed", "动态码不正确")
 		redirect(w, r, "/login/totp?e=1")
 	case errors.Is(err, auth.ErrNoSession):
-		s.log(r, se.Email, "", "login.totp", "", "failed", "受限凭据已失效")
+		s.log(r, se.Email, string(se.Role), "login.totp", "", "failed", "受限凭据已失效")
 		s.setCookie(w, cookieSession, "", 0)
 		redirect(w, r, "/login")
 	case err != nil:
@@ -210,11 +210,11 @@ func (s *Server) recoverCode(w http.ResponseWriter, r *http.Request) {
 		rtok, err := s.cfg.Auth.RecoverWithCode(r.Context(), tok, r.PostForm.Get("code"))
 		switch {
 		case errors.Is(err, auth.ErrBadCode):
-			s.log(r, se.Email, "", "login.recover", "", "failed", "恢复码不正确或已用过")
+			s.log(r, se.Email, string(se.Role), "login.recover", "", "failed", "恢复码不正确或已用过")
 			redirect(w, r, "/login/recover?e=1")
 			return
 		case errors.Is(err, auth.ErrNoSession):
-			s.log(r, se.Email, "", "login.recover", "", "failed", "受限凭据已失效")
+			s.log(r, se.Email, string(se.Role), "login.recover", "", "failed", "受限凭据已失效")
 			s.setCookie(w, cookieSession, "", 0)
 			redirect(w, r, "/login")
 			return
@@ -223,7 +223,7 @@ func (s *Server) recoverCode(w http.ResponseWriter, r *http.Request) {
 			s.message(w, r, http.StatusServiceUnavailable, "暂时无法登录", "服务暂时不可用，请稍后再试。", "/login", "返回")
 			return
 		}
-		s.log(r, se.Email, "", "login.recover", "", "ok", "邮件验证码 + 恢复码，进入受限恢复流程（只能换绑认证器）")
+		s.log(r, se.Email, string(se.Role), "login.recover", "", "ok", "邮件验证码 + 恢复码，进入受限恢复流程（只能换绑认证器）")
 		if se = s.rotated(w, r, rtok); se == nil {
 			redirect(w, r, "/login")
 			return
@@ -240,7 +240,7 @@ func (s *Server) recoverCode(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusOK, "没有完成", msg, "/login/recover", "返回")
 		return
 	}
-	s.log(r, se.Email, "", "totp.begin", "", "ok", "恢复流程：已生成新种子，待确认")
+	s.log(r, se.Email, string(se.Role), "totp.begin", "", "ok", "恢复流程：已生成新种子，待确认")
 	s.setupView(w, r, se, "绑定新的认证器", setup)
 }
 

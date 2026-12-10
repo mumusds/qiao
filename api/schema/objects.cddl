@@ -92,6 +92,8 @@ access-request = {            ; qiao.access-request.v1：来源设备签
   12: unix-seconds,           ; issued_at
   13: unix-seconds,           ; 待处理截止（默认签发后 24 小时）；过后不得再批准
   14: bool,                   ; 来源端取消
+  ? 15: tstr,                 ; 申请说明（UX-02）：写给目的端的一句话，至多 200 个字符，按显示名的字符规则、NFC 规范化。
+                              ; 只给人看，不参与判定。没有时省略（编码与没有这个键的旧对象相同）；目的端收到未规范化的整份拒收
 }
 
 decision = {                  ; qiao.decision.v1：目的设备签
@@ -111,11 +113,13 @@ receipt = {                   ; qiao.receipt.v1：目的设备在规则确已写
   1: tstr, 2: uint, 3: tstr, 4: uint, 5: tstr, 6: tstr,
   7: tstr, 8: tstr,           ; 来源、目的组网地址
   9: grant-proto, 10: uint .le 65535,
-  11: uint,                   ; seq，与所依据的批准决定相同
+  11: uint,                   ; seq，与所依据的批准决定相同；缩短后的回执另取更高的 seq
   12: unix-seconds, 13: unix-seconds,
   14: tstr, 15: uint, 16: uint,
   17: unix-seconds,
 }
+; 缩短（UX-07）：目的设备对已生效的批准再签一份回执，seq 更高、起点（12）相同、截止（13）更早。
+; 来源设备只在这三项都成立时采用它，所以不能借更新的回执延长时长。
 
 policy-ack = {                ; qiao.policy-ack.v1：设备对“某策略版本在本机的应用结果”的确认，随同步交给网关（GW-03）
   1: tstr, 2: tstr,           ; network_id、device_id
@@ -130,7 +134,8 @@ audit-event = {               ; 一条授权事件（ADR 0017）。只有元数�
   1: uint,                    ; seq：本机队列内单调递增，从 1 起，跨批连续
   2: unix-seconds,            ; 设备观察到的时刻
   3: "request.sent" / "request.cancelled" / "request.delivered" / "request.received" / "request.expired" /
-     "grant.approved" / "grant.applied" / "grant.active" / "grant.denied" / "grant.withdrawn" / "grant.expired",
+     "grant.approved" / "grant.applied" / "grant.active" / "grant.denied" / "grant.withdrawn" / "grant.expired" /
+     "grant.shortened",
   4: "out" / "in",            ; 上报的设备是访问来源还是目的
   5: tstr, 6: uint,           ; 申请编号、修订
   7: tstr,                    ; 对端设备编号

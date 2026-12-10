@@ -6,6 +6,7 @@
 
 import os
 import sys
+import time
 
 import gi
 
@@ -64,6 +65,17 @@ def buttons(widget, acc=None):
     child = widget.get_first_child()
     while child is not None:
         buttons(child, acc)
+        child = child.get_next_sibling()
+    return acc
+
+
+def toggles_of(widget, acc=None):
+    acc = [] if acc is None else acc
+    if isinstance(widget, Gtk.ToggleButton):
+        acc.append(widget)
+    child = widget.get_first_child()
+    while child is not None:
+        toggles_of(child, acc)
         child = child.get_next_sibling()
     return acc
 
@@ -176,6 +188,23 @@ def body(app):
     pump(50)
     check("确认后才执行", asked == [1])
 
+    picked = []
+    short_row = dict(st["inbound"][1], not_after=int(time.time()) + 5 * 3600)
+    sw = window.ShortenWindow(win, short_row, picked.append)
+    shot(sw, "tray-shorten")
+    t = " ".join(texts(sw))
+    check("缩短窗：写明现在的截止与后果，默认焦点在“取消”", "剩 " in t and "对方重新申请" in t
+          and sw.get_focus() is not None and sw.get_focus().get_label() == "取消")
+    toggles = {b.get_label(): b for b in toggles_of(sw)}
+    check("缩短窗：只有比现在更早的选项可选", toggles["1 小时"].get_sensitive() and not toggles["8 小时"].get_sensitive()
+          and not toggles["24 小时"].get_sensitive() and "永久" not in toggles)
+    check("缩短窗按钮靠右：取消、缩短", [b.get_label() for b in buttons(sw)][-2:] == ["取消", "缩短为 1 小时"])
+    for b in buttons(sw):
+        if b.get_label() == "缩短为 1 小时":
+            b.emit("clicked")
+    pump(50)
+    check("缩短交出所选时长", picked == ["1h"] and model.shorten_op(short_row, picked[0])["seconds"] == 3600)
+
     detail = window.CardWindow(win, st, st["outbound"][0], lambda *a: actions.append(("decide", "")))
     shot(detail, "tray-detail")
     check("详情卡只读：没有允许与拒绝", detail.get_title() == "访问详情" and not any(b.get_label().startswith("允许") or b.get_label() == "拒绝" for b in buttons(detail)))
@@ -222,6 +251,32 @@ def body(app):
     req._port.set_text("22")
     req._submit(False)
     check("合法申请交给本机接口，默认永久", sent == [{"kind": "request", "peer": "dev-a", "proto": "tcp", "port": 22, "seconds": 0}])
+    # 重复申请（UX-03）：已有有效授权的同一端口，不发出，管理窗定位并高亮原来那条。
+    win.out._buttons["pending"].set_active(True)
+    located = []
+    dup = window.RequestWindow(win, st, lambda op: (located.append(model.duplicate_of(st, op)), win.locate("outbound", located[-1])))
+    dup._port.set_text("8080")
+    dup._submit(False)
+    win.message(model.DUP_TEXT, "warn")
+    pump()
+    hit, r = [], win.out._list.get_first_child()
+    while r is not None:
+        if r.has_css_class("located"):
+            hit.append(r)
+        r = r.get_next_sibling()
+    shot(win, "tray-located")
+    check("重复申请：不发出，定位到原来那条并高亮，筛选回到“全部”", located == ["req-71aa"] and len(hit) == 1 and win.out.filter == "all"
+          and "tcp/8080" in " ".join(texts(hit[0])) and win._banner.get_label() == model.DUP_TEXT)
+    req3 = window.RequestWindow(win, st, sent.append)
+    req3._port.set_text("8080")
+    req3._note.set_text("部署新版本")
+    req3._submit(False)
+    check("申请说明随申请发出", sent[-1].get("note") == "部署新版本")
+    noted = window.CardWindow(win, st, dict(st["inbound"][0], note="部署新版本，用一小时"), lambda *a: None)
+    shot(noted, "tray-card-note")
+    t = " ".join(texts(noted))
+    check("卡片显示对方写的说明并注明只供参考", "部署新版本，用一小时" in t and "只供参考" in t)
+    noted.close()
     # 全部端口（ADR 0016）：默认不勾；勾上后端口框停用并出现警示说明，发出的是 any/0。
     req2 = window.RequestWindow(win, st, sent.append)
     check("“全部端口”默认不勾，端口框可用", not req2._all.get_active() and req2._port.get_sensitive() and req2._all_note.get_label() == "")

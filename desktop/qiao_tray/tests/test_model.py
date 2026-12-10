@@ -78,7 +78,7 @@ class ModelTest(unittest.TestCase):
         self.assertIn("本机库写不进", model.tray_state(st, now=NOW)[1])
         self.assertIn(("本机库", "写不进：新的申请与批准暂停", "bad", "本机观察"), model.footer(st, NOW))
         self.assertIn("本机的拒绝与阻断照常生效", model.devices(st, NOW)["self"]["alert"])
-        # 审计三种情况，按“已满 > 中央积压 > 即将满”只显示最要紧的一种
+        # 审计四种情况，按“已满 > 网关拒收 > 中央积压 > 即将满”只显示最要紧的一种
         st = fixture.status(NOW)
         st["pending_in"] = 0
         st["audit"] = {"bytes": 900, "max_bytes": 1000, "unsent": 4, "oldest": 0, "warn": True, "full": False}
@@ -87,6 +87,11 @@ class ModelTest(unittest.TestCase):
         st["audit"]["backlog"] = True
         self.assertIn(("审计日志", "中央积压 4 批，没有传到网关", "warn", "本机观察"), model.footer(st, NOW))
         self.assertIn("请网关管理员检查网关存储", model.devices(st, NOW)["self"]["alert"])
+        st["audit"]["rejected"] = "第 3 批：签发时间在将来（请检查设备时钟）"
+        self.assertIn(("审计日志", "网关拒收，留在本机重试", "warn", "本机观察"), model.footer(st, NOW))
+        alert = model.devices(st, NOW)["self"]["alert"]
+        self.assertIn("第 3 批：签发时间在将来", alert)
+        self.assertIn("先校准本机时钟", alert)
         st["audit"]["full"] = True
         state, tip = model.tray_state(st, now=NOW)
         self.assertEqual(state, model.TRAY_LIMITED)
@@ -192,8 +197,8 @@ class ModelTest(unittest.TestCase):
     def test_row_actions(self):
         acts = lambda r: [k for k, _ in model.row_actions(r)]
         self.assertEqual(acts(self.pending), ["review"])
-        self.assertEqual(acts(self.st["inbound"][1]), ["withdraw"])
-        self.assertEqual(acts(self.st["inbound"][2]), ["withdraw"])
+        self.assertEqual(acts(self.st["inbound"][1]), ["shorten", "withdraw"])   # 永久：可缩短
+        self.assertEqual(acts(self.st["inbound"][2]), ["withdraw"])              # 未生效：只能阻断
         self.assertEqual(acts(self.st["outbound"][0]), ["check", "cancel"])
         self.assertEqual(acts(self.st["outbound"][1]), ["cancel"])
         self.assertEqual(acts(self.st["outbound"][2]), ["delete"])
@@ -229,6 +234,29 @@ class ModelTest(unittest.TestCase):
         self.assertIsNone(model.notification({"kind": "path_down", "detail": "x", "resolved": 5}, self.st, False))
         self.assertTrue(model.notification({"kind": "apply_failed", "detail": "x"}, self.st, False)["urgent"])
 
+    def test_duplicate_locates_original(self):
+        op = model.request_op("dev-a", "tcp", "8080", "8h")
+        self.assertEqual(model.duplicate_of(self.st, op), "req-71aa")
+        self.assertEqual(model.duplicate_of(self.st, dict(op, kind="draft")), "req-71aa")
+        self.assertIsNone(model.duplicate_of(self.st, model.request_op("dev-a", "udp", "8080", "8h")))
+        self.assertIsNone(model.duplicate_of(self.st, model.request_op("dev-a", "tcp", "22", "8h")))  # 申请中的那条不拦
+        self.assertIsNone(model.duplicate_of(self.st, {"kind": "withdraw", "id": "req-71aa"}))
+        self.assertEqual(model.duplicate_id("grants: 对这台设备的这个端口已有有效授权，不另行申请：req-9f00"), "req-9f00")
+        self.assertIsNone(model.duplicate_id("申请已经变化"))
+
+    def test_identity_mismatch(self):
+        ev = {"kind": "identity_mismatch", "subject": "dev-b", "detail": "10.77.0.3 出示的隧道证书不是登记的那张（可能已被替换或撤销），会话已拆除，不放行"}
+        n = model.notification(ev, self.st, False)
+        self.assertEqual((n["title"], n["urgent"]), ("身份不符", True))
+        self.assertIn("不是登记的那张", n["body"])
+        locked = model.notification(ev, self.st, True)
+        self.assertEqual(locked["title"], "有待处理的组网事件")
+        self.assertNotIn("10.77", locked["title"] + locked["body"])
+        self.assertIsNone(model.notification(dict(ev, resolved=NOW), self.st, False))
+        row = model.inbox([dict(ev, id=1, seq=1, created=NOW - 60, updated=NOW - 60, count=2)], self.st, NOW)[0]
+        self.assertEqual((row["title"], row["state"], row["tone"]), ("身份不符", "仍在发生", "bad"))
+        self.assertTrue(row["detail"].endswith("（共 2 次）"))
+
     def test_menu(self):
         items = dict((k, (t, e)) for k, t, e in model.menu(self.st))
         self.assertEqual(items["pending"], ("待我处理　1", True))
@@ -242,6 +270,19 @@ class ModelTest(unittest.TestCase):
         for bad in (("dev-a", "tcp", "0", "8h"), ("dev-a", "tcp", "70000", "8h"), ("dev-a", "icmp", "1", "8h"), ("", "tcp", "22", "8h"), ("dev-a", "tcp", "x", "8h"), ("dev-a", "tcp", "22", "2h")):
             with self.assertRaises(ValueError):
                 model.request_op(*bad)
+
+    def test_request_note(self):
+        # 申请说明（UX-02）：可选，去首尾空白，至多 200 字；只出现在卡片上，并写明是谁写的。
+        self.assertNotIn("note", model.request_op("dev-a", "tcp", "22", "8h", note="   "))
+        self.assertEqual(model.request_op("dev-a", "tcp", "22", "8h", note=" 部署新版本 ")["note"], "部署新版本")
+        with self.assertRaises(ValueError):
+            model.request_op("dev-a", "tcp", "22", "8h", note="字" * 201)
+        row = dict(self.st["inbound"][0], note="部署新版本，用一小时")
+        c = model.card(self.st, row, NOW)
+        self.assertEqual(c["note"], "部署新版本，用一小时")
+        self.assertIn("只供参考", c["note_source"])
+        self.assertEqual(model.card(self.st, self.st["inbound"][0], NOW)["note"], "")
+        self.assertNotIn("部署", str(model.row_view(row, NOW)))          # 列表不显示说明
 
     def test_all_ports(self):
         # 全部端口（ADR 0016）：不带端口号；显示成文字，不出现 any/0。
@@ -294,6 +335,30 @@ class ModelTest(unittest.TestCase):
         # 收紧类操作不加确认：阻断要快
         self.assertIsNone(model.confirm_text("withdraw", self.st["inbound"][1]))
         self.assertIsNone(model.confirm_text("deny", self.st["inbound"][0]))
+
+    def test_shorten(self):
+        now = 1_800_000_000
+        row = dict(self.st["inbound"][1], not_after=0)
+        self.assertEqual(model.shorten_options(row, now), ["1h", "8h", "24h"])
+        row["not_after"] = now + 5 * 3600
+        self.assertEqual(model.shorten_options(row, now), ["1h"])                # 只列更早的
+        self.assertEqual([k for k, _ in model.row_actions(row, now)], ["shorten", "withdraw"])
+        row["not_after"] = now + 1800
+        self.assertEqual(model.shorten_options(row, now), [])
+        self.assertEqual([k for k, _ in model.row_actions(row, now)], ["withdraw"])  # 剩不到 1 小时：没有缩短
+        row["not_after"] = now + 5 * 3600
+        op = model.shorten_op(row, "1h", now)
+        self.assertEqual(op, {"kind": "shorten", "id": row["request_id"], "seconds": 3600})   # 收紧：不带修订与摘要
+        with self.assertRaises(ValueError):
+            model.shorten_op(row, "8h", now)
+        with self.assertRaises(ValueError):
+            model.shorten_op(row, "permanent", now)
+        v = model.shorten_view(row, now)
+        self.assertEqual((v["keys"], v["default"]), (["1h"], "1h"))
+        self.assertIn("剩 5 小时 0 分", v["current"])
+        self.assertIn("缩短后：到", model.shorten_until("1h", now))
+        self.assertIsNone(model.confirm_text("shorten", row))                    # 收紧：不另加确认
+        self.assertIn("已缩短", model.done_text({"kind": "shorten"}))
 
     def test_done_and_empty_text(self):
         self.assertIn("等对方", model.done_text({"kind": "request"}))

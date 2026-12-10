@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/endpoint"
@@ -53,11 +54,12 @@ type daemon struct {
 	names      map[string]string // 对端设备编号 → 已验签的显示名
 	alerts     map[string]bool   // 持续性异常事件的当前状态
 	alertSeen  map[string]bool
-	lastKey    string // 最近一次成功下发的规则集（含截止）
-	lastSet    string // 同上，不含截止：只在它变了时写“规则已更新”
-	unfinished string // 非空：最近一次下发失败，相关范围保持阻断
-	ack        []byte // 待随下次同步上交的策略应用确认
-	ackFor     string // ack 对应的“版本/结果”，避免重复签
+	idBad      map[string]time.Time // 身份不符提醒（OPS-04）：键为“identity/设备编号/原因”，值为最近一次不符的时间
+	lastKey    string               // 最近一次成功下发的规则集（含截止）
+	lastSet    string               // 同上，不含截止：只在它变了时写“规则已更新”
+	unfinished string               // 非空：最近一次下发失败，相关范围保持阻断
+	ack        []byte               // 待随下次同步上交的策略应用确认
+	ackFor     string               // ack 对应的“版本/结果”，避免重复签
 	ackSent    string
 	// peerCert：各对端上次见到的证书（指纹、绑定版本、地址）；overlap：续证后仍接受的旧证书及截止时间（T19）。
 	peerCert map[string]certSeen
@@ -70,8 +72,9 @@ type daemon struct {
 	// 仍要据此显示“签名器已多久没有续签”（故障表第 4 行）。三者只用于显示。
 	retry                     map[string]*retryState
 	relayOff                  atomic.Bool
-	auditFails                atomic.Int32 // 连续几轮审计上传没被网关收下（中央积压）
-	syncWhy                   string       // 最近一次同步失败是不是存储故障：ipc.StorageGateway、StorageLocal 或空
+	auditFails                atomic.Int32           // 连续几轮审计上传没被网关收下（中央积压）
+	auditRejected             atomic.Pointer[string] // 网关最近一次拒收本机审计批次的原因；之后有批次被收下即清空
+	syncWhy                   string                 // 最近一次同步失败是不是存储故障：ipc.StorageGateway、StorageLocal 或空
 	proofIssued, proofExpires int64
 
 	// 时钟可信（POL-05）：clockBad 非空时业务全部暂停；clockGen 每判一次失信加一，syncGen 是在途同步开始时的 clockGen，
@@ -673,10 +676,13 @@ func (d *daemon) startAudit(ctx context.Context) {
 			for i, r := range resp.Results {
 				if r.Status != control.AuditAccepted && r.Status != control.AuditDuplicate {
 					d.log.Warn("网关拒收审计批次，保留在本机队列", "batch", pend[i].Seq, "reason", r.Reason)
+					why := rejectText(pend[i].Seq, r.Reason)
+					d.auditRejected.Store(&why)
 					central = -1
 					return
 				}
 				central = 1
+				d.auditRejected.Store(nil)
 				if err := d.book.AuditAck(actx, pend[i].Seq); err != nil {
 					return
 				}
@@ -686,6 +692,33 @@ func (d *daemon) startAudit(ctx context.Context) {
 			d.log.Warn("清理已确认的审计批次失败", "error", err)
 		}
 	}()
+}
+
+// rejectText 写出网关拒收的原因。原因来自网关，只保留可打印字符并限长后再显示。
+func rejectText(batch uint64, reason string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range reason {
+		if n >= 80 {
+			b.WriteString("…")
+			break
+		}
+		if unicode.IsPrint(r) && !unicode.Is(unicode.Bidi_Control, r) {
+			b.WriteRune(r)
+			n++
+		}
+	}
+	if b.Len() == 0 {
+		b.WriteString("没有给出原因")
+	}
+	return fmt.Sprintf("第 %d 批：%s", batch, b.String())
+}
+
+func (d *daemon) auditReject() string {
+	if p := d.auditRejected.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 // makeAck 为当前策略版本签一份应用结果（GW-03、X03）。“已应用”的含义是：本机已按这个版本
@@ -739,6 +772,7 @@ func (d *daemon) probe(ctx context.Context) {
 	for _, p := range d.loaded.Peers {
 		pi := d.tn.Path(p.IP)
 		path := pi.State
+		d.noteIdentity(p.DeviceID, pi, nowT)
 		if path != tunnel.PathNone {
 			delete(d.retry, p.DeviceID)
 		}
@@ -821,6 +855,36 @@ func backoff(every, base, max time.Duration) time.Duration {
 		return min(base, max)
 	}
 	return min(2*every, max)
+}
+
+// noteIdentity 记下一个已知设备的会话证书是否与登记的相符（OPS-04 身份不符提醒）。
+// 不符的会话已由 Path 拆除；拆除之后到下一次连上之间路径为空，这期间不算恢复。
+// 冒用者与真设备同时在线时，真设备会在两次冒用之间重新连上：要等它以登记的证书连着、
+// 且 --alert-after 内没有再出现不符，才算恢复，免得同一件事反复记成新事件。
+func (d *daemon) noteIdentity(id string, pi tunnel.PathInfo, now time.Time) {
+	switch {
+	case pi.Mismatch != "":
+		d.idBad[identityKey(id, pi.Mismatch)] = now
+	case pi.State != tunnel.PathNone:
+		for _, why := range identityWhy {
+			k := identityKey(id, why)
+			if t, ok := d.idBad[k]; ok && now.Sub(t) >= d.o.alertAfter {
+				delete(d.idBad, k)
+			}
+		}
+	}
+}
+
+var identityWhy = []string{tunnel.MismatchNonconforming, tunnel.MismatchUnregistered}
+
+func identityKey(id, why string) string { return "identity/" + id + "/" + why }
+
+// identityText 是身份不符事件的说明；不带对端的真实地址与证书指纹（锁屏时只显示“有待处理的组网事件”）。
+func identityText(ip, why string) string {
+	if why == tunnel.MismatchNonconforming {
+		return ip + " 出示的隧道证书不符合本网络的签发约束，会话已拆除，不放行"
+	}
+	return ip + " 出示的隧道证书不是登记的那张（可能已被替换或撤销），会话已拆除，不放行"
 }
 
 // whyNone 给出到一个对端没有可用数据路径的最近原因（故障表第 3 行“最近失败原因和重试状态”）。
@@ -1015,11 +1079,11 @@ func (d *daemon) tick(ctx context.Context) {
 	if d.book.Held() > 0 {
 		n, err := d.book.RetryHeld(ctx, d.world())
 		if n > 0 {
-			d.log.Info("此前没写进本机库的拒绝、撤回或取消已写入", "count", n)
+			d.log.Info("此前没写进本机库的拒绝、撤回、取消或缩短已写入", "count", n)
 			d.kickSend(ctx)
 		}
 		if err != nil && n == 0 && now.Unix()%60 == 0 {
-			d.log.Warn("拒绝、撤回或取消仍没能写进本机库，维持阻断", "pending", d.book.Held(), "error", err)
+			d.log.Warn("拒绝、撤回、取消或缩短仍没能写进本机库，维持收紧", "pending", d.book.Held(), "error", err)
 		}
 	}
 	if d.clockBad == "" && d.storageBad == "" && now.Sub(d.wallHigh) >= wallHighEvery {

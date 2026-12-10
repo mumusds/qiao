@@ -62,12 +62,15 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
   /v1/ops:
     post:
-      summary: 执行一次本机操作（申请、编辑、取消、批准、拒绝、撤回、删除）
+      summary: 执行一次本机操作（申请、编辑、取消、批准、拒绝、撤回、缩短、删除）
       description: >
         角色：operate。approve 必须带 expect_revision 与 expect_digest（操作者所见申请的修订号与摘要），
-        不符返回 409；deny、withdraw、edit 可以不带，带了就必须相符。
+        不符返回 409；deny、withdraw、shorten、edit 可以不带，带了就必须相符。
         幂等性：request / draft 每次新建一条（同一对端同一端口已有有效授权时不新建，返回 409）；其余操作重复执行得到相同终态或 409。
         deny / withdraw 的顺序固定：先在数据面封住，再落盘决定与待发通知，再读回核对。
+        shorten（入口、已批准）：截止改为从现在起 seconds 之后（3600、28800、86400），须早于现在的截止，否则 400；
+        起点不变。新截止先在本机判定里生效、再落盘，下发后读回闸门上的截止；已签过回执的，同一事务里签一份
+        序号更高、截止更早的回执发给来源端。要延长须由来源端重新申请。
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/Op"}}}
@@ -92,6 +95,69 @@ paths:
         "200": {description: 检查结果, content: {application/json: {schema: {$ref: "#/components/schemas/Service"}}}}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /v1/audit:
+    get:
+      summary: 本机授权日志（CL-05、X04）：已签名的批次与还没封批的事件
+      description: >
+        角色：read。已签名的批次先用本机设备绑定里的日志公钥验签并核对与上一批首尾相接，核对不过的批次列在 bad 里、其中的事件不列出。
+        按事件序号从旧到新，只取符合条件的最新 limit 条（缺省与上限都是 10000）。读库与验签不占 qiaod 主循环。
+        连接日志不在这里（/v1/connections），它不签名、不导出（勘误 D1）。
+      parameters:
+        - {name: since, in: query, schema: {type: integer, minimum: 0}, description: 事件时刻（Unix 秒）不早于它}
+        - {name: until, in: query, schema: {type: integer, minimum: 0}, description: 事件时刻早于它}
+        - {name: peer, in: query, schema: {type: string, maxLength: 256}, description: 对端：现在的对端的设备编号、组网地址或名称；已不在规则里的对端按设备编号原样筛选}
+        - {name: kind, in: query, schema: {type: string, pattern: "^[a-z.]{0,32}$"}, description: 种类，如 grant.withdrawn；以“.”结尾表示一类，如 grant.}
+        - {name: limit, in: query, schema: {type: integer, minimum: 0}, description: 0 或超过 10000 时取 10000}
+      responses:
+        "200":
+          description: 日志
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, matched, batches, unsealed]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        seq: {type: integer}
+                        at: {type: integer, description: 本机时钟}
+                        kind: {type: string, description: "request.sent、request.cancelled、request.delivered、request.received、request.expired、grant.approved、grant.applied、grant.active、grant.denied、grant.withdrawn、grant.expired、grant.shortened"}
+                        direction: {type: string, enum: [out, in]}
+                        request_id: {type: string}
+                        revision: {type: integer}
+                        peer: {type: string, description: 对端设备编号}
+                        proto: {type: string}
+                        port: {type: integer}
+                        seconds: {type: integer}
+                        not_before: {type: integer}
+                        not_after: {type: integer}
+                        rule_id: {type: string}
+                        policy_version: {type: integer}
+                        batch: {type: integer, description: 所在批次；没有出现 = 还没封批}
+                        acked: {type: boolean, description: 所在批次网关已收下}
+                  matched: {type: integer, description: 符合条件的总条数；多于 entries 时只列出了最新的}
+                  batches: {type: integer, description: 本机还留着的批次数}
+                  first_batch: {type: integer, description: 留着的最早一批；大于 1 表示更早的已过本机保留期删除}
+                  unsealed: {type: integer}
+                  bad: {type: array, items: {type: integer}, description: 验签或首尾核对不过的批次}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /v1/audit/export:
+    post:
+      summary: 签名导出本机授权日志（CL-05、X04）
+      description: >
+        角色：operate（导出前先把还没封批的事件封批，用本机日志密钥签名，改动本机库）。没有请求体。
+        应答就是导出文件（qiao.audit-export.v1），逐批写出：format、exported_at、note、trust（信任根）、binding（本机设备绑定原文）、
+        batches（签名批次原文，base64，按批次序号）。只含公开材料与签名原文，不含密钥；连接日志不导出。
+        写出任何内容之前失败时回错误（例如本机还没有授权事件，422）；写到一半失败时连接中断，客户端得到不完整的 JSON，须当作失败。
+        离线验证：qiaoctl audit verify，信任根指纹须经独立途径得到。
+      responses:
+        "200": {description: 导出文件, content: {application/json: {schema: {type: object}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
 components:
   responses:
     Error:
@@ -109,13 +175,14 @@ components:
       required: [kind]
       additionalProperties: false
       properties:
-        kind: {type: string, enum: [request, draft, submit, edit, cancel, approve, deny, withdraw, delete]}
+        kind: {type: string, enum: [request, draft, submit, edit, cancel, approve, deny, withdraw, shorten, delete]}
         id: {type: string, description: 申请编号（request / draft 之外都需要）}
         direction: {type: string, enum: [in, out], description: delete 用}
         peer: {type: string, description: 对端的设备编号、组网地址或名称（request / draft）}
         proto: {type: string, enum: [tcp, udp, any], description: "any：目的设备的全部 TCP 与 UDP 端口（ADR 0016），此时 port 须为 0 或省略"}
         port: {type: integer, minimum: 0, maximum: 65535, description: "tcp、udp 时为 1～65535"}
-        seconds: {type: integer, minimum: 0, description: "时长：3600、28800、86400；0 = 永久（直到撤回）"}
+        seconds: {type: integer, minimum: 0, description: "时长：3600、28800、86400；0 = 永久（直到撤回）。shorten 时是从现在起再放行多久，不能为 0"}
+        note: {type: string, maxLength: 800, description: "申请说明（request、draft、edit；UX-02）：至多 200 个字符，字符规则同显示名（拒绝控制字符与双向控制符，NFC 规范化）。edit 时不给表示不改，给空串表示删除"}
         expect_revision: {type: integer}
         expect_digest: {type: string, description: "Row.digest：卡片摘要（申请原文摘要与对端此刻显示名一起的 SHA-256，十六进制；ADR 0019）"}
     Service:
@@ -156,6 +223,7 @@ components:
         request_id: {type: string}
         revision: {type: integer}
         digest: {type: string, description: "卡片摘要：SHA-256(\"qiao-card-v1\" 0 申请原文摘要 0 对端此刻显示名)，十六进制。对端改名后随之变化，旧的 expect 不再匹配（UX-01、ADR 0019）"}
+        note: {type: string, description: "申请说明（UX-02）：来源端写的一句话；入口行取自已验签的申请原文。只在卡片上显示，不参与判定，不上传网关"}
         direction: {type: string, enum: [in, out]}
         peer: {type: string, description: 对端设备编号}
         peer_name: {type: string}
@@ -219,6 +287,7 @@ components:
             warn: {type: boolean, description: 用量达到上限的 80%}
             full: {type: boolean, description: 已满。新建申请与批准被拒绝（错误码 conflict）}
             backlog: {type: boolean, description: "中央积压（规格 L322）：同步正常，但审计批次连续 3 轮没被网关收下。正常时不出现"}
+            rejected: {type: string, description: "网关最近一次拒收本机批次的原因，形如“第 3 批：签发时间在将来（请检查设备时钟）”；之后有批次被收下即不出现。原因来自网关，只保留可打印字符并限长"}
         drop_out_dst: {type: integer}
         drop_out_src: {type: integer}
         drop_in_src: {type: integer}
@@ -228,7 +297,7 @@ components:
       properties:
         id: {type: integer}
         seq: {type: integer}
-        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt, storage, audit, conflict]}
+        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt, storage, audit, conflict, identity_mismatch]}
         key: {type: string}
         subject: {type: string}
         detail: {type: string}

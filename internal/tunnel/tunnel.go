@@ -221,17 +221,21 @@ func (t *Tunnel) Block(inbound bool, r Rule) {
 // IsOpen 读回闸门的实际状态：某个范围此刻是否放行。签发生效回执之前用它核实。
 // 它按这条规则自己的键查：具体端口的规则被撤回后，即使同一对端另有“全部端口”的授权仍在放行，这里也回答“已关”。
 func (t *Tunnel) IsOpen(inbound bool, r Rule) bool {
+	return time.Now().Unix() < t.OpenUntil(inbound, r)
+}
+
+// OpenUntil 读回闸门上这个范围的截止（Unix 秒；0 = 不在表里，即不放行）。缩短之后用它核实新截止已经生效。
+func (t *Tunnel) OpenUntil(inbound bool, r Rule) int64 {
 	st := t.gate.state.Load()
 	k, valid := keyOf(r)
 	if !valid {
-		return false
+		return 0
 	}
 	m := st.out
 	if inbound {
 		m = st.in
 	}
-	u, ok := m[k]
-	return ok && time.Now().Unix() < u
+	return m[k]
 }
 
 // SetPeerCerts 给出每个对端此刻接受的隧道证书指纹（来自已验证的设备绑定；续证的重叠窗口内是新旧两张）。
@@ -297,10 +301,17 @@ const (
 type PathInfo struct {
 	State  PathState
 	Remote netip.AddrPort
-	// CertOK 为假表示对端出示的证书不符合本项目的签发约束（多地址、带不安全网络等）；
-	// 这种会话已被拆除。
-	CertOK bool
+	// CertOK 为假表示对端出示的证书不符合本项目的签发约束（多地址、带不安全网络等），
+	// 或不是该设备登记的那张；这种会话已被拆除。Mismatch 给出是哪一种。
+	CertOK   bool
+	Mismatch string
 }
+
+// 会话证书不符的原因（PathInfo.Mismatch；OPS-04 身份不符提醒按设备与原因合并）。
+const (
+	MismatchNonconforming = "nonconforming" // 不符合本项目的签发约束：多地址、地址不是这个对端、带额外网段等
+	MismatchUnregistered  = "unregistered"  // 不是该设备已验证绑定里的那张（例如已被替换或撤销的旧证书）
+)
 
 // RelayDrops 取出并清零各节点自上次调用以来因中继限速被丢弃的包数，按节点的组网地址（网关用，GW-02）。
 func (t *Tunnel) RelayDrops() map[netip.Addr]uint64 { return t.ctrl.QiaoRelayDrops() }
@@ -313,14 +324,14 @@ func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	}
 	if err := nebcert.Conforms(h.Cert); err != nil || len(h.VpnAddrs) != 1 || h.VpnAddrs[0] != peer {
 		t.ctrl.CloseTunnel(peer, false)
-		return PathInfo{State: PathNone}
+		return PathInfo{State: PathNone, Mismatch: MismatchNonconforming}
 	}
 	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
 		fp, err := h.Cert.Fingerprint()
 		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(fp, w) }) {
 			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行。
 			t.ctrl.CloseTunnel(peer, false)
-			return PathInfo{State: PathNone}
+			return PathInfo{State: PathNone, Mismatch: MismatchUnregistered}
 		}
 	}
 	switch {

@@ -686,6 +686,20 @@ func TestSetCertRenewal(t *testing.T) {
 		t.Fatal("只认新证书后会话被拆了")
 	}
 	ping("after")
+	// 登记的换成另一张（例如这台设备已换机）：会话出示的不是登记的那张，拆除并给出原因（OPS-04）。
+	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {strings.Repeat("0", 64)}})
+	if p := b.tun.Path(a.ip); p.State != PathNone || p.CertOK || p.Mismatch != MismatchUnregistered {
+		t.Fatalf("会话证书不是登记的那张时: %+v", p)
+	}
+	// 续证换证书时两端可能各留一条会话；每次 Path 拆掉当前那条，剩下的下一次照样拆。
+	for i := 0; i < 5 && b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil; i++ {
+		if p := b.tun.Path(a.ip); p.State != PathNone {
+			t.Fatalf("剩下的会话没有拆除: %+v", p)
+		}
+	}
+	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
+		t.Fatal("证书不是登记的那张，会话没有拆除")
+	}
 }
 
 // far 是测试里规则的截止：远在测试结束之后。

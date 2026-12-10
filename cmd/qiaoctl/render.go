@@ -106,6 +106,14 @@ func rule(s cli.Style, title string) string {
 }
 
 // cardTTY 打印批准卡片（UX-02）。指纹整行显示，不截断：名称可以改，身份看指纹。
+// noteSource 说明申请说明是谁写的：对方写的只供参考，核对以名称、地址与指纹为准（UX-02）。
+func noteSource(r *ipc.Row) string {
+	if r.Direction == "in" {
+		return "对方填写，只供参考"
+	}
+	return "本机填写"
+}
+
 func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time) {
 	inbound := r.Direction == "in"
 	me, peer := dash(st.Self.Name), dash(r.PeerName)
@@ -131,6 +139,9 @@ func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time
 	field("范围", s.Accent(sc)+"  "+dir)
 	if r.Proto == core.ProtoAny && inbound {
 		field("    ", s.Warn(allPortsWarning))
+	}
+	if r.Note != "" {
+		field("说明", r.Note+"  "+s.Dim(noteSource(r)))
 	}
 	limit := "中央策略没有覆盖这次访问的规则（不会放行）"
 	switch {
@@ -348,7 +359,7 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 
 var eventKindText = map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
 	grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试", grants.EvHalt: "全部暂停",
-	grants.EvStorage: "存储故障", grants.EvAudit: "审计日志", grants.EvConflict: "网段冲突"}
+	grants.EvStorage: "存储故障", grants.EvAudit: "审计日志", grants.EvConflict: "网段冲突", grants.EvIdentityMismatch: "身份不符"}
 
 // eventTTY 打印一条事件：时间、种类、说明各占一列，已恢复的变暗。
 func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
@@ -361,7 +372,8 @@ func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
 	switch {
 	case e.Resolved != 0:
 		kind = s.Dim(kind)
-	case e.Kind == grants.EvApplyFailed || e.Kind == grants.EvProof || e.Kind == grants.EvIPCDenied || e.Kind == grants.EvHalt || e.Kind == grants.EvConflict:
+	case e.Kind == grants.EvApplyFailed || e.Kind == grants.EvProof || e.Kind == grants.EvIPCDenied || e.Kind == grants.EvHalt || e.Kind == grants.EvConflict ||
+		e.Kind == grants.EvIdentityMismatch:
 		kind = s.Bad(kind)
 	default:
 		kind = s.Warn(kind)
@@ -395,6 +407,8 @@ func nextStep(kind, id string) string {
 		return "已拒绝；对方可以重新申请。"
 	case ipc.OpWithdraw:
 		return "本机不再放行这条访问。"
+	case ipc.OpShorten:
+		return "新的截止已在本机生效，到点新旧连接一起停止；对方收到更新的回执后显示同一截止。查看：qiaoctl in"
 	case ipc.OpCancel:
 		return "已撤回；以后再要访问需要重新申请。"
 	}

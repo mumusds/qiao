@@ -19,6 +19,7 @@ const (
 	AuditGrantDenied      = "grant.denied"      // in：本机拒绝；out：收到对方的拒绝
 	AuditGrantWithdrawn   = "grant.withdrawn"   // in：本机撤回；out：收到对方的撤回
 	AuditGrantExpired     = "grant.expired"     // in/out：批准到期
+	AuditGrantShortened   = "grant.shortened"   // in：本机缩短了已批准的时长；out：本机采用了对方缩短后的生效回执
 )
 
 // AuditEvent 是一条审计事件。
@@ -65,7 +66,7 @@ var ErrBadAuditBatch = errors.New("core: 审计批次字段不合法")
 
 var auditKinds = map[string]bool{AuditRequestSent: true, AuditRequestCancelled: true, AuditRequestDelivered: true, AuditRequestReceived: true,
 	AuditRequestExpired: true, AuditGrantApproved: true, AuditGrantApplied: true, AuditGrantActive: true, AuditGrantDenied: true,
-	AuditGrantWithdrawn: true, AuditGrantExpired: true}
+	AuditGrantWithdrawn: true, AuditGrantExpired: true, AuditGrantShortened: true}
 
 // Validate 检查批次的自洽性：序号连续、种类与范围合法、长度受限。签名与链由调用方核对。
 func (b *AuditBatch) Validate() error {

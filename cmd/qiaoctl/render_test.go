@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/doctor"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
@@ -211,6 +212,19 @@ func TestPeersTTYHealth(t *testing.T) {
 			t.Errorf("本机库与审计：缺少 %q：\n%s", want, out)
 		}
 	}
+	// 网关拒收比中央积压更具体：显示原因与处置（M1-E1 遗留）。
+	st.Audit.Rejected = "第 3 批：签发时间在将来（请检查设备时钟）"
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out = strip(buf.String())
+	for _, want := range []string{"网关拒收本机的审计日志（第 3 批：签发时间在将来", "→ 请网关管理员在网站“审计”页查看拒收诊断"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("网关拒收：缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "中央积压") {
+		t.Errorf("网关拒收时不再另显示中央积压：\n%s", out)
+	}
 	st.Storage, st.Audit = "", grants.AuditStatus{}
 	buf.Reset()
 	peersTTY(&buf, cli.Style{On: true}, st, now)
@@ -244,7 +258,7 @@ func TestEventTTYAndNextStep(t *testing.T) {
 	if strings.Count(out, "qiaoctl approve") != 1 {
 		t.Error("只有未处理的申请才给出处理命令")
 	}
-	for _, k := range []string{ipc.OpRequest, ipc.OpDraft, ipc.OpApprove, ipc.OpDeny, ipc.OpWithdraw, ipc.OpCancel, ipc.OpSubmit} {
+	for _, k := range []string{ipc.OpRequest, ipc.OpDraft, ipc.OpApprove, ipc.OpDeny, ipc.OpWithdraw, ipc.OpShorten, ipc.OpCancel, ipc.OpSubmit} {
 		if nextStep(k, "req-1") == "" {
 			t.Errorf("%s 没有下一步提示", k)
 		}
@@ -283,5 +297,57 @@ func TestLinkText(t *testing.T) {
 	}
 	if got := linkText(ipc.Link{Link: grants.Link{Peer: "dev-x", Path: "direct", Up: 1}}, time.UTC); !strings.Contains(got, "dev-x") {
 		t.Errorf("不在册的对端应显示编号：%q", got)
+	}
+}
+
+// TestAuditText：本机授权日志每条一行、按显示宽度对齐；签名状态、只列最新、已删除的早期批次、被改动的批次都写明。
+func TestAuditText(t *testing.T) {
+	st, _ := sample()
+	st.Peers = append(st.Peers, ipc.Peer{DeviceID: "dev-c", Name: "构建机 02", IP: "10.77.0.6"})
+	log := &grants.AuditLog{Matched: 9, Batches: 2, FirstBatch: 4, Unsealed: 1, Bad: []uint64{6}, Entries: []grants.AuditEntry{
+		{Seq: 7, At: 1_800_000_000, Kind: core.AuditGrantApproved, Direction: "in", RequestID: "req-41c0", Peer: "dev-c", Proto: "tcp", Port: 443, NotAfter: 1_800_028_800, Batch: 5, Acked: true},
+		{Seq: 8, At: 1_800_000_060, Kind: core.AuditRequestSent, Direction: "out", RequestID: "req-5a1f", Peer: "dev-zz", Proto: "udp", Port: 5353, Seconds: 3600, Batch: 5},
+		{Seq: 9, At: 1_800_000_120, Kind: core.AuditGrantWithdrawn, Direction: "in", RequestID: "req-41c0", Peer: "dev-c", Proto: "tcp", Port: 443},
+	}}
+	var buf bytes.Buffer
+	auditText(&buf, cli.Style{}, log, st, time.UTC)
+	out := buf.String()
+	lines := strings.Split(out, "\n")
+	col := func(l string) int { return cli.Width(l[:strings.Index(l, "req-")]) }
+	if !strings.HasPrefix(lines[0], "时间") || col(lines[1]) != col(lines[2]) || col(lines[2]) != col(lines[3]) {
+		t.Fatalf("没有对齐：\n%s", out)
+	}
+	for _, want := range []string{"01-15 08:00:00  入口  批准", "构建机 02（10.77.0.6）", "tcp/443", "至 01-15 16:00", "第 5 批 · 网关已收",
+		"出口  发出申请", "dev-zz", "申请 1 小时", "待签", "共 9 条符合条件，只列出最新的 3 条", "更早的第 1～3 批", "第 6 批验签或首尾核对不过",
+		"有 1 条还没有签名", "连接日志另见 qiaoctl connections"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("缺少 %q：\n%s", want, out)
+		}
+	}
+	buf.Reset()
+	auditText(&buf, cli.Style{}, &grants.AuditLog{Entries: []grants.AuditEntry{}}, nil, time.UTC)
+	if !strings.HasPrefix(buf.String(), "没有符合条件的授权事件。") {
+		t.Fatal(buf.String())
+	}
+}
+
+func TestParseWhen(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.Local)
+	for in, want := range map[string]int64{
+		"":                     0,
+		"30m":                  now.Add(-30 * time.Minute).Unix(),
+		"7d":                   now.Add(-7 * 24 * time.Hour).Unix(),
+		"2026-12-09":           time.Date(2026, 12, 9, 0, 0, 0, 0, time.Local).Unix(),
+		"2026-12-09 15:04":     time.Date(2026, 12, 9, 15, 4, 0, 0, time.Local).Unix(),
+		"2026-12-09T15:04:05Z": time.Date(2026, 12, 9, 15, 4, 5, 0, time.UTC).Unix(),
+	} {
+		if got, err := parseWhen("--since", in, now); err != nil || got != want {
+			t.Errorf("%q：%d %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"1x", "-2h", "0d", "yesterday"} {
+		if _, err := parseWhen("--since", bad, now); err == nil {
+			t.Errorf("%q 应报错", bad)
+		}
 	}
 }

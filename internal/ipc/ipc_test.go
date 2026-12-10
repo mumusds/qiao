@@ -28,6 +28,10 @@ type fakeBackend struct {
 	denied []string
 	events []grants.Event
 	row    grants.Row // 唯一的一条入站申请
+	audit  []grants.AuditFilter
+	// exportFail：""、before、after，见 AuditExport
+	exportFail string
+	exports    int
 }
 
 func (f *fakeBackend) Status(context.Context) (*Status, error) {
@@ -74,6 +78,30 @@ func (f *fakeBackend) Events(_ context.Context, after int64) ([]grants.Event, er
 
 func (f *fakeBackend) Check(context.Context, string) (*Service, error) {
 	return &Service{State: "open", At: 1}, nil
+}
+
+func (f *fakeBackend) Audit(_ context.Context, fl grants.AuditFilter) (*grants.AuditLog, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audit = append(f.audit, fl)
+	return &grants.AuditLog{Entries: []grants.AuditEntry{{Seq: 1, Kind: "grant.approved", Peer: fl.Peer}}, Matched: 1}, nil
+}
+
+// AuditExport 模拟导出：exportFail 为 before 时什么都没写就失败，为 after 时写到一半失败。
+func (f *fakeBackend) AuditExport(_ context.Context, w io.Writer) error {
+	f.mu.Lock()
+	mode := f.exportFail
+	f.exports++
+	f.mu.Unlock()
+	if mode == "before" {
+		return Errf(CodeFailed, "本机还没有授权事件可导出")
+	}
+	io.WriteString(w, `{"format":"x","batches":[`)
+	if mode == "after" {
+		return errors.New("中途出错")
+	}
+	_, err := io.WriteString(w, strings.Repeat(`"AAAA",`, 1000)+`"AAAA"]}`)
+	return err
 }
 
 func (f *fakeBackend) Denied(_ context.Context, c Caller, action, object string) {
@@ -202,6 +230,67 @@ func TestOperateFlow(t *testing.T) {
 	}
 }
 
+// TestAudit：查看与导出本机授权日志（X04）。筛选条件原样到达后端；不合规的条件被拒；
+// 导出在写出之前失败时回带原因的错误，写到一半失败时客户端报错而不是当作完整文件。
+func TestAudit(t *testing.T) {
+	be, sock := start(t, selfAuth())
+	c := NewClient(sock)
+	ctx := context.Background()
+	f := grants.AuditFilter{Since: 100, Until: 200, Peer: "设备 a", Kind: "grant.", Limit: 5}
+	got, err := c.Audit(ctx, f)
+	if err != nil || got.Matched != 1 || len(got.Entries) != 1 || got.Entries[0].Peer != "设备 a" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := c.Audit(ctx, grants.AuditFilter{Limit: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	be.mu.Lock()
+	if len(be.audit) != 2 || be.audit[0] != f || be.audit[1].Limit != grants.MaxAuditList {
+		t.Fatalf("到达后端的筛选条件 %+v", be.audit)
+	}
+	be.mu.Unlock()
+	for _, q := range []string{"since=-1", "limit=x", "kind=GRANT", "kind=grant%3Bdrop", "peer=" + strings.Repeat("x", 257), "kind=" + strings.Repeat("a", 33)} {
+		resp := rawGet(t, sock, "/v1/audit?"+q)
+		if resp.StatusCode != 400 {
+			t.Errorf("%s：%d", q, resp.StatusCode)
+		}
+	}
+	var buf strings.Builder
+	if err := c.AuditExport(ctx, &buf); err != nil || !strings.HasSuffix(buf.String(), `"AAAA"]}`) {
+		t.Fatalf("导出：%v %d", err, buf.Len())
+	}
+	be.mu.Lock()
+	be.exportFail = "before"
+	be.mu.Unlock()
+	buf.Reset()
+	if err := c.AuditExport(ctx, &buf); code(err) != CodeFailed || !strings.Contains(err.Error(), "没有授权事件") || buf.Len() != 0 {
+		t.Fatalf("写出之前失败：%v %q", err, buf.String())
+	}
+	be.mu.Lock()
+	be.exportFail = "after"
+	be.mu.Unlock()
+	buf.Reset()
+	c.AuditExport(ctx, &buf)
+	var v any
+	if json.Unmarshal([]byte(buf.String()), &v) == nil {
+		t.Fatal("写到一半失败时得到的不应是完整的 JSON")
+	}
+}
+
+func rawGet(t *testing.T, sock, path string) *http.Response {
+	t.Helper()
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", sock)
+	}}}
+	resp, err := hc.Get("http://qiaod" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp
+}
+
 func TestEventsLongPoll(t *testing.T) {
 	be, sock := start(t, selfAuth())
 	c := NewClient(sock)
@@ -303,7 +392,8 @@ func TestOtherAccountDenied(t *testing.T) {
 	}
 	// 无任何组的业务账户：什么都做不了。
 	got := run(other)
-	if got["status"] != CodeForbidden || got["approve"] != CodeForbidden || got["withdraw"] != CodeForbidden || got["check"] != CodeForbidden || got["events"] != CodeForbidden {
+	if got["status"] != CodeForbidden || got["approve"] != CodeForbidden || got["withdraw"] != CodeForbidden || got["shorten"] != CodeForbidden ||
+		got["check"] != CodeForbidden || got["events"] != CodeForbidden || got["audit"] != CodeForbidden || got["export"] != CodeForbidden {
 		t.Fatalf("无权账户得到 %v", got)
 	}
 	be.mu.Lock()
@@ -312,18 +402,23 @@ func TestOtherAccountDenied(t *testing.T) {
 	if state != grants.StPending || ops != 0 {
 		t.Fatalf("无权账户的调用到达了后端：state=%s ops=%d", state, ops)
 	}
-	for _, want := range []string{"65534/status/", "65534/approve/req-1", "65534/withdraw/req-1", "65534/check/", "65534/events/"} {
+	for _, want := range []string{"65534/status/", "65534/approve/req-1", "65534/withdraw/req-1", "65534/shorten/req-1", "65534/check/", "65534/events/",
+		"65534/audit/", "65534/audit.export/"} {
 		if !strings.Contains(denied, want) {
 			t.Errorf("越权记录缺少 %s：%s", want, denied)
 		}
 	}
 	// 只读组的账户：能看，不能批准。
 	got = run(other + 1)
-	if got["status"] != "read" || got["approve"] != CodeForbidden || got["withdraw"] != CodeForbidden || got["events"] != "ok" {
+	if got["status"] != "read" || got["approve"] != CodeForbidden || got["withdraw"] != CodeForbidden || got["shorten"] != CodeForbidden || got["events"] != "ok" ||
+		got["audit"] != "ok" || got["export"] != CodeForbidden {
 		t.Fatalf("只读账户得到 %v", got)
 	}
 	be.mu.Lock()
 	defer be.mu.Unlock()
+	if be.exports != 0 {
+		t.Fatal("没有操作权限的账户触发了导出（导出会封批签名）")
+	}
 	if be.row.State != grants.StPending || len(be.ops) != 0 {
 		t.Fatal("只读账户的批准生效了")
 	}
@@ -350,10 +445,16 @@ func helperClient() {
 	set("approve", err, "ok")
 	_, err = c.Do(ctx, Op{Kind: OpWithdraw, ID: "req-1"})
 	set("withdraw", err, "ok")
+	_, err = c.Do(ctx, Op{Kind: OpShorten, ID: "req-1", Seconds: 3600})
+	set("shorten", err, "ok")
 	_, err = c.Check(ctx, "req-1")
 	set("check", err, "ok")
 	_, err = c.Events(ctx, 0, 0)
 	set("events", err, "ok")
+	_, err = c.Audit(ctx, grants.AuditFilter{})
+	set("audit", err, "ok")
+	err = c.AuditExport(ctx, io.Discard)
+	set("export", err, "ok")
 	json.NewEncoder(os.Stdout).Encode(res)
 	os.Exit(0)
 }

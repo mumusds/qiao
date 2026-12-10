@@ -13,6 +13,8 @@ import time
 DURATIONS = [("1h", 3600, "1 小时"), ("8h", 8 * 3600, "8 小时"), ("24h", 24 * 3600, "24 小时"), ("permanent", 0, "永久")]
 # 申请时默认选的时长：永久（直到任一方撤回）。负责人决定，见 ADR 0015；中央上限更短时以上限为准。
 DEFAULT_REQUEST = "permanent"
+# 申请说明（UX-02）的字符上限；字符规则由 qiaod 按显示名的规则核对。
+NOTE_MAX = 200
 
 SERVICES = {22: "SSH", 80: "HTTP", 443: "HTTPS", 3389: "远程桌面", 5432: "PostgreSQL", 3306: "MySQL", 6379: "Redis", 8080: "HTTP", 11434: "模型服务"}
 
@@ -43,6 +45,8 @@ SERVICE_TEXT = {
     "not_allowed": "本机此刻不放行，未检查",
     "unsupported": "这种协议不支持连接检查",
 }
+# 状态类事件：未恢复期间显示“仍在发生”，并弹气泡（同类按设备与原因合并，见 qiaod）。
+ONGOING = ("apply_failed", "proof", "sync_failed", "path_down", "halt", "storage", "audit", "conflict", "identity_mismatch")
 EVENT_TEXT = {
     "request_new": "新的访问申请",
     "apply_failed": "规则未生效",
@@ -54,6 +58,7 @@ EVENT_TEXT = {
     "storage": "存储故障",
     "audit": "审计日志",
     "conflict": "网段冲突",
+    "identity_mismatch": "身份不符",
 }
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
@@ -204,6 +209,9 @@ def audit_text(status):
     if a.get("full"):
         return ("本地已无法记账：审计队列已满，新的申请与批准暂停；已生效的授权、拒绝与撤回照常",
                 "恢复与网关的同步后自动上传并腾出队列；也可调大 qiaod 的 --audit-max-bytes", "bad")
+    if a.get("rejected"):
+        return ("网关拒收本机的审计日志（%s），被拒的批次留在本机每轮重试，业务不受影响" % a["rejected"],
+                "请网关管理员在网站“审计”页查看拒收诊断；原因是签发时间在将来时，先校准本机时钟", "warn")
     if a.get("backlog"):
         text = "中央积压：%d 批审计日志没有传到网关" % a.get("unsent", 0)
         if a.get("oldest"):
@@ -261,12 +269,21 @@ def row_view(row, now=None):
     }
 
 
-def row_actions(row):
+def shorten_options(row, now=None):
+    """缩短时可选的时长（从现在起再放行多久，UX-07）：与批准同一组选项，只列比现在的截止更早的。"""
+    now = time.time() if now is None else now
+    end = row.get("not_after", 0)
+    return [k for k, sec, _ in DURATIONS if sec and (end == 0 or now + sec < end)]
+
+
+def row_actions(row, now=None):
     """这一行此刻能做的操作：(键, 文字)。能否执行最终由 qiaod 按调用者账户判定。"""
     stage, inbound = row.get("stage"), row.get("direction") == "in"
     if inbound:
         if stage == "wait_me":
             return [("review", "查看并处理")]
+        if stage in ("allowed", "suspended", "wait_notify") and shorten_options(row, now):
+            return [("shorten", "缩短"), ("withdraw", "立即阻断")]
         if stage in ("allowed", "suspended", "wait_notify", "apply_failed"):
             return [("withdraw", "立即阻断")]
     else:
@@ -313,6 +330,7 @@ DONE_TEXT = {
     "approve": "已允许。本机规则生效后对方才连得上，状态见“别人访问我”。",
     "deny": "已拒绝这条申请。",
     "withdraw": "已阻断：本机不再放行这条访问。",
+    "shorten": "已缩短：到点本机停止放行，对方收到更新的回执后显示同一截止。",
     "cancel": "已撤回。",
     "delete": "已从列表删除。",
     "edit": "已修改。",
@@ -432,7 +450,7 @@ def merge_events(known, new):
 
 
 def inbox(events, status=None, now=None):
-    """事件收件箱（OPS-04）：新的申请、规则未生效、证明异常、同步失败、持续断线、越权尝试。
+    """事件收件箱（OPS-04）：新的申请、规则未生效、证明异常、同步失败、持续断线、越权尝试、身份不符等。
 
     每条给出：时间、标题、说明、是否已恢复、可打开的申请编号。来源都是本机服务的记录。
     """
@@ -446,7 +464,7 @@ def inbox(events, status=None, now=None):
         kind = e.get("kind", "")
         resolved = bool(e.get("resolved"))
         tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad",
-                                       "storage": "bad", "conflict": "bad"}.get(kind, "warn")
+                                       "storage": "bad", "conflict": "bad", "identity_mismatch": "bad"}.get(kind, "warn")
         detail = e.get("detail", "")
         subject = e.get("subject", "")
         open_id = ""
@@ -460,7 +478,7 @@ def inbox(events, status=None, now=None):
                     resolved, tone = True, "off"
         elif subject in names and names[subject] not in detail:
             detail = (names[subject] + "：" + detail) if detail else names[subject]
-        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down", "halt", "storage", "audit", "conflict") else "已记录")
+        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ONGOING else "已记录")
         if e.get("count", 1) > 1:
             detail += "（共 %d 次）" % e["count"]
         out.append({"id": e.get("id", 0), "kind": kind, "title": EVENT_TEXT.get(kind, kind), "detail": detail, "tone": tone, "state": state,
@@ -506,6 +524,8 @@ def card(status, row, now=None):
         "source": peer if inbound else mine,
         "destination": mine if inbound else peer,
         "hint": "名称可以改。请按指纹确认对方是你认识的那台设备。",
+        "note": row.get("note", ""),
+        "note_source": "对方写的说明（只供参考，核对以名称、地址与指纹为准）" if inbound else "本机写的说明",
         "warning": ALL_PORTS_WARNING if inbound and row.get("proto") == PROTO_ANY and row.get("stage") == "wait_me" else "",
         "asked": "对方申请 " + for_text(row.get("seconds", 0)) if inbound else "申请 " + for_text(row.get("seconds", 0)),
         "cap": cap,
@@ -541,6 +561,36 @@ def approve_op(row, key):
             "expect_revision": row["revision"], "expect_digest": row["digest"]}
 
 
+def shorten_view(row, now=None):
+    """缩短窗要显示的内容。"""
+    now = time.time() if now is None else now
+    who = name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer"))
+    end = row.get("not_after", 0)
+    cur = "永久（直到撤回）" if end == 0 else "到%s为止（剩 %s）" % (clock(end, now), left(end - now))
+    keys = shorten_options(row, now)
+    return {
+        "headline": "%s 访问本机 %s" % (who, scope_text(row.get("proto"), row.get("port"))),
+        "current": "现在：" + cur,
+        "note": "从现在起再放行多久。到点新旧连接一起停止，对方随后收到更新的回执；要延长须由对方重新申请。",
+        "keys": keys,
+        "default": keys[-1] if keys else None,
+    }
+
+
+def shorten_until(key, now=None):
+    """缩短窗里选中某个时长后的新截止。"""
+    now = time.time() if now is None else now
+    sec = dict((k, s) for k, s, _ in DURATIONS).get(key)
+    return "缩短后：到%s为止" % clock(now + sec, now) if sec else ""
+
+
+def shorten_op(row, key, now=None):
+    """构造缩短操作。收紧类操作，不带修订与摘要。"""
+    if key not in shorten_options(row, now):
+        raise ValueError("只能缩短：这个时长不比现在的截止更早")
+    return {"kind": "shorten", "id": row["request_id"], "seconds": dict((k, s) for k, s, _ in DURATIONS)[key]}
+
+
 def simple_op(kind, row):
     """拒绝、撤回、取消、发出草稿、删除。收紧类操作不带修订与摘要：不该被“申请已变化”拦住。"""
     op = {"kind": kind, "id": row["request_id"], "seconds": 0}
@@ -549,7 +599,7 @@ def simple_op(kind, row):
     return op
 
 
-def request_op(peer, proto, port, key, draft=False, all_ports=False):
+def request_op(peer, proto, port, key, draft=False, all_ports=False, note=""):
     if all_ports:
         proto, port = PROTO_ANY, 0
     else:
@@ -566,7 +616,36 @@ def request_op(peer, proto, port, key, draft=False, all_ports=False):
     seconds = dict((k, s) for k, s, _ in DURATIONS).get(key)
     if seconds is None:
         raise ValueError("请选择时长")
-    return {"kind": "draft" if draft else "request", "peer": str(peer).strip(), "proto": proto, "port": port, "seconds": seconds}
+    op = {"kind": "draft" if draft else "request", "peer": str(peer).strip(), "proto": proto, "port": port, "seconds": seconds}
+    note = (note or "").strip()
+    if len(note) > NOTE_MAX:
+        raise ValueError("说明最多 %d 个字" % NOTE_MAX)
+    if note:
+        op["note"] = note
+    return op
+
+
+DUP_TEXT = "这台设备的这个端口已有有效授权，不另行申请：已定位到原来那条。"
+
+
+def duplicate_of(status, op):
+    """新建申请之前：同一对端、协议与端口已有“已允许”的出口记录时，返回那条的编号（UX-03“直接定位原行”）。
+
+    与 qiaod 的判定相同（grants.Book.CheckNotAllowed）：只看已允许的，申请中的重复不拦。
+    """
+    if not op or op.get("kind") not in ("request", "draft"):
+        return None
+    for r in (status or {}).get("outbound") or []:
+        if r.get("state") == "allowed" and (r.get("peer"), r.get("proto"), r.get("port")) == (op.get("peer"), op.get("proto"), op.get("port")):
+            return r.get("request_id")
+    return None
+
+
+def duplicate_id(message):
+    """本机状态还没刷新时由 qiaod 拒绝（409）：消息末尾是原来那条的编号。"""
+    if "已有有效授权" not in (message or ""):
+        return None
+    return message.rsplit("：", 1)[-1].strip() or None
 
 
 def tray_state(status, error=None, now=None):
@@ -659,6 +738,8 @@ def footer(status, now=None):
     a = status.get("audit") or {}
     if a.get("full"):
         out.append(("审计日志", "本地已无法记账：新的申请与批准暂停", "bad", "本机观察"))
+    elif a.get("rejected"):
+        out.append(("审计日志", "网关拒收，留在本机重试", "warn", "本机观察"))
     elif a.get("backlog"):
         out.append(("审计日志", "中央积压 %d 批，没有传到网关" % a.get("unsent", 0), "warn", "本机观察"))
     elif a.get("warn") and a.get("max_bytes"):
@@ -682,7 +763,7 @@ def notification(event, status, locked):
     屏幕锁定时（或判断不了是否锁定时）只说“有待处理的组网事件”，不带对方、端口，也不带操作（OPS-04、T21）。
     """
     kind = event.get("kind")
-    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed", "halt", "storage", "audit", "conflict") or event.get("resolved"):
+    if kind not in ("request_new",) + ONGOING or event.get("resolved"):
         return None
     if locked:
         return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}
@@ -696,7 +777,8 @@ def notification(event, status, locked):
         return {"title": "%s 申请访问 %s" % (name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")), scope_text(row.get("proto"), row.get("port"))),
                 "body": "申请 %s。点击查看完整指纹后再决定。" % for_text(row.get("seconds", 0)),
                 "action": ("review", event.get("subject")), "urgent": False}
-    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof", "halt", "storage", "conflict")}
+    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""),
+            "urgent": kind in ("apply_failed", "proof", "halt", "storage", "conflict", "identity_mismatch")}
 
 
 def dump(status, error=None, locked=True, events=()):

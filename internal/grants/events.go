@@ -23,6 +23,9 @@ const (
 	EvStorage     = "storage"      // 网关存储故障，或本机库写不进（T12）
 	EvAudit       = "audit"        // 审计队列：即将满、中央积压、本地已无法记账（AUD-04、规格 L322）
 	EvConflict    = "conflict"     // 运行中出现组网网段冲突，冲突范围内的对端暂停组网通信（规格 L220）
+	// 已知设备的会话出示的证书与登记的不符，会话已拆除（OPS-04“身份/指纹异常”）。按设备与原因合并，
+	// 该设备以登记的证书重新连上时标记已恢复。
+	EvIdentityMismatch = "identity_mismatch"
 )
 
 // Event 是一条本机事件。

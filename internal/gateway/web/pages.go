@@ -672,6 +672,7 @@ var eventText = map[string]string{
 	"in/" + core.AuditRequestReceived: "收到申请", "in/" + core.AuditRequestCancelled: "对方取消了申请", "in/" + core.AuditRequestExpired: "申请过期，没有处理",
 	"in/" + core.AuditGrantApproved: "批准", "in/" + core.AuditGrantApplied: "授权已生效", "in/" + core.AuditGrantDenied: "拒绝",
 	"in/" + core.AuditGrantWithdrawn: "撤回", "in/" + core.AuditGrantExpired: "授权到期",
+	"out/" + core.AuditGrantShortened: "确认对方缩短了时长", "in/" + core.AuditGrantShortened: "缩短时长",
 }
 
 // stateText 是一条授权按一端最近的事件得出的状态。
@@ -679,6 +680,7 @@ var stateText = map[string]string{
 	core.AuditRequestSent: "已申请", core.AuditRequestDelivered: "等待批准", core.AuditRequestReceived: "等待批准", core.AuditGrantApproved: "已批准，正在生效",
 	core.AuditGrantApplied: "生效中", core.AuditGrantActive: "生效中", core.AuditGrantDenied: "已拒绝", core.AuditGrantWithdrawn: "已撤回",
 	core.AuditRequestCancelled: "已取消", core.AuditRequestExpired: "申请已过期", core.AuditGrantExpired: "已到期",
+	core.AuditGrantShortened: "生效中（已缩短）",
 }
 
 func deviceLabel(name, id string) string {

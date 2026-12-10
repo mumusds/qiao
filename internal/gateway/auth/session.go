@@ -54,6 +54,7 @@ type LoginResult struct {
 	Token string // 新的会话令牌（登录后轮换，不沿用登录前的任何标识）
 	Stage string // StageFull：已登录；StageTOTP：还须提交动态码
 	Email string
+	Role  Role // 写进登录记录：谁以什么角色登录
 }
 
 // VerifyLogin 用邮件验证码登录。账号已启用动态码时只发受限临时凭据（Stage 为 totp），
@@ -84,7 +85,7 @@ func (s *Service) VerifyLogin(ctx context.Context, browser, code, source string)
 		if err != nil {
 			return err
 		}
-		res = &LoginResult{Token: tok, Stage: stage, Email: a.Email}
+		res = &LoginResult{Token: tok, Stage: stage, Email: a.Email, Role: a.Role}
 		return nil
 	})
 	if err != nil {

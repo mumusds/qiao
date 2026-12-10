@@ -311,10 +311,11 @@ func saveState(dir string, s *State) error {
 
 // Enrolled 是一台已注册设备经验证的身份。不需要解锁秘密即可载入。
 type Enrolled struct {
-	Bootstrap *core.Bootstrap
-	Binding   *core.DeviceBinding
-	State     *State
-	CertPEM   []byte
+	Bootstrap  *core.Bootstrap
+	Binding    *core.DeviceBinding
+	BindingRaw []byte // 设备绑定的签名原文：导出审计日志时随附，供离线验证
+	State      *State
+	CertPEM    []byte
 }
 
 // LoadEnrolled 载入并重新验证已注册的身份：绑定的签名、证书、两者的一致性，
@@ -335,7 +336,7 @@ func LoadEnrolled(dir string, now time.Time) (*Enrolled, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Enrolled{Bootstrap: boot, Binding: p.binding, State: st, CertPEM: p.certPEM}, nil
+	return &Enrolled{Bootstrap: boot, Binding: p.binding, BindingRaw: p.bindingRaw, State: st, CertPEM: p.certPEM}, nil
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {

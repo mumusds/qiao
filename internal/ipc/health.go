@@ -56,6 +56,9 @@ func AuditText(st *Status) (text, fix string) {
 	case a.Full:
 		return "本地已无法记账：审计队列已满，新的申请与批准暂停；已生效的授权、拒绝与撤回照常",
 			"恢复与网关的同步后自动上传并腾出队列；也可调大 qiaod 的 --audit-max-bytes"
+	case a.Rejected != "":
+		return "网关拒收本机的审计日志（" + a.Rejected + "），被拒的批次留在本机每轮重试，业务不受影响",
+			"请网关管理员在网站“审计”页查看拒收诊断；原因是签发时间在将来时，先校准本机时钟"
 	case a.Backlog:
 		text = fmt.Sprintf("中央积压：%d 批审计日志没有传到网关", a.Unsent)
 		if a.Oldest > 0 {

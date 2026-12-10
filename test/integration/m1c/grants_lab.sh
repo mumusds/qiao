@@ -7,7 +7,8 @@
 #   2 草稿不外发；未批准与被拒时不显示已允许
 #   3 G 停机时 B 在本机阻断：已建立的流与新连接立即停止（重复测量取 P95）；A 丢弃通知也成立
 #   4 A 离线期间 B 阻断并重启：通知不丢，A 重连后失去“已允许”；重放旧回执不恢复
-#   5 时长交集与到期即停
+#   5 时长交集与到期即停；5a 缩短已批准的时长：两端同一截止，不能借旧回执或再缩短延长；
+#     5b 并发的本机操作，申请说明随申请送到目的端（UX-02）
 #   6 状态签名器停机：到最近一份证明的截止时间即停，重启端点不延后；恢复后自动恢复
 #   7 中央规则删除后重建：旧同意不复用；无关规则变更不打扰已有同意
 #   8 策略三态
@@ -213,8 +214,35 @@ send a "${VIP[b]}" 9001 x 1 >/dev/null 2>&1 && bad "到期后仍连通" || ok "�
 [ "$(eff a out "$ID9001")" = false ] && [ "$(eff b in "$ID9001")" = false ] && ok "两侧都显示不再放行（$(ctl a rules | grep "$ID9001" | sed 's/.*← //')）" || bad "到期后仍显示放行"
 send a "${VIP[b]}" 9002 x 2 >/dev/null && ok "另一条永久批准不受影响" || bad "永久批准受影响"
 
+say "== 5a 缩短已批准的时长（UX-07；规格 L210、L243、L366）"
+python3 - "$W/a/grants.db" "$ID9002" >"$W/perm-receipt.hex" <<'PY'
+import sqlite3,sys
+c=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True)
+print(c.execute("select notice_raw from outbound where request_id=?",(sys.argv[2],)).fetchone()[0].hex())
+PY
+nb0="$(row b in "$ID9002" not_before)"
+t0="$(date +%s)"; r="$(rc ctl b shorten --id "$ID9002" --for 1h)"; t1="$(date +%s)"
+[ "$r" = 0 ] || bad "缩短失败（$r）：$(cat "$W/last.out")"
+nab="$(row b in "$ID9002" not_after)"
+[ "$nab" -ge $((t0 + 3600)) ] && [ "$nab" -le $((t1 + 3600)) ] && [ "$(row b in "$ID9002" not_before)" = "$nb0" ] && ok "B 把永久的 9002 缩短为从现在起 1 小时：截止 $nab，起点不变" || bad "B 缩短后截止 $nab、起点 $(row b in "$ID9002" not_before)"
+wait_row a out "$ID9002" not_after "$nab" 10 && [ "$(row a out "$ID9002" not_before)" = "$nb0" ] && ok "A 收到序号更高的回执，显示同一截止（对端签名）" || bad "A 的截止 $(row a out "$ID9002" not_after)"
+r="$(rc ctl b shorten --id "$ID9002" --for 8h)"
+[ "$r" = 2 ] && [ "$(row b in "$ID9002" not_after)" = "$nab" ] && ok "再选 8 小时被拒（只能缩短；要延长须由对方重新申请），截止不变：$(cat "$W/last.out")" || bad "更长的缩短：退出码 $r，截止 $(row b in "$ID9002" not_after)（原 $nab）：$(cat "$W/last.out")"
+r="$(in_ns "$B" python3 "$LIB/inject.py" "${VIP[b]}" "${VIP[a]}" $CTL 3 "$W/perm-receipt.hex" || true)"
+sleep 0.5
+[ "$r" = "status=2 reply=0" ] && [ "$(row a out "$ID9002" not_after)" = "$nab" ] && ok "从 B 的地址向 A 重放缩短之前的永久回执：A 拒绝（$r），截止不变" || bad "重放永久回执：$r，A 截止 $(row a out "$ID9002" not_after)"
+send a "${VIP[b]}" 9002 x 2 >/dev/null && ok "新截止之前照常连通" || bad "缩短后立即不通"
+ctl a rules | grep "$ID9002" >"$W/rules-a-9002.txt" || true
+note "A 的规则：$(sed 's/  */ /g' "$W/rules-a-9002.txt")"
+stop_qiaod b; start_qiaod b; sleep 2
+[ "$(row b in "$ID9002" not_after)" = "$nab" ] && [ "$(eff b in "$ID9002")" = true ] && ok "B 重启后仍是缩短后的截止，照常放行" || bad "B 重启后截止 $(row b in "$ID9002" not_after)"
+note "到点停流与第 5 步同一机制（闸门截止，两端同时）；可缩短的最短选项是 1 小时，实验网不等这一小时，到点停止由单元测试 TestShortenAppliedGrant 核对"
+
 say "== 5b 并发的本机操作（T22）"
-ID9000="$(request a "${DEV[b]}" 9000 --for permanent)"; wait_row b in "$ID9000" state pending 10 || bad "9000 申请未到 B"
+ID9000="$(request a "${DEV[b]}" 9000 --for permanent --note "部署新版本，用一小时")"; wait_row b in "$ID9000" state pending 10 || bad "9000 申请未到 B"
+ctl b show --id "$ID9000" >"$W/show-9000.txt" 2>&1 || true
+[ "$(row b in "$ID9000" note)" = "部署新版本，用一小时" ] && grep -q "部署新版本，用一小时" "$W/show-9000.txt" && grep -q "只供参考" "$W/show-9000.txt" \
+  && ok "申请说明随申请签名送到 B，卡片注明“对方填写，只供参考”（UX-02）" || bad "申请说明：$(row b in "$ID9000" note)；$(grep 说明 "$W/show-9000.txt")"
 incons=0
 for i in $(seq 12); do
   # 两个进程同时对同一条申请下相反的指令；谁先到主循环谁生效，另一条按当时的状态处理。

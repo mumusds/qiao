@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"strings"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/hostnet"
+	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/tunnel"
 )
@@ -114,6 +116,9 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 			row.Stage, row.StageText = ipc.Classify(inbound, r, row.Effective, queued[r.RequestID])
 			if d.book.IsHeld(!inbound, r.RequestID) {
 				row.Stage, row.StageText = ipc.StageApplyFailed, "本机已阻断 · 未写入本机库（未完成）"
+			} else if until, ok := d.book.Cut(r.RequestID); ok && inbound && r.State == grants.StApproved {
+				row.NotAfter = until
+				row.Stage, row.StageText = ipc.StageApplyFailed, "已按新截止执行 · 缩短未写入本机库（未完成）"
 			}
 			if row.Stage == ipc.StageApplyFailed && d.unfinished != "" {
 				row.Reason = d.unfinished
@@ -140,10 +145,21 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 	st.Outbound, st.Inbound = rows(outs, false), rows(ins, true)
 	st.EventSeq, _ = d.book.EventSeq(ctx)
 	st.DropOutDst, st.DropOutSrc, st.DropInSrc, _ = d.tn.Drops()
-	if st.Audit, err = d.book.AuditStatus(ctx); err != nil {
+	if st.Audit, err = d.auditState(ctx); err != nil {
 		return nil, err
 	}
 	return &st, nil
+}
+
+// auditState 是状态里的审计一项：本机库里的队列情况，加上本进程观察到的中央积压与网关拒收（AUD-04、X04）。
+// 后两项只在内存里，取库之后再填：分开填会被库里读出的值整个盖掉。
+func (d *daemon) auditState(ctx context.Context) (grants.AuditStatus, error) {
+	a, err := d.book.AuditStatus(ctx)
+	if err != nil {
+		return a, err
+	}
+	a.Backlog, a.Rejected = d.auditBacklog(), d.auditReject()
+	return a, nil
 }
 
 // Events 列出序号大于 after 的事件。
@@ -169,6 +185,55 @@ func (d *daemon) Links(ctx context.Context, peer string, limit int) (out []ipc.L
 		return nil, cerr
 	}
 	return out, err
+}
+
+// auditSelf 在主循环里取本机身份：审计的查看与导出都以它为准。
+type auditSelf struct {
+	id      grants.AuditIdent
+	pub     []byte
+	trust   core.TrustBundle
+	binding []byte
+}
+
+func (d *daemon) auditSelf() auditSelf {
+	return auditSelf{id: grants.AuditIdent{NetworkID: d.en.Binding.NetworkID, Generation: d.en.Bootstrap.Trust.Generation, DeviceID: d.en.Binding.DeviceID, BootID: d.bootID},
+		pub: d.en.Binding.AuditPublicKey, trust: d.en.Bootstrap.Trust, binding: d.en.BindingRaw}
+}
+
+// Audit 列出本机授权日志（CL-05、X04）。对端可以是现在的对端的编号、地址或名称；已不在规则里的对端按设备编号原样筛选。
+func (d *daemon) Audit(ctx context.Context, f grants.AuditFilter) (*grants.AuditLog, error) {
+	var me auditSelf
+	if cerr := d.call(ctx, func() {
+		me = d.auditSelf()
+		if f.Peer != "" {
+			if id, err := d.resolvePeer(f.Peer); err == nil {
+				f.Peer = id
+			}
+		}
+	}); cerr != nil {
+		return nil, cerr
+	}
+	return d.book.AuditList(ctx, me.id.NetworkID, me.id.DeviceID, me.pub, f)
+}
+
+// AuditExport 先封批（本机日志密钥签名，与上传前的封批相同），再逐批写出导出文件。
+func (d *daemon) AuditExport(ctx context.Context, w io.Writer) error {
+	var me auditSelf
+	if cerr := d.call(ctx, func() { me = d.auditSelf() }); cerr != nil {
+		return cerr
+	}
+	if _, err := d.book.AuditSeal(ctx, d.audit, me.id); err != nil {
+		return ipc.Errf(ipc.CodeFailed, "封批失败：%v", err)
+	}
+	n := 0
+	if err := d.book.AuditEach(ctx, func([]byte) error { n++; return nil }); err != nil {
+		return err
+	}
+	if n == 0 {
+		return ipc.Errf(ipc.CodeFailed, "本机还没有授权事件可导出")
+	}
+	head := &grants.AuditExport{Format: grants.AuditExportFormat, ExportedAt: time.Now().Unix(), Note: grants.AuditExportNote, Trust: me.trust, Binding: me.binding}
+	return grants.WriteAuditExport(w, head, func(fn func([]byte) error) error { return d.book.AuditEach(ctx, fn) })
 }
 
 func (d *daemon) Events(ctx context.Context, after int64) (evs []grants.Event, err error) {
@@ -268,6 +333,14 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		}
 		return nil
 	}
+	note := ""
+	if op.Note != nil {
+		n, err := identity.NormalizeNote(*op.Note)
+		if err != nil {
+			return "", ipc.Errf(ipc.CodeBadRequest, "%v", err)
+		}
+		note = n
+	}
 	switch op.Kind {
 	case ipc.OpDraft, ipc.OpRequest:
 		peer, err := d.resolvePeer(op.Peer)
@@ -283,6 +356,11 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		id, err := d.book.Draft(ctx, peer, op.Proto, uint16(op.Port), op.Seconds)
 		if err != nil {
 			return "", err
+		}
+		if note != "" {
+			if err := d.book.SetNote(ctx, id, note); err != nil {
+				return "", fmt.Errorf("草稿 %s 已建立但没能写入申请说明：%w", id, err)
+			}
 		}
 		if op.Kind == ipc.OpDraft {
 			return id, nil
@@ -308,6 +386,9 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 			d.block(false, tr)
 		}
 		err = d.book.Edit(ctx, op.ID, op.Proto, uint16(op.Port), op.Seconds)
+		if err == nil && op.Note != nil {
+			err = d.book.SetNote(ctx, op.ID, note)
+		}
 		if err == nil && sent {
 			// 已发出过的申请改动后立即作为新修订重新提交：目的端据此作废旧范围上的批准，不留下没人用的入站口子。
 			err = d.book.Submit(ctx, w, op.ID)
@@ -388,6 +469,39 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 				return "", ipc.Errf(ipc.CodeFailed, "决定已记录；同一来源对同一端口还有一条已批准的申请 %s 在放行，要一并阻断请对它同样操作", other)
 			}
 			return "", ipc.Errf(ipc.CodeFailed, "决定已记录，但数据面读回仍显示放行：请检查服务日志")
+		}
+		return op.ID, nil
+	case ipc.OpShorten:
+		r, err := d.book.InRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if err := d.expect(r, op, false); err != nil {
+			return "", err
+		}
+		// 顺序（POL-04 收紧）：新截止先在本机判定里生效并写库，再下发规则、读回闸门上的截止；
+		// 更新后的生效回执随后发给来源端。新截止至少在一小时之后，此刻没有流需要立即停止。
+		err = d.book.Shorten(ctx, w, op.ID, r.Revision, op.Seconds)
+		if err != nil && !grants.Unwritten(err) {
+			return "", err
+		}
+		d.recompute(ctx)
+		if err != nil {
+			d.log.Error("缩短没能写进本机库，按新截止执行并自动重试", "request", op.ID, "error", err)
+			return "", ipc.Errf(ipc.CodeFailed, "新的截止已在本机生效，但没能写入本机库（%v）。重写成功前按新截止执行；若服务在此之前重启，请再操作一次", err)
+		}
+		faultPoint("shorten-written")
+		nr, err := d.book.InRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if tr, ok := rule(nr); ok {
+			if u := d.tn.OpenUntil(true, tr); u > nr.NotAfter {
+				if other := d.otherApproved(ctx, nr); other != "" {
+					return "", ipc.Errf(ipc.CodeFailed, "新的截止已记录；同一来源对同一端口还有一条已批准的申请 %s，闸门按较晚的截止放行，要一并缩短请对它同样操作", other)
+				}
+				return "", ipc.Errf(ipc.CodeFailed, "新的截止已记录，但数据面读回的截止仍更晚：请检查服务日志")
+			}
 		}
 		return op.ID, nil
 	case ipc.OpDelete:
@@ -501,7 +615,7 @@ func (d *daemon) conditions(ctx context.Context) {
 	proofBad := d.loaded.ProofProblem != "" || d.world().ValidUntil.IsZero() || !now.Before(d.world().ValidUntil)
 	set(proofBad && d.loaded.PolicyVersion > 0, grants.EvProof, "proof", "", "没有有效的中央状态证明，业务访问全部暂停")
 	set(d.unfinished != "", grants.EvApplyFailed, "apply", "", "规则下发未完成，相关范围保持阻断")
-	set(d.book.Held() > 0, grants.EvApplyFailed, "held", "", "拒绝、撤回或取消还没写进本机库，相关范围保持阻断并自动重写")
+	set(d.book.Held() > 0, grants.EvApplyFailed, "held", "", "拒绝、撤回、取消或缩短还没写进本机库，相关范围保持收紧并自动重写")
 	set(d.halt() != "", grants.EvHalt, "halt", "", "业务访问全部暂停："+d.halt())
 	set(len(d.conflicts) > 0, grants.EvConflict, "conflict", "", "组网网段冲突："+conflictText(d.conflicts)+"。"+ipc.ConflictText)
 	storage := d.storageState()
@@ -509,10 +623,10 @@ func (d *daemon) conditions(ctx context.Context) {
 	// 本机库写不进时这条事件本身也记不进本机库：托盘与命令行靠状态里的 storage 显示。
 	set(storage == ipc.StorageGateway, grants.EvStorage, "storage/gateway", "", ipc.StorageGatewayText)
 	set(storage == ipc.StorageLocal, grants.EvStorage, "storage/local", "", ipc.StorageLocalText)
-	if a, err := d.book.AuditStatus(ctx); err == nil {
-		backlog := d.auditBacklog()
+	if a, err := d.auditState(ctx); err == nil {
 		set(a.Full, grants.EvAudit, "audit/full", "", "本地已无法记账：审计队列已满，新的申请与批准暂停")
-		set(backlog, grants.EvAudit, "audit/backlog", "", "中央积压：审计日志连续几轮没有传到网关")
+		set(a.Backlog, grants.EvAudit, "audit/backlog", "", "中央积压：审计日志连续几轮没有传到网关")
+		set(a.Rejected != "", grants.EvAudit, "audit/rejected", "", "网关拒收本机的审计日志（"+a.Rejected+"），被拒的批次留在本机每轮重试")
 		set(a.Warn && !a.Full, grants.EvAudit, "audit/warn", "", "审计队列即将满")
 	}
 	for _, p := range d.st.Peers {
@@ -522,6 +636,11 @@ func (d *daemon) conditions(ctx context.Context) {
 			detail += "：" + p.Reason
 		}
 		set(down, grants.EvPathDown, "path/"+p.DeviceID, p.DeviceID, detail)
+		for _, why := range identityWhy {
+			k := identityKey(p.DeviceID, why)
+			_, bad := d.idBad[k]
+			set(bad, grants.EvIdentityMismatch, k, p.DeviceID, identityText(p.IP, why))
+		}
 	}
 }
 
@@ -554,7 +673,6 @@ func (d *daemon) health(st *ipc.Status, now time.Time, direct bool) {
 	case st.LastSyncOK > 0:
 		st.Control = ipc.ControlOnline
 	}
-	st.Audit.Backlog = d.auditBacklog()
 	switch {
 	case st.Gateway != "connected":
 		st.Relay = ipc.RelayUnreachable
