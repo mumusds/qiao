@@ -586,7 +586,7 @@ func (d *daemon) block(inbound bool, r tunnel.Rule) {
 
 // otherApproved 找出与 r 同来源、同协议、同端口、仍在生效的另一条入口记录。
 func (d *daemon) otherApproved(ctx context.Context, r *grants.Row) string {
-	in, _, err := d.book.Evaluate(ctx, d.world(), time.Now())
+	in, _, _, _, err := d.book.Evaluate(ctx, d.world(), time.Now())
 	if err != nil {
 		return ""
 	}

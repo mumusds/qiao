@@ -159,17 +159,19 @@ func (d *dev) in(id string) *Row {
 	return r
 }
 
-func (d *dev) eval() (in, out []Effective) {
+func (d *dev) eval() (in, out, keepIn, keepOut []Effective) {
 	d.t.Helper()
-	in, out, err := d.book.Evaluate(bg, d.w, d.clk.Now())
+	in, out, keepIn, keepOut, err := d.book.Evaluate(bg, d.w, d.clk.Now())
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	return in, out
+	return in, out, keepIn, keepOut
 }
 
-func (d *dev) evalIn() []Effective  { d.t.Helper(); in, _ := d.eval(); return in }
-func (d *dev) evalOut() []Effective { d.t.Helper(); _, out := d.eval(); return out }
+func (d *dev) evalIn() []Effective      { d.t.Helper(); in, _, _, _ := d.eval(); return in }
+func (d *dev) evalOut() []Effective     { d.t.Helper(); _, out, _, _ := d.eval(); return out }
+func (d *dev) evalKeepIn() []Effective  { d.t.Helper(); _, _, k, _ := d.eval(); return k }
+func (d *dev) evalKeepOut() []Effective { d.t.Helper(); _, _, _, k := d.eval(); return k }
 
 func (d *dev) pending(peer string) []Outgoing {
 	d.t.Helper()
@@ -356,7 +358,7 @@ func TestHappyPath(t *testing.T) {
 	if n := len(a.pending("")); n != 0 {
 		t.Fatalf("草稿出现在待发队列里：%d 条", n)
 	}
-	if in, out := a.eval(); len(in)+len(out) != 0 {
+	if in, out, _, _ := a.eval(); len(in)+len(out) != 0 {
 		t.Fatal("草稿不应放行")
 	}
 
@@ -454,7 +456,7 @@ func TestHappyPath(t *testing.T) {
 		t.Fatal("方向反了：A 不应有入站、B 不应有出站")
 	}
 	// C 与此无关。
-	if in, out := l.c.eval(); len(in)+len(out) != 0 {
+	if in, out, _, _ := l.c.eval(); len(in)+len(out) != 0 {
 		t.Fatal("C 不应有任何规则")
 	}
 }
@@ -1020,7 +1022,7 @@ func TestRequestChecks(t *testing.T) {
 			if rows, _ := b.book.Inbound(bg); len(rows) != 0 {
 				t.Fatalf("失败的处理留下了入口行 %+v", rows)
 			}
-			if in, out := b.eval(); len(in)+len(out) != 0 {
+			if in, out, _, _ := b.eval(); len(in)+len(out) != 0 {
 				t.Fatal("失败的处理不应产生规则")
 			}
 		})
@@ -1620,29 +1622,31 @@ func TestPendingExpiry(t *testing.T) {
 // ---------- 10. judge 的各项理由 ----------
 
 func TestJudgeCentralConditions(t *testing.T) {
+	// keep：只差可用的状态证明，上游规则保留、闸门不放行（Evaluate 的 keepIn、keepOut）；其余条件不成立时整条去掉。
 	cases := []struct {
 		name string
+		keep bool
 		mod  func(l *lab, d, peer *dev)
 	}{
-		{"没有状态证明", func(l *lab, d, _ *dev) { d.w.ValidUntil = time.Time{} }},
-		{"状态证明已过期", func(l *lab, d, _ *dev) { d.w.ValidUntil = l.clk.Now().Add(-time.Second) }},
-		{"状态证明恰在截止时刻", func(l *lab, d, _ *dev) { d.w.ValidUntil = l.clk.Now() }},
-		{"对端不在名单里", func(l *lab, d, peer *dev) { delete(d.w.Peers, peer.id) }},
-		{"对端身份已过期", func(l *lab, d, peer *dev) {
+		{"没有状态证明", true, func(l *lab, d, _ *dev) { d.w.ValidUntil = time.Time{} }},
+		{"状态证明已过期", true, func(l *lab, d, _ *dev) { d.w.ValidUntil = l.clk.Now().Add(-time.Second) }},
+		{"状态证明恰在截止时刻", true, func(l *lab, d, _ *dev) { d.w.ValidUntil = l.clk.Now() }},
+		{"对端不在名单里", false, func(l *lab, d, peer *dev) { delete(d.w.Peers, peer.id) }},
+		{"对端身份已过期", false, func(l *lab, d, peer *dev) {
 			p := d.w.Peers[peer.id]
 			p.NotAfter = l.clk.Now().Unix()
 			d.w.Peers[peer.id] = p
 		}},
-		{"本机身份已过期", func(l *lab, d, _ *dev) { d.w.Self.NotAfter = l.clk.Now().Unix() }},
-		{"本机身份尚未生效", func(l *lab, d, _ *dev) { d.w.Self.NotBefore = l.clk.Now().Add(time.Hour).Unix() }},
-		{"没有策略", func(l *lab, d, _ *dev) { d.w.Policy = nil }},
-		{"规则被删除", func(l *lab, d, _ *dev) { d.w.Policy.Rules = nil }},
-		{"规则换了端口", func(l *lab, d, _ *dev) { d.rule("r-ab-22").DstPort = 2222 }},
-		{"规则换了方向", func(l *lab, d, _ *dev) {
+		{"本机身份已过期", false, func(l *lab, d, _ *dev) { d.w.Self.NotAfter = l.clk.Now().Unix() }},
+		{"本机身份尚未生效", false, func(l *lab, d, _ *dev) { d.w.Self.NotBefore = l.clk.Now().Add(time.Hour).Unix() }},
+		{"没有策略", false, func(l *lab, d, _ *dev) { d.w.Policy = nil }},
+		{"规则被删除", false, func(l *lab, d, _ *dev) { d.w.Policy.Rules = nil }},
+		{"规则换了端口", false, func(l *lab, d, _ *dev) { d.rule("r-ab-22").DstPort = 2222 }},
+		{"规则换了方向", false, func(l *lab, d, _ *dev) {
 			r := d.rule("r-ab-22")
 			r.SrcDeviceID, r.DstDeviceID = r.DstDeviceID, r.SrcDeviceID
 		}},
-		{"授权世代不同", func(l *lab, d, _ *dev) { d.rule("r-ab-22").GrantGeneration = 7 }},
+		{"授权世代不同", false, func(l *lab, d, _ *dev) { d.rule("r-ab-22").GrantGeneration = 7 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1652,8 +1656,11 @@ func TestJudgeCentralConditions(t *testing.T) {
 			pend := l.request(a, b, "tcp", 22, h8)
 
 			tc.mod(l, b, a)
-			if in, out := b.eval(); len(in)+len(out) != 0 {
+			if in, out, _, _ := b.eval(); len(in)+len(out) != 0 {
 				t.Fatalf("B 侧条件不成立仍放行 in=%+v out=%+v", in, out)
+			}
+			if has(b.evalKeepIn(), id) != tc.keep || has(b.evalKeepIn(), pend) {
+				t.Fatalf("B 的 keepIn 与预期（%v）不符：%+v", tc.keep, b.evalKeepIn())
 			}
 			row := b.in(id)
 			if ok, why := b.book.JudgeIn(b.w, row, l.clk.Now()); ok || why == "" {
@@ -1672,8 +1679,11 @@ func TestJudgeCentralConditions(t *testing.T) {
 				t.Fatal("A 的视图未变，应仍放行")
 			}
 			tc.mod(l, a, b)
-			if in, out := a.eval(); len(in)+len(out) != 0 {
+			if in, out, _, _ := a.eval(); len(in)+len(out) != 0 {
 				t.Fatalf("A 侧条件不成立仍放行 in=%+v out=%+v", in, out)
+			}
+			if has(a.evalKeepOut(), id) != tc.keep || has(a.evalKeepOut(), pend) {
+				t.Fatalf("A 的 keepOut 与预期（%v）不符：%+v", tc.keep, a.evalKeepOut())
 			}
 			if ok, why := a.book.JudgeOut(a.w, a.out(id), l.clk.Now()); ok || why == "" {
 				t.Fatalf("JudgeOut = %v %q", ok, why)
@@ -1691,14 +1701,23 @@ func TestJudgeRecoversWhenWorldRestored(t *testing.T) {
 	if len(a.evalOut())+len(b.evalIn()) != 0 {
 		t.Fatal("没有状态证明仍放行")
 	}
+	// 只差证明：两端都保留上游规则（闸门不放行），已建连接取得新证明后续上（POL-05）。
+	if !has(a.evalKeepOut(), id) || !has(b.evalKeepIn(), id) {
+		t.Fatal("只差状态证明时应列入 keepOut / keepIn")
+	}
 	b.w.ValidUntil, a.w.ValidUntil = vu, vu
-	if !has(a.evalOut(), id) || !has(b.evalIn(), id) {
-		t.Fatal("状态证明恢复后应重新放行")
+	if !has(a.evalOut(), id) || !has(b.evalIn(), id) || len(a.evalKeepOut())+len(b.evalKeepIn()) != 0 {
+		t.Fatal("状态证明恢复后应重新放行，且不再列入 keep")
 	}
 	// 永久许可也受状态证明截止约束。
 	l.clk.Advance(72 * time.Hour)
 	if len(a.evalOut())+len(b.evalIn()) != 0 {
 		t.Fatal("过了 ValidUntil 永久许可仍放行")
+	}
+	// 证明过期期间本机撤回：撤回照常生效，不再保留上游规则。
+	noErr(t, b.book.Refuse(bg, b.w, id, 0))
+	if has(b.evalKeepIn(), id) {
+		t.Fatal("本机已撤回的入口不应保留上游规则")
 	}
 }
 
@@ -1722,7 +1741,7 @@ func TestEvaluateOrderAndMultiplePeers(t *testing.T) {
 	id443, _ := l.establish(a, b, "tcp", 443, h8, h8)
 	id22, _ := l.establish(a, b, "tcp", 22, h8, h8)
 	idBA, _ := l.establish(b, a, "tcp", 22, h8, h8)
-	in, out := b.eval()
+	in, out, _, _ := b.eval()
 	got := []string{}
 	for _, e := range in {
 		got = append(got, e.RequestID)
@@ -1754,6 +1773,10 @@ func TestResyncRestoresAfterRoundTrip(t *testing.T) {
 	if has(a.evalOut(), id) {
 		t.Fatal("Resync 之后、核对之前 A 不应放行")
 	}
+	// 只差核对：列入 keepOut（上游规则保留、闸门不放行），已建连接的状态跟踪不丢。
+	if !has(a.evalKeepOut(), id) || has(a.evalKeepOut(), other) {
+		t.Fatalf("keepOut 应只有等核对的这一条：%+v", a.evalKeepOut())
+	}
 	if !has(a.evalOut(), other) {
 		t.Fatal("Resync(B) 不应影响发往 C 的许可")
 	}
@@ -1778,8 +1801,8 @@ func TestResyncRestoresAfterRoundTrip(t *testing.T) {
 	if !fromCh {
 		t.Fatal("核对完成使 A 的有效规则变化，应报告 changed")
 	}
-	if !has(a.evalOut(), id) || !has(b.evalIn(), id) {
-		t.Fatal("往返之后应恢复放行")
+	if !has(a.evalOut(), id) || !has(b.evalIn(), id) || has(a.evalKeepOut(), id) {
+		t.Fatal("往返之后应恢复放行，且不再列入 keepOut")
 	}
 	after := a.out(id)
 	if after.NotBefore != before.NotBefore || after.NotAfter != before.NotAfter || after.Seq != before.Seq {
@@ -1803,8 +1826,8 @@ func TestResyncAfterWithdrawEndsNotAllowed(t *testing.T) {
 	if !fromCh {
 		t.Fatal("A 由 allowed 变为撤回，应报告 changed")
 	}
-	if a.out(id).State != StWithdrawn || has(a.evalOut(), id) || has(b.evalIn(), id) {
-		t.Fatalf("往返之后 A=%q，应为撤回且不放行", a.out(id).State)
+	if a.out(id).State != StWithdrawn || has(a.evalOut(), id) || has(b.evalIn(), id) || has(a.evalKeepOut(), id) || has(b.evalKeepIn(), id) {
+		t.Fatalf("往返之后 A=%q，应为撤回且不放行，也不再保留上游规则", a.out(id).State)
 	}
 	// B 待发队列里还有同一份撤回；再送一次不改变结果。
 	_, _, errs = l.deliverErrs(b, a)
@@ -2217,7 +2240,7 @@ func TestConcurrentSmoke(t *testing.T) {
 				default:
 				}
 				now := l.clk.Now()
-				in, _, err := b.book.Evaluate(bg, b.w, now)
+				in, _, _, _, err := b.book.Evaluate(bg, b.w, now)
 				if err != nil {
 					fail("Evaluate: %v", err)
 				}

@@ -105,7 +105,7 @@ grep -q 'action="/grants' "$OUT/grants-ro.html" && bad "授权页出现了提交
 grep -q "网站不能批准、修改或撤回" "$OUT/grants-ro.html" && ok "页面写明网站不能批准、修改或撤回授权" || bad "页面缺少说明"
 [ "$(where anon /grants)" = "303 $URL/login" ] && ok "未登录访问授权页被带到登录页" || bad "未登录访问授权页：$(where anon /grants)"
 grep -qi "<script" "$OUT/grants-ro.html" "$OUT/audit-gap.html" && bad "页面含脚本" || ok "授权页与审计页不含脚本"
-r="$(in_ns "$S" curl -sk --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"auth":"AA==","batches":["AA=="]}' "https://$GIP:8443/v1/audit/batches")"
+r="$(in_ns "$S" python3 "$LIB/ctlpost.py" "https://$GIP:8443/v1/audit/batches" '{"auth":"AA==","batches":["AA=="]}')"   # 控制通路只收混合组，curl 不行（ADR 0023）
 [ "$r" = 401 ] && ok "没有设备凭据的上传被拒（401）" || bad "无凭据上传返回 $r"
 
 say "== 6 秘密与真实地址"

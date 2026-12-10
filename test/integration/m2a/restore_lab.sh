@@ -230,7 +230,7 @@ import json, sys
 f = json.load(open(sys.argv[1]))
 json.dump({k: f[k] for k in ("proof", "policy", "membership", "revocation")}, open(sys.argv[2], "w"))
 PY
-CODE="$(in_ns "$S" curl -sk --noproxy '*' --max-time 10 -o "$W/replay.out" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @"$W/replay.json" "https://$GIP:8443/v1/state")"
+CODE="$(in_ns "$S" python3 "$LIB/ctlpost.py" "https://$GIP:8443/v1/state" @"$W/replay.json" "$W/replay.out")"   # 控制通路只收混合组，curl 不行（ADR 0023）
 POLB="$(rule b policy_version)"
 [ "$CODE" = 409 ] && grep -q rollback "$W/replay.out" && ok "重放撤销之前的老状态包：网关以 409 rollback 拒收" || bad "重放老状态包：$CODE $(cat "$W/replay.out")"
 sleep 4

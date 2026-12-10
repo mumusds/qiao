@@ -488,3 +488,4 @@ wait_alive 20 && ok "搬回网桥后业务自动恢复（$(( $(ms) - t0 ))ms）�
 cp "$W/a.qiaod.log" "$OUT/underlay-a.qiaod.log"
 if grep -q "$TOKEN" "$OUT"/underlay* 2>/dev/null || grep -q "$(cat "$W/unlock")" "$OUT"/underlay* 2>/dev/null; then bad "证据里出现了令牌或解锁材料"; fi
 if [ "$FAILS" = 0 ]; then say "全部通过"; else say "未通过 $FAILS 项"; fi
+exit "$FAILS"

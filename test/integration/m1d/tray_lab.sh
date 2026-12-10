@@ -80,7 +80,7 @@ tray qiaolab-oper b --dump --dump-locked yes >"$OUT/tray/dump-b-locked.txt"
 grep -q "^托盘：有待处理" "$OUT/tray/dump-b-unlocked.txt" && grep -q "$ID .*\[待本机处理\].*查看并处理" "$OUT/tray/dump-b-unlocked.txt" && ok "B 的托盘：图标为“有待处理”，入口一行“待本机处理”，唯一的操作是“查看并处理”" || bad "托盘状态不符"
 [ "$(ctl b in --json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["stage_text"])')" = "待本机处理" ] && ok "与 qiaoctl in 显示的阶段文字相同（同一接口、同一字段）" || bad "两个界面的阶段文字不同"
 tray qiaolab-oper a --dump >"$OUT/tray/dump-a.txt"
-grep -q "$ID .*\[已送达 · 待对端批准\]" "$OUT/tray/dump-a.txt" && grep -q "网关隧道：已连接〔本机观察〕" "$OUT/tray/dump-a.txt" && ok "A 的托盘：出口一行注明在等对端；底部状态各带来源" || bad "A 的托盘内容不符"
+grep -q "$ID .*\[已送达 · 待对端批准\]" "$OUT/tray/dump-a.txt" && grep -q "网关隧道：已连接.*〔本机观察〕" "$OUT/tray/dump-a.txt" && ok "A 的托盘：出口一行注明在等对端；底部状态各带来源" || bad "A 的托盘内容不符"
 ! grep -q "离线" "$OUT"/tray/dump-*.txt && ok "托盘文字里没有“离线”" || bad "出现了“离线”"
 
 say "== 3 锁屏时的气泡不含细节（T21、OPS-04）"

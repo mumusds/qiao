@@ -183,11 +183,12 @@ has adm2 /overview "成员目录对端点<b>不可见</b>" && ok "总览写明�
 
 say "== 5 入网接口按来源限速（GW-01）"
 codes=""
-for i in $(seq 13); do codes="$codes $("${CURL[@]}" -o "$W/enroll.$i" -w '%{http_code}' -H 'Content-Type: application/json' -d '{"invite":"AAAAAAAAAAAAAAAAAAAAAAAAAA","request":"AA=="}' "https://$GIP:8443/v1/enroll")"; done
+# 控制通路只收混合组，curl 不行（ADR 0023），改用 Python
+for i in $(seq 13); do codes="$codes $(in_ns "$S" python3 "$LIB/ctlpost.py" "https://$GIP:8443/v1/enroll" '{"invite":"AAAAAAAAAAAAAAAAAAAAAAAAAA","request":"AA=="}' "$W/enroll.$i")"; done
 n429="$(echo "$codes" | tr ' ' '\n' | grep -c 429 || true)"
 first10="$(echo $codes | cut -d' ' -f1-10)"
 ! echo "$first10" | grep -q 429 && [ "$n429" = 3 ] && grep -q "rate_limited" "$W/enroll.13" && ok "同一来源一分钟内第 11 次起返回 429 rate_limited（$codes ）" || bad "限速：$codes"
-r="$(in_ns "$A" curl -sk --noproxy '*' --max-time 10 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"invite":"AAAAAAAAAAAAAAAAAAAAAAAAAA","request":"AA=="}' "https://$GIP:8443/v1/enroll")"
+r="$(in_ns "$A" python3 "$LIB/ctlpost.py" "https://$GIP:8443/v1/enroll" '{"invite":"AAAAAAAAAAAAAAAAAAAAAAAAAA","request":"AA=="}')"
 [ "$r" != 429 ] && ok "别的来源不受影响（$r）" || bad "限速误伤了别的来源"
 grep -q "入网申请被限速" "$W/gw.log" && ok "网关日志记下了被限速的来源" || bad "限速未进日志"
 

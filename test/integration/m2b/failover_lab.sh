@@ -7,17 +7,21 @@
 # 核对：
 #   1 直连 → 中继 → 冷却后回切，ROUNDS 轮（默认 20）：A↔B、B↔C 同时断直连；记转入中继、业务中断、回切的时刻，给 P50、P95；
 #     回切不早于冷却（默认 30 秒）；第 1 轮在中继上撤回再批准，撤回照样有效；记下中继时 peers 的显示
-#   2 直连抖动：断 8 秒、通 4 秒，共 72 秒；切回直连的次数受冷却约束（不超过 3 次）
+#   2 直连抖动：断 8 秒、通 4 秒，共 72 秒；切回直连的次数受冷却约束（不超过 3 次）；结束后 10 秒内隧道可用，
+#     同一个 SSH 会话 130 秒内续上（TCP 重传退避上限 120 秒），记 B 端的重传状态
 #   3 只停中继（G 的隧道端口不通，控制服务照常）：已建直连 A↔B 继续，只靠中继的 A↔C 中断；分别显示业务路径与中继健康；
 #     网关按配置不提供中继时显示“网关没有开启中继”
-#   4 G 整机断开并超过证明寿命：截止前直连业务继续、B 能直接发出撤回；显示“控制面离线”与安全截止；到截止停流；G 恢复后自动补取
-#   5 签名器停机：显示“签名器可能停机”与剩余时间；到期停流；恢复后已撤回的授权不复活
+#   4 G 整机断开并超过证明寿命：截止前直连业务继续、B 能直接发出撤回；显示“控制面离线”与安全截止；到截止停流；G 恢复后自动补取，
+#     同一个 SSH 会话续上（证明过期期间只在闸门上封住，上游保留规则）
+#   5 签名器停机：显示“签名器可能停机”与剩余时间；到期停流；恢复后已撤回的授权不复活，同一个 SSH 会话续上
 #   6 只通 HTTPS（A 的物理口丢弃全部 UDP）：诊断“没有可用数据路径”，控制面显示在线，本机撤回可用，任何地方都不显示已连接；
 #     放开后重连；再做 R6 轮（默认 10）“只通 HTTPS 20～28 秒 → 放开”，重连 P95 ≤ 10 秒（NFR-04）
 #   7 T23 只走中继：CLI 卡片与托盘的显示模型都写“经自有网关中继”与来源“本机观察”
 #   8 探测频率：A↔B 直连断开 100 秒，在 A 的物理口上数发往 B 候选地址的测试包与握手包：冷却期内没有测试包，之后按 5→20 秒退避
+#   10 重新连上、与对端核对完之前（POL-04）：A→B:22 停在“尚未与对端核对最新决定”，B 在输出也一行不交付；核对完成后同一个 SSH 会话续上
+#   11 只有 A 的证明过期（A 到 G 的控制通路断开超过证明寿命，A↔B 直连照常、B 的证明有效）：A 到截止停流；取得新证明后同一个 SSH 会话续上
 #
-# 执行顺序是 1、8、2、7、3、6、5、4（第 3 步接着用第 7 步断开的 A↔C，第 4 步结束时 G 恢复）。
+# 执行顺序是 1、8、2、7、3、6、5、4、10、11（第 3 步接着用第 7 步断开的 A↔C，第 4 步结束时 G 恢复）。
 # 证明寿命用 2 分钟（签名器每 30 秒续签）：第 4、5 步要等它到期。
 # 用法：test/integration/m2b/failover_lab.sh [证据输出目录]
 set -euo pipefail
@@ -35,6 +39,8 @@ cleanup() {
   lab_cleanup
   for ns in "$A" "$B" "$C" "$G"; do in_ns "$ns" nft delete table inet fo_block 2>/dev/null || true; done
   in_ns "$A" nft delete table inet fo_https 2>/dev/null || true
+  in_ns "$A" nft delete table inet fo_ctl 2>/dev/null || true
+  in_ns "$A" nft delete table inet fo_nosync 2>/dev/null || true
   ip link set qlab-g up 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -133,6 +139,11 @@ ip netns exec "$A" python3 "$LIB/flow.py" pump "${VIP[c]}" 7202 0.05 "$W/tp-7202
 tcount() { awk '{print $2}' "$W/ts-$1.log" 2>/dev/null || echo 0; }
 tflowing() { local t0; t0=$(tcount "$1"); for _ in $(seq $(( $2 * 10 ))); do [ "$(tcount "$1")" != "$t0" ] && return 0; sleep 0.1; done; return 1; }   # 端口 最长秒
 tsilent() { local t0; t0=$(tcount "$1"); sleep "$2"; [ "$(tcount "$1")" = "$t0" ]; }
+ssh_bk() { in_ns "$B" ss -tnio state established '( sport = :22 )' | grep -o 'rto:[0-9]*\|backoff:[0-9]*\|unacked:[0-9]*' | tr '\n' ' '; }   # B 端各 SSH 连接的重传状态
+ssh_back() { # 会话名 起点毫秒 说明：同一个 SSH 会话 130 秒内续上（TCP 重传退避上限 120 秒）
+  local ok=0; for _ in $(seq 65); do grew "$W/ssh-$1.log" 2 && { ok=1; break; }; done
+  [ "$ok" = 1 ] && ok "同一个 SSH 会话在$3 $(( $(ms) - $2 ))ms 续上：上游没有删掉这条连接的状态跟踪" || bad "$3同一个 SSH 会话 130 秒内没有续上（B 端：$(ssh_bk)）"
+}
 for p in "${VIP[b]} a" "${VIP[c]} b" "${VIP[c]} a"; do set -- $p; wait_path "$2" "$1" direct 20 >/dev/null || bad "$2 到 $1 没有直连"; done
 api_ok 2 && tflowing 7201 5 && tflowing 7202 5 && grew "$W/ssh-main.log" 1 && ok "四种业务都在跑，三对设备都是直连" || bad "业务没有都跑起来"
 [ "$(sfield a control)" = online ] && [ "$(sfield a relay)" = available ] && [ "$(sfield a signer)" = ok ] && ok "A 显示：控制面在线、可经网关中继、签名器正常" \
@@ -240,7 +251,14 @@ kill "$FL" 2>/dev/null || true; wait "$FL" 2>/dev/null || true
 read -r to_relay to_direct < <(awk '{if (p!="" && $2!=p) {if ($2=="relay") r++; if ($2=="direct" && p!="direct") d++} p=$2} END{print r+0, d+0}' "$W/flap.log")
 note "72 秒里 A 看 B：转入中继 $to_relay 次，切回直连 $to_direct 次（采样每 0.3 秒）"
 [ "$to_direct" -le 3 ] && ok "切回直连的次数受冷却约束（不超过 72/30 向上取整 = 3 次；不冷却时每个 4 秒的连通窗口都会切回）" || bad "抖动期间切回直连 $to_direct 次"
-grew "$W/ssh-main.log" 1 || wait_path a "${VIP[b]}" direct 60 >/dev/null; grew "$W/ssh-main.log" 2 && ok "抖动之后 SSH 会话仍在交付" || bad "抖动之后 SSH 会话不再交付"
+# 隧道是否可用看 A→B 的测试流（断流 0.5 秒即重连，不受 TCP 退避影响）；SSH 是同一条 TCP 连接，
+# 抖动中反复丢包会把它的重传间隔推到几十秒（上限 120 秒），恢复时刻取决于下一次重传，所以单独记时间。
+bk="$(in_ns "$B" ss -tnio state established '( sport = :22 )' | grep -o 'rto:[0-9]*\|backoff:[0-9]*' | tr '\n' ' ')"
+t0=$(ms); tflowing 7201 10 && tun=1 || tun=0; tt=$(( $(ms) - t0 ))
+sshok=0; for _ in $(seq 65); do grew "$W/ssh-main.log" 2 && { sshok=1; break; }; done; st=$(( $(ms) - t0 ))
+note "抖动结束时 A 看 B 的路径 $(path a "${VIP[b]}")；B 端 sshd 连接 ${bk:-（无）}"
+[ "$tun" = 1 ] && ok "抖动结束后 ${tt}ms 内 A→B 的测试流在交付（隧道可用）" || bad "抖动结束后 10 秒内 A→B 的测试流没有交付"
+[ "$sshok" = 1 ] && ok "同一个 SSH 会话没有断，${st}ms 内恢复交付（TCP 重传退避，上限 120 秒）" || bad "抖动之后 SSH 会话 130 秒内没有恢复交付"
 
 say "== 7 T23 只走中继的显示（A↔C 断直连）"
 block a c
@@ -353,6 +371,7 @@ lt="$(last_ts "$W/ssh-s5.log")"; d=$(( lt - end * 1000 ))
 [ "$(sfield a proof_valid_until)" = 0 ] || [ -n "$(sfield a proof_problem)" ] && ok "A 显示证明不可用、业务全部暂停" || bad "A 仍显示证明可用"
 start_signer
 wait_proof a && wait_proof b && ok "签名器恢复后自动取得新证明" || bad "签名器恢复后没取得新证明"
+ssh_back s5 "$(ms)" 取得新证明后
 for _ in $(seq 60); do "${SSH[@]}" true 2>/dev/null && break; sleep 0.5; done
 "${SSH[@]}" true && ok "SSH 恢复" || bad "SSH 没有恢复"
 [ "$(row a out "$ID01" state)" = withdrawn ] && [ "$(row b in "$ID01" state)" = withdrawn ] && ! send a "${VIP[b]}" 7201 x 1 >/dev/null 2>&1 \
@@ -385,7 +404,51 @@ lt="$(last_ts "$W/ssh-s4.log")"; d=$(( lt - end * 1000 ))
 [ "$d" -le 1500 ] && ! grew "$W/ssh-s4.log" 2 && tsilent 7201 2 && ok "到安全截止停流：SSH 最后一行$(rel "$d")，长连接也停了" || bad "截止后仍交付（最后一行$(rel "$d")）"
 ip link set qlab-g up; start_gw; t0=$(ms)
 wait_field a control online 60 && wait_proof a && wait_proof b && ok "G 恢复 $(( ($(ms) - t0) / 1000 )) 秒后自动补取：控制面在线、证明有效" || bad "G 恢复后没有补取"
+ssh_back s4 "$(ms)" 取得新证明后
 tflowing 7201 20 && ok "业务自动恢复" || bad "业务没有恢复"
+
+say "== 10 重新连上、与对端核对完之前：已建连接一个包也不交付，核对后同一条连接续上（POL-04）"
+# 与 B 重新连上以后，A 要先与 B 核对最新决定才恢复 A→B 的出站。把 A、B 之间隧道里的控制端口流量丢掉，
+# 让核对停住；这段时间 B 仍在 SSH 会话里输出，包经隧道到达 A。修好之前，A 在核对期间把 A→B:22 从上游规则里
+# 去掉，上游据此删掉这条连接的状态跟踪，之后 B 的包一律被当作没有规则的入站丢掉，会话再也接不上。
+wait_path a "${VIP[b]}" direct 60 >/dev/null || true
+ssh_stream s10 || bad "SSH 会话没有建立"
+in_ns "$A" nft -f - <<NFT
+table inet fo_ctl {
+  chain out { type filter hook output priority -10; oifname "qiao0" ip daddr ${VIP[b]} tcp dport 4243 drop; }
+  chain in { type filter hook input priority -10; iifname "qiao0" ip saddr ${VIP[b]} tcp dport 4243 drop; }
+}
+NFT
+https_only
+wait_path a "${VIP[b]}" none 40 >/dev/null || bad "A 到 B 没有断开"
+in_ns "$A" nft delete table inet fo_https
+wait_path a "${VIP[b]}" direct 30 >/dev/null || bad "放开 UDP 后 A 到 B 没有重连"
+sleep 1; why="$(row a out "$ID22" reason)"; n0=$(wc -l <"$W/ssh-s10.log"); sleep 15; n1=$(wc -l <"$W/ssh-s10.log")
+[ "$why" = "尚未与对端核对最新决定" ] && [ "$n1" = "$n0" ] && [ "$(path a "${VIP[b]}")" = direct ] \
+  && ok "重新连上后 A→B:22 停在“$why”：直连已通、B 在输出，15 秒里 SSH 一行也没交付" || bad "核对完成前：理由“$why”，SSH 交付了 $(( n1 - n0 )) 行"
+t0=$(ms); in_ns "$A" nft delete table inet fo_ctl
+wait_row a out "$ID22" reason "" 30 && ok "放开控制端口后 $(( $(ms) - t0 ))ms 核对完成，A→B:22 恢复放行" || bad "放开控制端口后没有核对完成（理由“$(row a out "$ID22" reason)”）"
+ssh_back s10 "$t0" 放开后
+
+say "== 11 只有 A 的证明过期（A 到 G 的控制通路断开超过证明寿命，A↔B 直连照常、B 的证明有效）：A 到截止停流，取得新证明后同一个 SSH 会话续上（POL-05）"
+# 两端同时到期时（第 4、5 步），B 的包在 B 自己的闸门就被挡住，到不了 A。只有 A 到期、B 照常时，B 的重传经直连到达 A：
+# 修好之前，A 这段时间把规则从上游配置里拿掉，上游据此删掉这条连接的状态跟踪，A 取得新证明后会话也接不上（休眠唤醒同理）。
+wait_path a "${VIP[b]}" direct 60 >/dev/null || true
+wait_proof a; wait_proof b
+ssh_stream s11 || bad "SSH 会话没有建立"
+in_ns "$A" nft -f - <<NFT
+table inet fo_nosync {
+  chain out { type filter hook output priority -10; ip daddr $GIP tcp dport 8443 drop; }
+}
+NFT
+end="$(sfield a proof_valid_until)"
+while [ "$(date +%s)" -lt $(( end + 8 )) ]; do sleep 0.5; done
+lt="$(last_ts "$W/ssh-s11.log")"; d=$(( lt - end * 1000 ))
+[ "$d" -le 1500 ] && ! grew "$W/ssh-s11.log" 2 && [ "$(path a "${VIP[b]}")" = direct ] && [ -z "$(sfield b proof_problem)" ] \
+  && ok "A 到截止停流（最后一行$(rel "$d")）；A↔B 仍是直连，B 的证明有效" || bad "A 到截止：最后一行$(rel "$d")，路径 $(path a "${VIP[b]}")，B 的证明问题“$(sfield b proof_problem)”"
+t0=$(ms); in_ns "$A" nft delete table inet fo_nosync
+wait_proof a && ok "恢复控制通路后 $(( $(ms) - t0 ))ms 取得新证明" || bad "恢复控制通路后没有取得新证明"
+ssh_back s11 "$t0" 恢复控制通路后
 
 say "== 9 秘密"
 grep -rl "$TOKEN" "$OUT" 2>/dev/null && bad "证据里出现了 API 令牌" || ok "证据目录里没有 API 令牌"

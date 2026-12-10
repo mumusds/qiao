@@ -738,4 +738,20 @@ func TestGateDeadlineAndControlPort(t *testing.T) {
 	if m := intersect(map[flowKey]int64{k: 300}, map[flowKey]int64{k: 200}); m[k] != 200 {
 		t.Errorf("intersect 没取较早的截止: %v", m)
 	}
+	// 截止为 0 的规则仍写进上游配置、只在闸门上封住：qiaod 用它表示“只差与对端核对”或“只差可用状态证明”的行，
+	// 上游的规则不变，已建连接的状态跟踪就不会在这段时间被删掉（grants.Book.Evaluate 的 keepIn、keepOut）。
+	kin, kout := []Rule{{Peer: peer, Proto: "tcp", Port: 2222}}, []Rule{{Peer: peer, Proto: "tcp", Port: 23}}
+	raw, err := render(renderInput{ca: "CA", cert: "CERT", key: "KEY", listen: netip.MustParseAddrPort("0.0.0.0:4242"),
+		gwVIP: netip.MustParseAddr("10.77.0.1"), gwUnderlay: "192.0.2.1:4242", mtu: 1300, in: kin, out: kout})
+	if err != nil || !strings.Contains(raw, `"outbound":[{"cidr":"10.77.0.3/32","port":23,"proto":"tcp"}]`) ||
+		!strings.Contains(raw, `{"cidr":"10.77.0.3/32","port":2222,"proto":"tcp"}`) {
+		t.Errorf("截止为 0 的规则没有写进上游配置（%v）: %s", err, raw)
+	}
+	g.state.Store(&gateState{self: self, peers: map[netip.Addr]struct{}{peer: {}}, ctl: ctl, in: ruleKeys(self, kin), out: ruleKeys(self, kout)})
+	if g.allowOut(tcpPacket(self, peer, 40000, 23, ack)) || g.allowIn(tcpPacket(peer, self, 23, 40000, ack)) {
+		t.Error("截止为 0 的出口在闸门上放行了已建连接的包")
+	}
+	if g.allowIn(tcpPacket(peer, self, 40001, 2222, ack)) || g.allowOut(tcpPacket(self, peer, 2222, 40001, ack)) {
+		t.Error("截止为 0 的入口在闸门上放行了已建连接的包")
+	}
 }

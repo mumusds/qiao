@@ -1339,6 +1339,11 @@ func window(r *Row, now time.Time) (bool, string) {
 
 // JudgeOut 判定一条出口行现在是否放行，并给出不放行的理由。
 func (b *Book) JudgeOut(w *World, r *Row, now time.Time) (bool, string) {
+	return b.judgeOut(w, r, now, true)
+}
+
+// judgeOut 同 JudgeOut。checkSync 为假时不看是否已与对端核对最新决定，只用来算 Evaluate 的 keepOut。
+func (b *Book) judgeOut(w *World, r *Row, now time.Time, checkSync bool) (bool, string) {
 	if b.isHeld(heldKey{out: true, id: r.RequestID}) {
 		return false, "本机已停用，但取消还没写进本机库（未完成）"
 	}
@@ -1360,7 +1365,7 @@ func (b *Book) JudgeOut(w *World, r *Row, now time.Time) (bool, string) {
 	b.mu.Lock()
 	synced := b.synced[r.RequestID]
 	b.mu.Unlock()
-	if !synced {
+	if checkSync && !synced {
 		return false, "尚未与对端核对最新决定"
 	}
 	return true, ""
@@ -1384,8 +1389,26 @@ func (b *Book) JudgeIn(w *World, r *Row, now time.Time) (bool, string) {
 	return window(r, now)
 }
 
+// proofAssumed 返回把状态证明当作仍然有效的视图（其余一字不变）。只用来判断一行是否“只差可用的状态证明”，
+// 不用于放行。
+func proofAssumed(w *World, now time.Time) *World {
+	if !w.ValidUntil.IsZero() && now.Before(w.ValidUntil) {
+		return w
+	}
+	v := *w
+	v.ValidUntil = now.Add(time.Second)
+	return &v
+}
+
 // Evaluate 算出当前应当放行的入站与出站规则。它不改数据库。
-func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out []Effective, err error) {
+//
+// keepIn、keepOut 是现在不放行、但只差一件会自己恢复的事的行：出口只差与对端核对最新决定（重新连上之后，
+// POL-04），或两个方向只差可用的状态证明（证明过期、缺失或暂时不可用，如休眠唤醒、控制面长时间离线，POL-05）。
+// 调用方让数据面保留它们的上游规则、只在闸门上封住（tunnel.Rule 的 Until 为 0）：闸门两个方向都按自己的表判定，
+// 一个包也不交付，与整条去掉一样严格。上游规则一旦去掉，这段时间里经过的包会让上游删掉已建连接的状态跟踪，
+// 之后只有对端在发的连接（如本机只收输出的 SSH）就再也接不上。核对完成或取得新证明后同一条连接续上；
+// 对端已撤回、本机已阻断、中央规则已删除或换了授权世代、批准到期、任一端身份失效的，不在其中，照常整条去掉。
+func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out, keepIn, keepOut []Effective, err error) {
 	var ins, outs []Row
 	err = b.db.View(ctx, func(tx *sql.Tx) error {
 		if ins, err = listRows(tx, "inbound"); err != nil {
@@ -1395,7 +1418,7 @@ func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out [
 		return err
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	mk := func(r *Row) (Effective, bool) {
 		ip, err := netip.ParseAddr(w.Peers[r.Peer].VirtualIP)
@@ -1404,18 +1427,27 @@ func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out [
 		}
 		return Effective{RequestID: r.RequestID, Peer: r.Peer, PeerIP: ip, Proto: r.Proto, Port: r.Port, Until: r.NotAfter}, true
 	}
+	pw := proofAssumed(w, now)
 	for i := range ins {
+		e, made := mk(&ins[i])
+		if !made {
+			continue
+		}
 		if ok, _ := b.JudgeIn(w, &ins[i], now); ok {
-			if e, ok := mk(&ins[i]); ok {
-				in = append(in, e)
-			}
+			in = append(in, e)
+		} else if ok, _ := b.JudgeIn(pw, &ins[i], now); ok {
+			keepIn = append(keepIn, e)
 		}
 	}
 	for i := range outs {
-		if ok, _ := b.JudgeOut(w, &outs[i], now); ok {
-			if e, ok := mk(&outs[i]); ok {
-				out = append(out, e)
-			}
+		e, made := mk(&outs[i])
+		if !made {
+			continue
+		}
+		if ok, _ := b.judgeOut(w, &outs[i], now, true); ok {
+			out = append(out, e)
+		} else if ok, _ := b.judgeOut(pw, &outs[i], now, false); ok {
+			keepOut = append(keepOut, e)
 		}
 	}
 	less := func(s []Effective) func(i, j int) bool {
@@ -1432,9 +1464,10 @@ func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out [
 			return s[i].RequestID < s[j].RequestID
 		}
 	}
-	sort.Slice(in, less(in))
-	sort.Slice(out, less(out))
-	return in, out, nil
+	for _, s := range [][]Effective{in, out, keepIn, keepOut} {
+		sort.Slice(s, less(s))
+	}
+	return in, out, keepIn, keepOut, nil
 }
 
 // Unapplied 列出“已批准、应当放行、但还没签回执”的入口行。调用方把规则写进数据面并读回后，

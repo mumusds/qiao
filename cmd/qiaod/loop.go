@@ -226,6 +226,14 @@ func conv(es []grants.Effective, w *grants.World) []tunnel.Rule {
 	return out
 }
 
+// keepOnly 把规则标成只写进上游配置、闸门不放行（截止为 0，见 tunnel.Rule）。
+func keepOnly(rs []tunnel.Rule) []tunnel.Rule {
+	for i := range rs {
+		rs[i].Until = 0
+	}
+	return rs
+}
+
 // halt 返回本机此刻暂停全部业务的原因；空串表示没有。
 func (d *daemon) halt() string {
 	switch {
@@ -251,16 +259,19 @@ func (d *daemon) recompute(ctx context.Context) {
 		d.log.Info("中央规则已变，尚未批准的申请已按当前规则重新签发", "count", n)
 		defer d.kickSend(ctx)
 	}
-	in, out, err := d.book.Evaluate(ctx, w, now)
+	in, out, kin, kout, err := d.book.Evaluate(ctx, w, now)
 	if err != nil {
-		in, out = nil, nil // 读不了授权库：全部阻断
+		in, out, kin, kout = nil, nil, nil, nil // 读不了授权库：全部阻断
 		d.unfinished = "读取授权库失败：" + err.Error()
 	}
 	halt := d.halt()
 	if halt != "" {
-		in, out = nil, nil // 时钟失信或本机库写不进：全部阻断，也不签新的生效回执
+		in, out, kin, kout = nil, nil, nil, nil // 时钟失信或本机库写不进：全部阻断，也不签新的生效回执
 	}
 	rin, rout := d.dropConflicted(conv(in, w)), d.dropConflicted(conv(out, w))
+	// 只差与对端核对、或只差可用状态证明的行：上游规则保留，闸门不放行（截止为 0）。已建连接不因此失去
+	// 上游的状态跟踪，核对完成或取得新证明后续上；其余情况整条去掉（grants.Book.Evaluate）。
+	rkin, rkout := keepOnly(d.dropConflicted(conv(kin, w))), keepOnly(d.dropConflicted(conv(kout, w)))
 	var kb strings.Builder
 	peers := make([]netip.Addr, 0, len(d.loaded.Peers))
 	certs := map[netip.Addr][]string{}
@@ -292,6 +303,12 @@ func (d *daemon) recompute(ctx context.Context) {
 	for _, e := range rout {
 		fmt.Fprintf(&kb, "o %s %s %d\n", e.Peer, e.Proto, e.Port)
 	}
+	for _, e := range rkin {
+		fmt.Fprintf(&kb, "ki %s %s %d\n", e.Peer, e.Proto, e.Port)
+	}
+	for _, e := range rkout {
+		fmt.Fprintf(&kb, "ko %s %s %d\n", e.Peer, e.Proto, e.Port)
+	}
 	set := kb.String()
 	for _, e := range rin {
 		fmt.Fprintf(&kb, "u i %s %s %d %d\n", e.Peer, e.Proto, e.Port, e.Until)
@@ -313,7 +330,7 @@ func (d *daemon) recompute(ctx context.Context) {
 				serr = errors.New("演练注入的失败（--drill-fail-file）")
 			}
 		} else {
-			serr = d.tn.SetRules(peers, rin, rout)
+			serr = d.tn.SetRules(peers, append(append([]tunnel.Rule(nil), rin...), rkin...), append(append([]tunnel.Rule(nil), rout...), rkout...))
 		}
 		if serr != nil {
 			d.lastKey = "" // 闸门停在新旧交集上；下一轮重试
