@@ -168,15 +168,19 @@ alive() { # 真实 SSH、模型 API、两条长连接都还在交付；不在交
 }
 wait_alive() { for _ in $(seq "$1"); do alive && return 0; done; return 1; }   # 轮数（每轮约 3 秒）
 # 长时间或反复断网之后，TCP 的重传按指数退避，最长 120 秒一次（Linux TCP_RTO_MAX）。A→B 的 SSH 会话里只有 B 在输出，
-# 网络恢复后要等 B 的下一次重传才续上，与隧道多快重连无关。ssh_resume 记下 B 端的退避状态，最多等 140 秒，打印续上用的毫秒数。
+# 网络恢复后要等 B 的下一次重传才续上，与隧道多快重连无关。ssh_bk 打印 B 端的重传状态；ssh_resume 最多等 140 秒，打印续上用的毫秒数。
+ssh_bk() { in_ns "$B" ss -tnio state established '( sport = :22 )' | grep -o 'rto:[0-9]*\|backoff:[0-9]*\|unacked:[0-9]*' | tr '\n' ' '; }
 ssh_resume() {
-  SSH_BK="$(in_ns "$B" ss -tnio state established '( sport = :22 )' | grep -o 'rto:[0-9]*\|backoff:[0-9]*' | tr '\n' ' ')"
   local t0; t0=$(ms)
   for _ in $(seq 140); do grew "$W/ssh-main.log" 1 && { echo $(( $(ms) - t0 )); return 0; }; done
   echo -1; return 1
 }
 paths() { echo "A→B $(path a "${VIP[b]}")，A→C $(path a "${VIP[c]}")，B→C $(path b "${VIP[c]}")"; }
 wait_any_path() { for _ in $(seq $(( $4 * 5 ))); do case "$(path "$1" "$2")" in direct|relay) return 0;; esac; sleep 0.2; done; return 1; }
+# flow_back 起点毫秒：后台盯着 A→B 长连接（A 一侧每 20 毫秒发一次，重传退避短，接近隧道本身的恢复），
+# 记下起点之后第一次恢复交付的毫秒数（先等 0.2 秒，让起点时已在路上的包落地）。flow_got 取结果。
+flow_back() { : >"$W/fb.txt"; ( sleep 0.2; c0=$(tcount 7201); for _ in $(seq 1200); do [ "$(tcount 7201)" != "$c0" ] && { echo $(( $(ms) - $1 )); exit 0; }; sleep 0.05; done; echo -1 ) >"$W/fb.tmp" && mv "$W/fb.tmp" "$W/fb.txt" & PIDS+=($!); }
+flow_got() { for _ in $(seq 700); do [ -s "$W/fb.txt" ] && break; sleep 0.1; done; cat "$W/fb.txt"; }   # 在 $(…) 里调用，wait 不到后台任务，改为等结果写出
 bulk() { in_ns "${NSOF[$1]}" python3 "$LIB/bulk.py" send "$2" "$3" "$4"; }   # 节点 地址 端口 秒 → “Mbit/s 字节 秒”
 mbit() { echo "$1" | awk '{print $1}'; }
 tray() { ctl "$1" peers --json >"$W/tray-status.json"
@@ -301,7 +305,7 @@ sys.exit(0 if v and len(ok) == len(rows) and pct(.95) <= 10000 else 1)
 PY
 while read -r l; do say "  $l"; done <"$W/reconnect.out"
 [ "$r2" = 0 ] && ok "50 毫秒 RTT 下只通 HTTPS 20～28 秒后放开 UDP：每轮都自动重连，P95 ≤ 10 秒（NFR-04；underlay-reconnect-50ms.csv）" || bad "重连不满足（underlay-reconnect-50ms.csv）"
-t="$(ssh_resume)" && ok "同一个 SSH 会话在最后一轮放开后 ${t}ms 续上，没有断（放开时 B 端 sshd 的 TCP 重传状态：${SSH_BK:-没有待重传}）" \
+SSH_BK="$(ssh_bk)"; t="$(ssh_resume)" && ok "同一个 SSH 会话在最后一轮放开后 ${t}ms 续上，没有断（放开时 B 端 sshd 的 TCP 重传状态：${SSH_BK:-读不到}）" \
   || bad "SSH 会话 140 秒内没有续上（B 端 TCP 重传状态：$SSH_BK）"
 wait_alive 10 || bad "重连后业务没恢复：$ALIVE_WHY"
 block a c
@@ -372,7 +376,8 @@ t="$(tray a 'model.tray_state(status)[0] + " | " + str([r for r in model.footer(
 case "$t" in limited\ \|*冲突*) ok "托盘：连接受限，底栏“组网网段 冲突：冲突范围内的对端暂停组网通信”";; *) bad "托盘：$t";; esac
 sleep 2; d1="$(gdrop)"; u1="$(awk '{print $2}' "$W/us-7502.log" 2>/dev/null || echo 0)"
 lr=$(( $(awk '{print $1}' "$W/us-7502.log") / 1000000 - t0 ))
-[ "$d1" -gt "$d0" ] && [ "$u1" = "$u0" ] && ok "发往 C 的明文被出站保护挡住（计数 $d0 → $d1），冲突期间 C 没收到带标记的 UDP（最后一个在加冲突地址后 ${lr}ms 落地）" || bad "出站保护计数 $d0 → $d1，C 收到 $u0 → $u1（最后一个在加冲突地址后 ${lr}ms）"
+if [ "$lr" -lt 0 ]; then lr="加冲突地址前 $(( -lr ))ms"; else lr="加冲突地址后 ${lr}ms"; fi
+[ "$d1" -gt "$d0" ] && [ "$u1" = "$u0" ] && ok "发往 C 的明文被出站保护挡住（计数 $d0 → $d1），冲突期间 C 没收到带标记的 UDP（最后一个在${lr}落地）" || bad "出站保护计数 $d0 → $d1，C 收到 $u0 → $u1（最后一个在${lr}落地）"
 kill -TERM "$S2" 2>/dev/null || true; wait "$S2" 2>/dev/null || true   # 接口删掉后抓包会出错，先让它收尾写出结果
 t0=$(ms); in_ns "$A" ip link del qc0
 for _ in $(seq 50); do [ -z "$(sfield a conflict)" ] && break; sleep 0.1; done
@@ -384,11 +389,11 @@ h1="$(jget marker_hits <"$OUT/underlay-sniff-a-eth0.json" 2>/dev/null || echo �
 say "== 6 NAT：A 搬到两层 NAT 后（r1 → r2），B 搬到一层 NAT 后（r3）"
 topo_routers
 n0="$(grep -c '本机网络变化' "$W/a.qiaod.log" || true)"
-t0=$(ms); move_node a r1 172.16.1; move_node b r3 172.18.0
+t0=$(ms); move_node a r1 172.16.1; move_node b r3 172.18.0; flow_back "$t0"
 note "A 现在是 172.16.1.10（出口 r1 172.17.0.2 → r2 192.0.2.50），B 是 172.18.0.20（出口 r3 192.0.2.60）"
 for _ in $(seq 100); do [ "$(grep -c '本机网络变化' "$W/a.qiaod.log" || true)" -gt "$n0" ] && break; sleep 0.1; done
 [ "$(grep -c '本机网络变化' "$W/a.qiaod.log" || true)" -gt "$n0" ] && ok "A 的 qiaod 发现本机网络变化，重新通告地址" || bad "A 的 qiaod 没发现网络变化"
-wait_alive 20 && t1=$(ms) && ok "业务自动恢复：SSH 最长中断 $(gap "$W/ssh-main.log" "$t0" "$t1") 毫秒，模型 API $(gap "$W/api-client.log" "$t0" "$t1" 200) 毫秒；同一个 SSH 会话没有断" \
+wait_alive 20 && t1=$(ms) && ok "业务自动恢复：A→B 长连接 $(flow_got)ms 恢复交付；SSH 最长中断 $(gap "$W/ssh-main.log" "$t0" "$t1") 毫秒，模型 API $(gap "$W/api-client.log" "$t0" "$t1" 200) 毫秒；同一个 SSH 会话没有断" \
   || bad "搬到 NAT 后业务没恢复：$ALIVE_WHY；$(paths)"
 for p in "a ${VIP[b]}" "a ${VIP[c]}" "b ${VIP[c]}"; do wait_any_path $p direct 20 || true; done
 sleep 15   # 打洞或回切有冷却，给它时间
@@ -411,11 +416,13 @@ t0=$(ms); resp="$(in_ns "$A" curl -s --noproxy '*' --max-time 60 --cacert "$W/ap
 [ "$(echo "$resp" | jget sha256 2>/dev/null)" = "$(sha256sum <"$W/up.bin" | cut -d' ' -f1)" ] \
   && ok "HTTPS POST 4 MiB A→C：服务端算的 SHA-256 一致，$(( t1 - t0 ))ms（$(awk -v ms=$(( t1 - t0 )) 'BEGIN{printf "%.1f", 8*4.194304/(ms/1000)}') Mbit/s）" || bad "HTTPS POST：$resp"
 note "r1 丢弃 $(in_ns "$(rns r1)" nft list table inet lab_loss | grep -o 'packets [0-9]*' | head -1)；路径 $(paths)"
+pm() { in_ns "$1" ip route get "$2" | grep -o 'mtu [0-9]*' || echo 没有记下; }
+note "路径 MTU 发现（外层包 1300 + 隧道封装，超过 1280）：A 到 C（192.0.2.30）$(pm "$A" 192.0.2.30)；C 到 A 的出口（192.0.2.50）$(pm "$C" 192.0.2.50)"
 wait_alive 10 && ok "低 MTU 与丢包下 SSH、模型 API、长连接照常" || bad "低 MTU 与丢包下业务中断：$ALIVE_WHY"
 in_ns "$(rns r1)" nft delete table inet lab_loss
 ip -n "$(rns r1)" link set up0 mtu 1500; ip -n "$(rns r2)" link set dn0 mtu 1500
 
-say "== 8 NAT 映射变化：UDP 映射超时 5 秒，r2 的 UDP 出口换成 192.0.2.51，A 的 UDP 断 12 秒"
+say "== 8 NAT 映射变化：UDP 映射超时 5 秒，r2 的 UDP 出口换成 192.0.2.51，A 进出的 UDP 在 r1、r2 上断 12 秒"
 to1="$(in_ns "$(rns r2)" sysctl -n net.netfilter.nf_conntrack_udp_timeout)"; to2="$(in_ns "$(rns r2)" sysctl -n net.netfilter.nf_conntrack_udp_timeout_stream)"
 for r in r1 r2; do in_ns "$(rns "$r")" sysctl -qw net.netfilter.nf_conntrack_udp_timeout=5 net.netfilter.nf_conntrack_udp_timeout_stream=5; done
 ip -n "$(rns r2)" addr add 192.0.2.51/24 dev up0
@@ -430,16 +437,16 @@ table inet lab_cut {
 NFT
 }
 cut r1 qlab-a; cut r2 up0
-sleep 12; t0=$(ms); for r in r1 r2; do in_ns "$(rns "$r")" nft delete table inet lab_cut; done
-wait_alive 20 && t1=$(ms) && ok "映射过期、出口地址变了以后业务自动恢复：放开后 SSH 最长中断 $(gap "$W/ssh-main.log" "$t0" "$t1") 毫秒；SSH 会话没有断" \
+sleep 12; t0=$(ms); for r in r1 r2; do in_ns "$(rns "$r")" nft delete table inet lab_cut; done; flow_back "$t0"
+wait_alive 20 && t1=$(ms) && ok "映射过期、出口地址变了以后业务自动恢复：放开后 A→B 长连接 $(flow_got)ms 恢复交付，$(( $(awk -v t="$t0" '$1>t {print $1; exit}' "$W/ssh-main.log") - t0 ))ms SSH 收到第一行（这一段中断从切断算起 $(gap "$W/ssh-main.log" "$t0" "$t1") 毫秒，含 12 秒切断与 TCP 重传退避）；SSH 会话没有断" \
   || bad "映射变化后业务没恢复：$ALIVE_WHY；$(paths)"
 sleep 10; note "映射变化后的路径：$(paths)"
 for r in r1 r2; do in_ns "$(rns "$r")" sysctl -qw net.netfilter.nf_conntrack_udp_timeout="$to1" net.netfilter.nf_conntrack_udp_timeout_stream="$to2"; done
 
 say "== 9 换网：A 从 r1 换到 r4（本机 172.16.4.10，出口 192.0.2.70）"
 n0="$(grep -c '本机网络变化' "$W/a.qiaod.log" || true)"
-t0=$(ms); move_node a r4 172.16.4
-wait_alive 20 && t1=$(ms) && ok "换网后业务自动恢复：SSH 最长中断 $(gap "$W/ssh-main.log" "$t0" "$t1") 毫秒（同一个会话没有断），模型 API 不经 A、不受影响" \
+t0=$(ms); move_node a r4 172.16.4; flow_back "$t0"
+wait_alive 20 && t1=$(ms) && ok "换网后业务自动恢复：A→B 长连接 $(flow_got)ms 恢复交付；SSH 最长中断 $(gap "$W/ssh-main.log" "$t0" "$t1") 毫秒（同一个会话没有断），模型 API 不经 A、不受影响" \
   || bad "换网后业务没恢复：$ALIVE_WHY；$(paths)"
 [ "$(grep -c '本机网络变化' "$W/a.qiaod.log" || true)" -gt "$n0" ] && ok "A 的 qiaod 发现网络变化并重新通告地址" || bad "A 的 qiaod 没发现网络变化"
 sleep 10; note "换网后的路径：$(paths)"
@@ -470,7 +477,7 @@ pp="$(sfield a proof_problem)"; hl="$(sfield a halt)"
 t0=$(ms); in_ns "$A" nft delete table inet ul_nosync
 wait_proof a 60 && ok "放开同步后 $(( $(ms) - t0 ))ms 取得新证明" || bad "放开同步后没有新证明"
 tflowing 7201 20 && ok "A→B 长连接在放开同步后 $(( $(ms) - t0 ))ms 恢复交付（A 一侧在发，下一次发送即续上）" || bad "唤醒后 A→B 长连接没恢复"
-t="$(ssh_resume)" && ok "同一个 SSH 会话在取得新证明后 ${t}ms 续上，没有断（B 端 sshd 的 TCP 重传状态：${SSH_BK:-没有待重传}）" \
+SSH_BK="$(ssh_bk)"; t="$(ssh_resume)" && ok "同一个 SSH 会话在取得新证明后 ${t}ms 续上，没有断（B 端 sshd 的 TCP 重传状态：${SSH_BK:-读不到}）" \
   || bad "SSH 会话 140 秒内没有续上（B 端 TCP 重传状态：$SSH_BK）"
 wait_alive 20 && ok "业务都已恢复：$(paths)" || bad "唤醒后业务没恢复：$ALIVE_WHY；$(paths)"
 while read -r p; do echo "$p" >/sys/fs/cgroup/freezer/cgroup.procs 2>/dev/null || true; done <"$FZ/cgroup.procs"; rmdir "$FZ" 2>/dev/null || true
