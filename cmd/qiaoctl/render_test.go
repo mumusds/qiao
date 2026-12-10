@@ -214,8 +214,19 @@ func TestPeersTTYHealth(t *testing.T) {
 	st.Storage, st.Audit = "", grants.AuditStatus{}
 	buf.Reset()
 	peersTTY(&buf, cli.Style{On: true}, st, now)
-	if out = strip(buf.String()); strings.Contains(out, "本机库") || strings.Contains(out, "审计日志") || strings.Contains(out, "存储故障") {
-		t.Errorf("正常时不应出现存储与审计行：\n%s", out)
+	if out = strip(buf.String()); strings.Contains(out, "本机库") || strings.Contains(out, "审计日志") || strings.Contains(out, "存储故障") || strings.Contains(out, "组网网段") {
+		t.Errorf("正常时不应出现存储、审计与网段冲突行：\n%s", out)
+	}
+
+	// 运行中的组网网段冲突（规格 L220）：冲突的接口与前缀一行，处置一行。
+	st.Conflict = "组网网段 10.77.0.0/24 与接口 qc0 上的接口地址 10.77.0.128/25 重叠"
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out = strip(buf.String())
+	for _, want := range []string{"组网网段  冲突：" + st.Conflict + "。" + ipc.ConflictText, "→ " + ipc.ConflictFix} {
+		if !strings.Contains(out, want) {
+			t.Errorf("网段冲突：缺少 %q：\n%s", want, out)
+		}
 	}
 }
 

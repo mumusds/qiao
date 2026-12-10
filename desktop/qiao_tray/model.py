@@ -28,6 +28,9 @@ RELAY_TEXT = {"available": ("可经网关中继", ""), "off": ("网关没有开�
 NO_DATA_PATH = "没有可用数据路径：到网关隧道（UDP）不通，也没有直连；控制通路（HTTPS）正常。首版不能只靠 HTTPS 组网"
 NO_DATA_PATH_FIX = "放行本机到网关隧道端口的 UDP 出站（只放行 HTTPS 的网络不受支持）；本机的拒绝与阻断照常可用"
 # 存储故障（T12）。
+# 运行中的组网网段冲突（规格 L220），与 internal/ipc 的 ConflictText、ConflictFix 同句。
+CONFLICT_TEXT = "冲突范围内的对端暂停组网通信，发往它们的明文由出站保护挡住"
+CONFLICT_FIX = "调整冲突的本机网络，或让管理员为组网换一个网段；冲突消失后自动恢复"
 STORAGE_TEXT = {
     "gateway": ("网关存储故障：网关的库写不进，取不到新的状态证明", "由网关管理员腾出网关状态目录所在磁盘的空间或修复磁盘；恢复后自动补取"),
     "local": ("本机库写不进（磁盘已满或读写出错）：新的申请与批准暂停", "腾出本机状态目录所在磁盘的空间；恢复可写后自动继续。本机的拒绝与阻断照常生效"),
@@ -50,6 +53,7 @@ EVENT_TEXT = {
     "halt": "全部暂停",
     "storage": "存储故障",
     "audit": "审计日志",
+    "conflict": "网段冲突",
 }
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
@@ -351,11 +355,13 @@ def empty_text(column, flt, query, has_peers, can_operate):
 
 
 def alerts(status):
-    """本机的异常与处置，每条一行，显示在“设备”页本机一栏：没有数据路径、存储故障、审计队列。都正常时为空。"""
+    """本机的异常与处置，每条一行，显示在“设备”页本机一栏：没有数据路径、网段冲突、存储故障、审计队列。都正常时为空。"""
     status = status or {}
     out = []
     if status.get("no_data_path"):
         out.append(NO_DATA_PATH + "。" + NO_DATA_PATH_FIX)
+    if status.get("conflict"):
+        out.append("组网网段冲突：" + status["conflict"] + "。" + CONFLICT_TEXT + "。" + CONFLICT_FIX)
     if status.get("storage") in STORAGE_TEXT:
         out.append("。".join(STORAGE_TEXT[status["storage"]]))
     text, fix, _ = audit_text(status)
@@ -440,7 +446,7 @@ def inbox(events, status=None, now=None):
         kind = e.get("kind", "")
         resolved = bool(e.get("resolved"))
         tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad",
-                                       "storage": "bad"}.get(kind, "warn")
+                                       "storage": "bad", "conflict": "bad"}.get(kind, "warn")
         detail = e.get("detail", "")
         subject = e.get("subject", "")
         open_id = ""
@@ -454,7 +460,7 @@ def inbox(events, status=None, now=None):
                     resolved, tone = True, "off"
         elif subject in names and names[subject] not in detail:
             detail = (names[subject] + "：" + detail) if detail else names[subject]
-        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down", "halt", "storage", "audit") else "已记录")
+        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down", "halt", "storage", "audit", "conflict") else "已记录")
         if e.get("count", 1) > 1:
             detail += "（共 %d 次）" % e["count"]
         out.append({"id": e.get("id", 0), "kind": kind, "title": EVENT_TEXT.get(kind, kind), "detail": detail, "tone": tone, "state": state,
@@ -575,6 +581,8 @@ def tray_state(status, error=None, now=None):
         return TRAY_LIMITED, head + " · 中央状态证明不可用，业务访问全部暂停"
     if status.get("unfinished"):
         return TRAY_LIMITED, head + " · 有规则未能生效，相关范围保持阻断"
+    if status.get("conflict"):
+        return TRAY_LIMITED, head + " · 组网网段冲突：" + status["conflict"]
     if status.get("no_data_path"):
         # 只通 HTTPS：不说“已连接”（NET-01“不宣称仅凭 HTTPS 登录成功即可组网”）。
         return TRAY_LIMITED, head + " · 没有可用数据路径（控制通路正常；首版不能只靠 HTTPS 组网）"
@@ -657,6 +665,8 @@ def footer(status, now=None):
         out.append(("审计日志", "队列即将满 · 已用 %d%%" % (a.get("bytes", 0) * 100 // a["max_bytes"]), "warn", "本机观察"))
     if status.get("halt"):
         out.append(("业务访问", "全部暂停：" + status["halt"], "bad", "本机观察"))
+    if status.get("conflict"):
+        out.append(("组网网段", "冲突：冲突范围内的对端暂停组网通信", "bad", "本机观察"))
     if status.get("unfinished"):
         out.append(("规则下发", "未完成，相关范围保持阻断", "bad", "本机观察"))
     me = status.get("self", {})
@@ -672,7 +682,7 @@ def notification(event, status, locked):
     屏幕锁定时（或判断不了是否锁定时）只说“有待处理的组网事件”，不带对方、端口，也不带操作（OPS-04、T21）。
     """
     kind = event.get("kind")
-    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed", "halt", "storage", "audit") or event.get("resolved"):
+    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed", "halt", "storage", "audit", "conflict") or event.get("resolved"):
         return None
     if locked:
         return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}
@@ -686,7 +696,7 @@ def notification(event, status, locked):
         return {"title": "%s 申请访问 %s" % (name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")), scope_text(row.get("proto"), row.get("port"))),
                 "body": "申请 %s。点击查看完整指纹后再决定。" % for_text(row.get("seconds", 0)),
                 "action": ("review", event.get("subject")), "urgent": False}
-    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof", "halt", "storage")}
+    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof", "halt", "storage", "conflict")}
 
 
 def dump(status, error=None, locked=True, events=()):

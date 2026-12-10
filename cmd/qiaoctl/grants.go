@@ -372,9 +372,7 @@ func linkText(l ipc.Link, loc *time.Location) string {
 }
 
 func eventText(e grants.Event) string {
-	kind := map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
-		grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试", grants.EvHalt: "全部暂停"}[e.Kind]
-	s := fmt.Sprintf("%s  [%s] %s", time.Unix(e.Created, 0).Local().Format("01-02 15:04:05"), kind, e.Detail)
+	s := fmt.Sprintf("%s  [%s] %s", time.Unix(e.Created, 0).Local().Format("01-02 15:04:05"), eventKindText[e.Kind], e.Detail)
 	if e.Subject != "" {
 		s += "（" + e.Subject + "）"
 	}
@@ -729,6 +727,9 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		if st.Halt != "" {
 			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)
+		}
+		if st.Conflict != "" {
+			fmt.Printf("组网网段冲突：%s。%s。处理：%s\n", st.Conflict, ipc.ConflictText, ipc.ConflictFix)
 		}
 		if text, fix := ipc.AuditText(st); text != "" {
 			fmt.Printf("%s。处理：%s\n", text, fix)

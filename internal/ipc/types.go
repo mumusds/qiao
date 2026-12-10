@@ -157,7 +157,10 @@ type Status struct {
 	Unfinished string `json:"unfinished,omitempty"`
 	// Halt 非空：本机此刻暂停全部业务访问的原因——时钟失信（POL-05）或启动时本机库写不进（规格 L279）。
 	// 与 ProofProblem 分开：证明可能仍然有效，暂停的是本机这一端。
-	Halt     string `json:"halt,omitempty"`
+	Halt string `json:"halt,omitempty"`
+	// Conflict 非空：运行中出现的组网网段冲突——冲突的本机接口或路由与前缀（规格 L220、CL-02）。
+	// 冲突范围内的对端暂停组网通信，冲突消失后自动恢复；范围外的对端不受影响。
+	Conflict string `json:"conflict,omitempty"`
 	EventSeq int64  `json:"event_seq"` // 最新事件序号
 	// Audit 是本机审计队列的概况（AUD-04）：未传到网关的批数、用量、是否已满。
 	Audit grants.AuditStatus `json:"audit"`

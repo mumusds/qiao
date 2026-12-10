@@ -343,6 +343,10 @@ func (t *Tunnel) Probe(peer netip.Addr) {
 	}
 }
 
+// Rebind 在本机网络变化后调用：重新绑定底层 UDP 套接字（只有部分平台需要）、立即向网关重新通告本机地址，
+// 并让已有隧道在下一个包时重新打洞（上游 Control.RebindUDPServer）。
+func (t *Tunnel) Rebind() { t.ctrl.RebindUDPServer() }
+
 // GatewayVIP 是网关的组网地址。
 func (t *Tunnel) GatewayVIP() netip.Addr { return t.base.gwVIP }
 

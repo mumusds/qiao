@@ -72,6 +72,7 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 		Fingerprint: core.KeyFingerprint(d.en.Binding.AuthPublicKey), CertFingerprint: d.en.Binding.CertFingerprint,
 		CertNotAfter: d.en.Binding.NotAfter, CertWarn: time.Unix(d.en.Binding.NotAfter, 0).Sub(now) <= d.o.certWarn}
 	st.ProofSequence, st.ProofProblem, st.Unfinished, st.Halt = d.loaded.ProofSequence, d.loaded.ProofProblem, d.unfinished, d.halt()
+	st.Conflict = conflictText(d.conflicts)
 	st.ProofValidUntil = 0
 	if !w.ValidUntil.IsZero() {
 		st.ProofValidUntil = w.ValidUntil.Unix()
@@ -502,6 +503,7 @@ func (d *daemon) conditions(ctx context.Context) {
 	set(d.unfinished != "", grants.EvApplyFailed, "apply", "", "规则下发未完成，相关范围保持阻断")
 	set(d.book.Held() > 0, grants.EvApplyFailed, "held", "", "拒绝、撤回或取消还没写进本机库，相关范围保持阻断并自动重写")
 	set(d.halt() != "", grants.EvHalt, "halt", "", "业务访问全部暂停："+d.halt())
+	set(len(d.conflicts) > 0, grants.EvConflict, "conflict", "", "组网网段冲突："+conflictText(d.conflicts)+"。"+ipc.ConflictText)
 	storage := d.storageState()
 	set(d.syncFails >= controlOfflineAfter && storage == "", grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
 	// 本机库写不进时这条事件本身也记不进本机库：托盘与命令行靠状态里的 storage 显示。

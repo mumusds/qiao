@@ -272,6 +272,10 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 	if st.Halt != "" {
 		fmt.Fprintf(w, "  %s  %s\n", label("业务访问"), s.Bad("全部暂停："+st.Halt+"。"))
 	}
+	if st.Conflict != "" {
+		fmt.Fprintf(w, "  %s  %s\n", label("组网网段"), s.Bad("冲突："+st.Conflict+"。"+ipc.ConflictText+"。"))
+		fmt.Fprintf(w, "  %s  %s\n", label(""), s.Dim("→ "+ipc.ConflictFix))
+	}
 	fmt.Fprintln(w)
 	if len(st.Peers) == 0 {
 		fmt.Fprintln(w, s.Dim("没有对端：中央策略里没有涉及本机的规则。规则由管理员在后台网站提出、签署后生效。"))
@@ -344,7 +348,7 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 
 var eventKindText = map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
 	grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试", grants.EvHalt: "全部暂停",
-	grants.EvStorage: "存储故障", grants.EvAudit: "审计日志"}
+	grants.EvStorage: "存储故障", grants.EvAudit: "审计日志", grants.EvConflict: "网段冲突"}
 
 // eventTTY 打印一条事件：时间、种类、说明各占一列，已恢复的变暗。
 func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
@@ -357,7 +361,7 @@ func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
 	switch {
 	case e.Resolved != 0:
 		kind = s.Dim(kind)
-	case e.Kind == grants.EvApplyFailed || e.Kind == grants.EvProof || e.Kind == grants.EvIPCDenied || e.Kind == grants.EvHalt:
+	case e.Kind == grants.EvApplyFailed || e.Kind == grants.EvProof || e.Kind == grants.EvIPCDenied || e.Kind == grants.EvHalt || e.Kind == grants.EvConflict:
 		kind = s.Bad(kind)
 	default:
 		kind = s.Warn(kind)

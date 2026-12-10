@@ -22,6 +22,7 @@ const (
 	EvHalt        = "halt"         // 本机暂停全部业务：时钟失信或启动时本机库写不进
 	EvStorage     = "storage"      // 网关存储故障，或本机库写不进（T12）
 	EvAudit       = "audit"        // 审计队列：即将满、中央积压、本地已无法记账（AUD-04、规格 L322）
+	EvConflict    = "conflict"     // 运行中出现组网网段冲突，冲突范围内的对端暂停组网通信（规格 L220）
 )
 
 // Event 是一条本机事件。

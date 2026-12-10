@@ -197,6 +197,9 @@ func main() {
 		if st.Halt != "" {
 			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)
 		}
+		if st.Conflict != "" {
+			fmt.Printf("组网网段冲突：%s。%s。处理：%s\n", st.Conflict, ipc.ConflictText, ipc.ConflictFix)
+		}
 		if st.PendingIn > 0 {
 			fmt.Printf("有 %d 条访问申请待本机处理（qiaoctl in --filter pending）\n", st.PendingIn)
 		}

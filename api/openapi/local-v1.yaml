@@ -206,6 +206,7 @@ components:
         pending_out: {type: integer}
         unfinished: {type: string}
         halt: {type: string, description: 非空时本机暂停全部业务访问，值是原因：时钟失信（POL-05）或启动时本机库写不进（规格 L279）}
+        conflict: {type: string, description: "运行中出现的组网网段冲突（规格 L220、CL-02）：冲突的本机接口或路由与前缀，多处冲突用“；”分隔。非空时冲突范围内的对端暂停组网通信（发往它们的明文由出站保护挡住），范围外的对端照常；冲突消失后自动恢复。正常时不出现"}
         event_seq: {type: integer}
         audit:
           type: object
@@ -227,7 +228,7 @@ components:
       properties:
         id: {type: integer}
         seq: {type: integer}
-        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt, storage, audit]}
+        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt, storage, audit, conflict]}
         key: {type: string}
         subject: {type: string}
         detail: {type: string}

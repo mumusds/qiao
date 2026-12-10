@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/netip"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/peerctl"
+	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel"
 )
@@ -83,6 +85,12 @@ type daemon struct {
 	clockReset bool
 	// storageBad 非空：启动时本机库写不进，无法保证此前的拒绝已落盘，业务全部暂停，恢复可写后自动放开（规格 L279）。
 	storageBad string
+	// 运行中的网段冲突（规格 L220、CL-02）：overlay 是组网网段；netKey 是本机接口地址与路由的摘要，变了才重查；
+	// conflicts 非空时冲突范围内的对端暂停组网通信，冲突消失后自动恢复。localNets 读本机网络，测试里可替换。
+	overlay   netip.Prefix
+	netKey    string
+	conflicts []preflight.Conflict
+	localNets func() ([]preflight.LocalNet, error)
 	// linksClosed：上次运行留下的未结束连接记录已标为未知（见 noteLinks）。
 	linksClosed bool
 
@@ -252,7 +260,7 @@ func (d *daemon) recompute(ctx context.Context) {
 	if halt != "" {
 		in, out = nil, nil // 时钟失信或本机库写不进：全部阻断，也不签新的生效回执
 	}
-	rin, rout := conv(in, w), conv(out, w)
+	rin, rout := d.dropConflicted(conv(in, w)), d.dropConflicted(conv(out, w))
 	var kb strings.Builder
 	peers := make([]netip.Addr, 0, len(d.loaded.Peers))
 	certs := map[netip.Addr][]string{}
@@ -335,6 +343,9 @@ func (d *daemon) recompute(ctx context.Context) {
 			continue
 		}
 		ip, err := netip.ParseAddr(w.Peers[r.Peer].VirtualIP)
+		if err == nil && d.inConflict(ip) {
+			continue // 冲突范围内暂停组网通信：冲突消失、规则放行后再签回执
+		}
 		if err != nil || !d.tn.IsOpen(true, tunnel.Rule{Peer: ip, Proto: r.Proto, Port: r.Port}) {
 			d.unfinished = "批准已记录但规则未能生效：" + id
 			continue
@@ -867,6 +878,91 @@ func (d *daemon) startupChecks(ctx context.Context) {
 	d.wallHigh = now
 }
 
+// checkNets 是网络变化时的检查（规格 L220“入网、启动、唤醒和网络变化时再检查”；CL-02）。每秒读一次本机接口地址与路由，
+// 变了就让隧道重新通告地址、重新打洞（换网、唤醒后尽快恢复），并重查组网网段冲突。有冲突时冲突范围内的对端暂停组网通信，
+// 发往这些地址的明文由出站保护挡住（hostnet.ApplyGuard）；冲突消失后自动恢复。启动时的冲突在 main 里直接拒绝启动。
+func (d *daemon) checkNets(ctx context.Context) {
+	if d.localNets == nil {
+		return
+	}
+	nets, err := d.localNets()
+	if err != nil {
+		return
+	}
+	changed, conflict := d.noteNets(nets)
+	if !changed {
+		return
+	}
+	d.log.Info("本机网络变化：重新通告地址，重查组网网段冲突")
+	d.tn.Rebind()
+	if !conflict {
+		return
+	}
+	if len(d.conflicts) > 0 {
+		d.log.Error("组网网段冲突：冲突范围内的对端暂停组网通信，冲突消失后自动恢复", "conflict", conflictText(d.conflicts))
+	} else {
+		d.log.Info("组网网段冲突已消失，恢复组网通信")
+	}
+	d.recompute(ctx)
+}
+
+// noteNets 记下本机当前的网络：返回网络是否变了，以及冲突是否随之变了。
+func (d *daemon) noteNets(nets []preflight.LocalNet) (changed, conflict bool) {
+	key := netsKey(nets)
+	if key == d.netKey {
+		return false, false
+	}
+	d.netKey = key
+	cs := preflight.FindConflicts(d.overlay, nets, d.o.tun)
+	if conflictText(cs) == conflictText(d.conflicts) {
+		return true, false
+	}
+	d.conflicts = cs
+	return true, true
+}
+
+// netsKey 是本机接口地址与路由的摘要，顺序无关。
+func netsKey(nets []preflight.LocalNet) string {
+	ks := make([]string, 0, len(nets))
+	for _, n := range nets {
+		ks = append(ks, n.Iface+"|"+n.Source+"|"+n.Prefix.String())
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, "\n")
+}
+
+func conflictText(cs []preflight.Conflict) string {
+	parts := make([]string, 0, len(cs))
+	for _, c := range cs {
+		parts = append(parts, c.String())
+	}
+	return strings.Join(parts, "；")
+}
+
+// inConflict：ip 落在冲突的本机网络里。
+func (d *daemon) inConflict(ip netip.Addr) bool {
+	for _, c := range d.conflicts {
+		if c.With.Prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropConflicted 去掉冲突范围内对端的规则。
+func (d *daemon) dropConflicted(rs []tunnel.Rule) []tunnel.Rule {
+	if len(d.conflicts) == 0 {
+		return rs
+	}
+	out := rs[:0:0]
+	for _, r := range rs {
+		if !d.inConflict(r.Peer) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // clockLost 记一次时钟失信：业务全部暂停，并马上开始一次新的同步。
 func (d *daemon) clockLost(ctx context.Context, why string) {
 	d.clockGen++
@@ -875,7 +971,7 @@ func (d *daemon) clockLost(ctx context.Context, why string) {
 	d.startSync(ctx)
 }
 
-// tick 是每秒的检查：墙上时钟有没有跳变，暂停中的本机库是否已可写，没写进库的拒绝、撤回与取消重写一次，
+// tick 是每秒的检查：墙上时钟有没有跳变，本机网络有没有变（网段冲突），暂停中的本机库是否已可写，没写进库的拒绝、撤回与取消重写一次，
 // 每分钟记一次墙上时钟高水位。
 func (d *daemon) tick(ctx context.Context) {
 	now := time.Now()
@@ -886,6 +982,7 @@ func (d *daemon) tick(ctx context.Context) {
 		}
 		d.clockLost(ctx, fmt.Sprintf("本机墙上时钟%s跳了 %s", dir, jump.Round(time.Second)))
 	}
+	d.checkNets(ctx)
 	if d.storageBad != "" {
 		if err := d.book.ProbeWrite(ctx, false); err == nil {
 			d.log.Info("本机库已可写，恢复业务")

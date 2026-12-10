@@ -205,7 +205,7 @@ func run(o options) error {
 	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
 		since: map[string]ipc.Peer{}, retry: map[string]*retryState{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, calls: make(chan func()),
-		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{},
+		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{}, overlay: overlay, netKey: netsKey(nets), localNets: preflight.LocalNets,
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1)}
 	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。
 	os.Remove(filepath.Join(o.dir, "status.json")) // M1-C 及更早版本留下的全员可读状态文件

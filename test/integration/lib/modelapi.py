@@ -3,12 +3,14 @@
 
   modelapi.py api  <地址> <端口> <证书目录> <令牌文件> <访问记录>   HTTPS；须带 Authorization: Bearer <令牌>
   modelapi.py page <地址> <端口>                                     HTTP；一个固定页面，代表“C 的管理页”
+  POST /v1/upload 读完整个正文（至多 64 MiB），回 {"bytes": 字节数, "sha256": 摘要}：实验网用它核对大请求经隧道完整送达。
   modelapi.py client <地址> <端口> <CA 证书> <令牌文件> <间隔秒> <记录文件>
       持续调用 POST /v1/completions（单次超时 1 秒），每次追加一行“毫秒 结果码”（连不上记 0）。令牌只从文件读。
 
 api 首次运行时在证书目录生成自签证书（openssl）。访问记录每行一条：时间、对端地址、路径、结果码；
 不记令牌、不记请求正文。
 """
+import hashlib
 import http.server
 import json
 import os
@@ -47,6 +49,15 @@ def serve_api(addr, port, certdir, token_file, log_path):
 
         def do_POST(self):
             n = int(self.headers.get("Content-Length", "0") or 0)
+            if self.path == "/v1/upload" and self.headers.get("Authorization", "") == "Bearer " + token and n <= 64 << 20:
+                h, left = hashlib.sha256(), n
+                while left > 0:
+                    b = self.rfile.read(min(left, 1 << 20))
+                    if not b:
+                        break
+                    h.update(b)
+                    left -= len(b)
+                return self._reply(200, {"bytes": n - left, "sha256": h.hexdigest()})
             self.rfile.read(min(n, 65536))
             if self.headers.get("Authorization", "") != "Bearer " + token:
                 return self._reply(401, {"error": "unauthorized"})

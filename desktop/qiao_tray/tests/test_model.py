@@ -103,6 +103,24 @@ class ModelTest(unittest.TestCase):
         row = model.inbox([{"id": 1, "kind": "storage", "detail": "x", "created": NOW}], st, NOW)[0]
         self.assertEqual((row["tone"], row["state"]), ("bad", "仍在发生"))
 
+    def test_conflict(self):
+        """运行中的组网网段冲突（规格 L220）：图标受限，悬停、底栏、本机一栏写明冲突与处置，事件弹要紧的气泡。"""
+        st = fixture.status(NOW)
+        st.update(pending_in=0, conflict="组网网段 10.77.0.0/24 与接口 qc0 上的接口地址 10.77.0.128/25 重叠")
+        state, tip = model.tray_state(st, now=NOW)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("组网网段冲突：组网网段 10.77.0.0/24 与接口 qc0", tip)
+        self.assertIn(("组网网段", "冲突：冲突范围内的对端暂停组网通信", "bad", "本机观察"), model.footer(st, NOW))
+        alert = model.devices(st, NOW)["self"]["alert"]
+        self.assertIn("10.77.0.128/25", alert)
+        self.assertIn(model.CONFLICT_FIX, alert)
+        n = model.notification({"kind": "conflict", "detail": "x"}, st, locked=False)
+        self.assertEqual((n["title"], n["urgent"]), ("网段冲突", True))
+        row = model.inbox([{"id": 1, "kind": "conflict", "detail": "x", "created": NOW}], st, NOW)[0]
+        self.assertEqual((row["tone"], row["state"]), ("bad", "仍在发生"))
+        st = fixture.status(NOW)
+        self.assertFalse([r for r in model.footer(st, NOW) if r[0] == "组网网段"])
+
     def test_halt(self):
         """时钟失信或本机库写不进：业务全部暂停，托盘、底栏、事件、通知都说出原因（POL-05、规格 L279）。"""
         st = fixture.status(NOW)
