@@ -172,6 +172,9 @@ type World struct {
 	Policy     *core.PolicySnapshot          // nil：还没有策略
 	// ValidUntil 是“状态证明与本机证书”两者较早的截止时刻。零值表示没有可用的证明：一律拒绝。
 	ValidUntil time.Time
+	// SelfRevoked：本机在已验签的撤销状态里，或证明可用但本机不在成员快照里。它与证明是否新鲜无关，
+	// 所以 Evaluate 的“只差证明”（proofAssumed）不会把它当成可以自己恢复的情形。
+	SelfRevoked bool
 }
 
 func (w *World) rule(src, dst, proto string, port uint16) *core.Rule {
@@ -1306,6 +1309,9 @@ func judgeCentral(w *World, src, dst string, r *Row, now time.Time) (bool, strin
 	if t >= w.Self.NotAfter || t < w.Self.NotBefore-int64(clockSkew.Seconds()) {
 		return false, "本机身份不在有效期内"
 	}
+	if w.SelfRevoked {
+		return false, "本机已被撤销或不在成员名单里"
+	}
 	peer, ok := w.Peers[r.Peer]
 	if !ok {
 		return false, "对端身份未知、已撤销或不在有效期内"
@@ -1407,7 +1413,8 @@ func proofAssumed(w *World, now time.Time) *World {
 // 调用方让数据面保留它们的上游规则、只在闸门上封住（tunnel.Rule 的 Until 为 0）：闸门两个方向都按自己的表判定，
 // 一个包也不交付，与整条去掉一样严格。上游规则一旦去掉，这段时间里经过的包会让上游删掉已建连接的状态跟踪，
 // 之后只有对端在发的连接（如本机只收输出的 SSH）就再也接不上。核对完成或取得新证明后同一条连接续上；
-// 对端已撤回、本机已阻断、中央规则已删除或换了授权世代、批准到期、任一端身份失效的，不在其中，照常整条去掉。
+// 对端已撤回、本机已阻断、中央规则已删除或换了授权世代、批准到期、任一端身份失效（含本机已被撤销，World.SelfRevoked）的，
+// 不在其中，照常整条去掉。
 func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out, keepIn, keepOut []Effective, err error) {
 	var ins, outs []Row
 	err = b.db.View(ctx, func(tx *sql.Tx) error {

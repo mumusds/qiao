@@ -10,7 +10,11 @@ ip link set "$LAB_BRIDGE" up
 
 for n in "${LAB_NODES[@]}"; do
   ns=$(lab_ns "$n"); host_if="qlab-$n"; addr=$(lab_ip "$n")
-  ip netns list | grep -qw "$ns" || ip netns add "$ns"
+  # 容器重启后 /run/netns 下可能留着空文件（不再是有效的命名空间）：先清掉再建
+  if ip netns list 2>/dev/null | grep -qw "$ns" && ! ip netns exec "$ns" true 2>/dev/null; then
+    ip netns del "$ns" 2>/dev/null || rm -f "/run/netns/$ns"
+  fi
+  ip netns list 2>/dev/null | grep -qw "$ns" || ip netns add "$ns"
   if ! ip link show "$host_if" >/dev/null 2>&1; then
     ip link add "$host_if" type veth peer name eth0 netns "$ns"
     ip link set "$host_if" master "$LAB_BRIDGE"

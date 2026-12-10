@@ -35,9 +35,9 @@
 | `pki_hup_benchmark_test.go` | 依赖已删接口的基准测试 | 随之删除 |
 | `e2e/sshd_test.go`、`e2e/info_api_test.go`、`e2e/commands_output_test.go` | 已删功能的端到端测试 | 随之删除 |
 
-## 3. 修改的文件（`patches/qiao.patch`，20 个文件）
+## 3. 修改的文件（`patches/qiao.patch`，21 个文件）
 
-下面列出裁剪时改动的 18 个；另外 2 个（`remote_list.go`、`connection_manager.go`）只为第 7 节的检查而改。`lighthouse.go`、`hostmap.go`、`interface.go` 两处都有改动，第 7 节分别登记。
+下面列出裁剪时改动的 18 个；另外 3 个只为后面两节而改：`connection_manager.go`（第 7 节的检查），`remote_list.go` 与 `relay_manager.go`（第 7a 节的上游回移）。`lighthouse.go`、`hostmap.go`、`interface.go` 两处都有改动，第 7 节分别登记。
 
 **只改了一行导入路径**（`github.com/rcrowley/go-metrics` → 本目录的 `metrics`）的 12 个文件：
 `bits.go`、`firewall.go`、`handshake_manager.go`、`lighthouse.go`、`message_metrics.go`、`punchy.go`、`overlay/tun_disabled.go`、`udp/udp_linux.go`，以及 4 个测试文件。
@@ -57,7 +57,7 @@
 
 ## 4. 没有改动、并由脚本强制保持一致的文件
 
-`handshake/`、`noiseutil/`、`header/`、`cert/` 四个包，以及根包的 `bits.go`（反重放窗口）、`connection_state.go`、`inside.go`、`outside.go`、`handshake_manager.go`、`relay_manager.go`、`nebula.pb.go`、`notboring.go`，共 32 个非测试文件。`scripts/upstream/check.sh` 逐个与上游比较，唯一允许的差异是上面那一行导入路径。
+`handshake/`、`noiseutil/`、`header/`、`cert/` 四个包，以及根包的 `bits.go`（反重放窗口）、`connection_state.go`、`inside.go`、`outside.go`、`handshake_manager.go`、`relay_manager.go`、`nebula.pb.go`、`notboring.go`，共 32 个非测试文件。`scripts/upstream/check.sh` 逐个与上游比较，允许的差异只有上面那一行导入路径，以及第 7a 节登记的上游回移（[ADR 0024](../../docs/adr/0024-受保护文件只接受登记的上游回移.md)）：回移补丁的每一条新增行都须在所写上游版本里逐字出现，由同一脚本核对。
 
 ## 5. `metrics/`
 
@@ -69,7 +69,7 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 
 ## 7. qiao 加的检查与入口（M1-B）
 
-只加不减：没有去掉或放宽上游任何已有检查，没有改动第 4 节列出的受保护文件。qiao 自写的文件一律以 `qiao_` 开头，`scripts/upstream/check.sh` 把它们排除在“与上游比较”之外，`mkpatch.sh` 把它们计入补丁。
+只加不减：没有去掉或放宽上游任何已有检查；除第 7a 节登记的上游回移外，没有改动第 4 节列出的受保护文件。qiao 自写的文件一律以 `qiao_` 开头，`scripts/upstream/check.sh` 把它们排除在“与上游比较”之外，`mkpatch.sh` 把它们计入补丁。
 
 | 文件 | 改动 | 目的 |
 |---|---|---|
@@ -77,9 +77,6 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_lhfilter.go`（新） | `LighthouseQueryFilter` 类型、`Control.SetLighthouseQueryFilter`、`LightHouse.qiaoQueryAllowed` | 上一行的设置入口与判定 |
 | `qiao_lhfilter_test.go`（新） | 拒绝时不应答、不发打洞通知；允许时照常应答；未设置时与上游相同 | 回归 |
 | `qiao_probe.go`（新） | `Control.QiaoRequestLivenessCheck`：把一条已有会话标记为“有发出”，让上游自己的失效检测在下一个周期核对它 | 上游不检查空闲会话，路径断了要等下一次业务流量才发现；显示当前路径与“无可用路径”诊断需要它（NET-01、T32）。它不发包、不建会话、不改判定条件 |
-| `remote_list.go`（M2-B） | `unlockedCollect` 把中继地址收进一个新切片，交给 `qiaoSetRelays`；`unlockedSort` 在去重排序 `relays` 之前加一道检查：已去重并排好序就不重写 | 上游数据竞争：`relay_manager.go` 的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`，而每次探测更好路径都会经 `Rebuild` 原地重写它；`make race` 在 `internal/tunnel` 的 `TestSetCertRenewal` 里抓到过（40 次里 2 次）。中继集合不变时不再写，竞争消失；集合、顺序与上游相同 |
-| `qiao_relays.go`（新） | `qiaoSortedUnique`、`RemoteList.qiaoSetRelays`：集合变了才换成新切片，不原地改已发布的切片 | 上一行 |
-| `qiao_relays_test.go`（新） | 不加锁的读与反复 `Rebuild` 并发，竞争检测不报（改动前必报）；集合真变了时换成去重排好序的新切片 | 回归 |
 | `interface.go`（M2-B） | 结构体加一个字段 `qiaoPromote`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadPromote` | 回切冷却与探测频率上限（NET-01；规格“直连探测……限制探测频率”；补充与勘误第 2 节）。配置里没有 `qiao.promote_*` 键时三个值为 0，行为与上游相同 |
 | `hostmap.go`（M2-B） | `TryPromoteBest`：会话经中继时，向候选地址发测试包的那段 `ForEach` 外面加一道 `qiaoPromote.allow` 检查（灯塔重查不受影响）；会话已是直连时清掉该对端的记录。`unlockedInnerAddHostInfo`：经中继的会话顶替直连会话时记一次“失去直连” | 同上。只少发测试包，不改握手、认证与“收到经认证的直连应答即切回”（受保护的 `outside.go`） |
 | `connection_manager.go`（M2-B） | 判定主会话失效的分支里加 3 行：失效的是直连会话就记一次“失去直连” | 同上 |
@@ -89,17 +86,24 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_relaylimit.go`（新） | `qiaoRelayBatch.Commit`：受保护的 `outside.go` 转发中继包时调用，此时外层头已用发送方会话验过；按头里的中继索引查出发送方节点，查它的字节令牌桶，超额就不排进发送批（丢弃）并按节点计数；查不到发送方时不转发。`qiaoRelayLimit`：每节点一个桶，桶深 100 毫秒，1 分钟无流量的项清掉。`Control.QiaoRelayDrops` 取出并清零各节点的丢弃计数 | 同上。只少转发，不改认证、解密、重新加密与中继的建立；`outside.go` 一字不改 |
 | `qiao_relaylimit_test.go`（新） | 令牌桶：未配置不限、桶深、按节点分开、按时间补充、补充不超过桶深、计数取出即清零、清理空闲项、配置键读取；用上游自带的中继转发测试路径核对超额的包没有发出、计数记在发送方 | 回归 |
 
-验证：`make upstream-check`（32 个受保护文件与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
+验证：`make upstream-check`（32 个受保护文件除第 7a 节的回移外与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
+
+## 7a. 上游回移（[ADR 0024](../../docs/adr/0024-受保护文件只接受登记的上游回移.md)）
+
+补丁在 [`patches/backport/`](patches/backport/)，一个补丁只改一个文件，文件头写来源模块版本与 `h1:` 摘要。`check.sh` 下载来源版本核对摘要、逐行核对新增行出自来源，再把补丁打到上游原文上与受保护文件逐字比较。
+
+| 补丁 | 改动 | 来源 | 目的 |
+|---|---|---|---|
+| `relay_manager-copyrelays.patch` | `relay_manager.go` 的 `StartRelays` 开头 5 行：改为 `relays = hostinfo.remotes.CopyRelays()`；同一函数里上游主线的分片握手（参数 `now`、`later`）不回移。`CopyRelays` 本身加在 `remote_list.go`（非受保护，经 `qiao.patch`），与上游主线逐字相同 | 上游主线 `v1.12.1-0.20261207185051-de4321eabc69`（尚未发版） | 上游数据竞争：`StartRelays` 不加锁读 `hostinfo.remotes.relays`，`Rebuild` 持写锁原地改写它；`make race` 在 `internal/tunnel` 的 `TestSetCertRenewal` 里抓到过。M2-B 时在 `remote_list.go` 加的本地缓解（`qiao_relays.go`，只能让集合不变时不写）随之删除，`remote_list.go` 其余部分回到 v1.12.0 原文 |
+| `qiao_relays_test.go`（新） | 一个协程反复 `StartRelays`、另一个协程反复换中继集合并 `Rebuild`：回移前竞争检测必报，回移后不报 | — | 回归 |
 
 ## 8. 尚未处理
 
-- `relay_manager.go`（受保护文件）的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`。第 7 节的检查让中继集合不变时不再写；集合真变了（灯塔送来不同的中继）时，仍有一次切片头的替换与这次读竞争。qiao 只有自己的网关一个中继，集合只在第一次拿到中继信息时变一次。彻底消除要在这个受保护文件里加锁，按约定交项目负责人决定。
-
-- 回切：对端收到一次经认证的直连应答就切回直连（`outside.go` 的漫游处理，受保护文件）。qiao 只约束本端发起的探测（第 7 节）；两端都按同一规则冷却，所以冷却期内路径不会被拉回。做不到“持续可达一段时间再切回”，按负责人决定（2026-12-09）写进补充与勘误第 2 节，不改受保护文件。
+- 回切：对端收到一次经认证的直连应答就切回直连（`outside.go` 的漫游处理，受保护文件）。qiao 只约束本端发起的探测（第 7 节）；两端都按同一规则冷却，所以冷却期内路径不会被拉回。例外是失效切换本身的握手：两端几乎同时判定直连失效时会各自发起握手（`handshake_manager.go`，受保护文件，对全部候选地址与中继同时重发），一端先以应答方接受经中继的握手；自己发起的那次握手若在重发期间（约 1 秒）赶上直连恢复，会从直连完成，路径在转入中继后不到 1 秒又回到直连。这不是冷却期内的探测，每次失效最多一次，再失效要等下一次判定（约 10 秒），不会放大成反复切换（2026-12-10 `failover_lab` 第 1 步 20 轮里出现 1 次；抖动的第 2 步不受影响）。做不到“持续可达一段时间再切回”，按负责人决定（2026-12-09）写进补充与勘误第 2 节，不改受保护文件。
 
 - 中继限速（第 7 节）丢弃发生在认证与重新加密之后，限的是转发带宽，不是网关花在这些包上的 CPU；建中继的请求本身不经过它。两台在线端点之间建好而暂时不用的中继条目不单独回收，随两端到网关的会话回收（补充与勘误 C9）。要更早丢弃或单独回收，都得改受保护的 `outside.go`、`relay_manager.go`。
 
-- 中继的建立（`relay_manager.go`，受保护文件）仍然对任何两个已入网成员开放。它不透露地址，没有规则的对端也收不到业务数据，但按“许可关系”拒绝建立中继需要在这个受保护文件里加检查。是否放开由项目负责人决定，见 [ADR 0010](../../docs/adr/0010-受控灯塔发现与中继.md)。
+- 中继的建立（`relay_manager.go`，受保护文件）仍然对任何两个已入网成员开放。它不透露地址，没有规则的对端也收不到业务数据，但按“许可关系”拒绝建立中继需要在这个受保护文件里加检查。负责人已定不改（补充与勘误 D3，2026-12-09；[ADR 0010](../../docs/adr/0010-受控灯塔发现与中继.md)）。
 - 灯塔（`lighthouse.go`）整体保留并已加查询过滤。“端点不用灯塔、只靠静态主机表加中继”经 M1-B 核实做不到：中继信息只能经灯塔消息到达（`RemoteList.unlockedSetRelay` 只在灯塔应答与更新通知的处理里被调用）。
 - `config/` 仍用 YAML 配置（`mergo`、`yaml`）。`internal/tunnel` 由代码生成固定配置后经它加载，不读用户文件。
 - 差距 G3（注入证书校验）、G5（即时阻断的顺序）属于 M1-C。做的时候只加检查，逐条登记到本文件。

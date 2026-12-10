@@ -150,6 +150,12 @@ IX 的第 1 条消息在任何 DH 之前发送，其中发起方的静态公钥�
 
 M1-C 没有改动 `third_party/nebula`。
 
+### 6.3 上游回移（M2-B 收口，2026-12-10）
+
+受保护文件允许的差异扩为“导入路径 + 登记的上游回移”（[ADR 0024](../adr/0024-受保护文件只接受登记的上游回移.md)）。第一个回移取自上游主线 `v1.12.1-0.20261207185051-de4321eabc69`：`StartRelays` 改为持读锁复制中继列表（`RemoteList.CopyRelays`），消除它与 `Rebuild` 的数据竞争。补丁在 `third_party/nebula/patches/backport/`，`make upstream-check` 核对来源摘要、逐行核对新增行出自上游，再与受保护文件逐字比较。登记见 [CHANGES.md](../../third_party/nebula/CHANGES.md) 第 7a 节。
+
+同一次核对看了上游主线相对 v1.12.0 的变更日志：“Unreleased”一节只列了移除 boringcrypto 构建一项，没有安全修复条目。主线在受保护文件里另有分片握手、握手修复、证书等改动，不是本项目要的功能，没有回移；发行前按第 5 节的方式再核一次公告（M3-A）。
+
 ## 7. 我们必须补的测试
 
 | 测试 | 状态 |

@@ -1,26 +1,41 @@
 package nebula
 
 import (
+	"io"
+	"log/slog"
 	"net/netip"
 	"sync"
 	"testing"
+
+	"github.com/gaissmai/bart"
+	"github.com/mumusds/qiao/third_party/nebula/test"
 )
 
-// 中继集合不变时 Rebuild 不写 relays：与 StartRelays 那样不加锁的读并发时，竞争检测不报（见 qiao_relays.go）。
-func TestQiaoRelaysNotRewrittenWhenUnchanged(t *testing.T) {
-	rl := NewRemoteList([]netip.Addr{netip.MustParseAddr("10.77.0.3")}, nil)
-	gw, other := netip.MustParseAddr("10.77.0.1"), netip.MustParseAddr("10.77.0.9")
-	owner := netip.MustParseAddr("10.77.0.1")
-	rl.Lock()
-	rl.unlockedSetRelay(owner, []netip.Addr{gw, gw})
-	rl.Unlock()
-	rl.Rebuild(nil)
-	if len(rl.relays) != 1 || rl.relays[0] != gw {
-		t.Fatalf("relays = %v，预期只有 %s", rl.relays, gw)
-	}
-	first := &rl.relays[0]
+// qiao：StartRelays 读中继列表与另一协程换中继集合并发（握手协程与连接管理协程的情形）。
+// relay_manager.go 回移上游主线的 CopyRelays 之前，竞争检测必报；之后不报（patches/backport/）。
+func TestQiaoStartRelaysConcurrentRebuild(t *testing.T) {
+	target := netip.MustParseAddr("100.64.99.4")
+	other := netip.MustParseAddr("100.64.99.5")
+	owner := netip.MustParseAddr("100.64.99.1")
 
-	// 模拟 StartRelays：不加锁读 relays。同时反复 Rebuild（含缓存变了但集合没变的情形）。
+	// 中继要么是目标自身，要么在本机地址表里：循环体都会跳过，不碰握手（照上游 TestStartRelaysLogDedupe）。
+	table := new(bart.Lite)
+	table.Insert(netip.PrefixFrom(other, other.BitLen()))
+	f := &Interface{myVpnAddrsTable: table}
+	l := test.NewLoggerWithOutputAndLevel(io.Discard, slog.LevelError)
+	rm := &relayManager{l: l, hostmap: newHostMap(l)}
+	rm.useRelays.Store(true)
+
+	rl := NewRemoteList([]netip.Addr{target}, nil)
+	set := func(rs ...netip.Addr) {
+		rl.Lock()
+		rl.unlockedSetRelay(owner, rs)
+		rl.Unlock()
+		rl.Rebuild(nil)
+	}
+	set(target)
+	hh := &HandshakeHostInfo{hostinfo: &HostInfo{vpnAddrs: []netip.Addr{target}, localIndexId: 1, remotes: rl}}
+
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -30,35 +45,20 @@ func TestQiaoRelaysNotRewrittenWhenUnchanged(t *testing.T) {
 				return
 			default:
 			}
-			rs := rl.relays
-			for _, a := range rs {
-				_ = a.IsValid()
-			}
+			rm.StartRelays(f, target, hh, nil)
 		}
 	})
-	for i := 0; i < 200; i++ {
-		if i%50 == 0 {
-			rl.Lock()
-			rl.unlockedSetRelay(owner, []netip.Addr{gw})
-			rl.Unlock()
+	for i := 0; i < 2000; i++ {
+		if i%2 == 0 {
+			set(target, other)
+		} else {
+			set(target)
 		}
-		rl.ForEach(nil, func(netip.AddrPort, bool) {})
 	}
 	close(stop)
 	wg.Wait()
-	if &rl.relays[0] != first {
-		t.Fatal("集合没变，relays 却被换掉了")
-	}
 
-	// 集合真变了：换成新切片，去重并排好序。
-	rl.Lock()
-	rl.unlockedSetRelay(owner, []netip.Addr{other, gw, other})
-	rl.Unlock()
-	rl.Rebuild(nil)
-	if len(rl.relays) != 2 || rl.relays[0] != gw || rl.relays[1] != other || !qiaoSortedUnique(rl.relays) {
-		t.Fatalf("relays = %v", rl.relays)
-	}
-	if !qiaoSortedUnique(nil) || qiaoSortedUnique([]netip.Addr{gw, gw}) || qiaoSortedUnique([]netip.Addr{other, gw}) {
-		t.Fatal("qiaoSortedUnique 判错")
+	if got := rl.CopyRelays(); len(got) != 1 || got[0] != target {
+		t.Fatalf("relays = %v，预期只有 %s", got, target)
 	}
 }

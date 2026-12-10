@@ -98,6 +98,7 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 		switch {
 		case !selfOK:
 			out.ProofProblem = "本机不在成员名单里或已被撤销"
+			w.SelfRevoked = true
 		default:
 			w.ValidUntil = st.ValidUntil
 			if certEnd := time.Unix(en.Binding.NotAfter, 0); certEnd.Before(w.ValidUntil) {
@@ -117,6 +118,9 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 			for _, fp := range rev.RevokedCertFingerprints {
 				revokedFP[fp] = true
 			}
+		}
+		if revoked[en.Binding.DeviceID] || revokedFP[en.Binding.CertFingerprint] {
+			w.SelfRevoked = true // 证明不可用，但本机保存的撤销状态已列出本机
 		}
 	}
 

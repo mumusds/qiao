@@ -1,0 +1,48 @@
+# 改动前（e1ad4f1 的 third_party/nebula + 新回归测试）2026-12-10T09:17:36Z
+# go test -race -run TestQiaoStartRelaysConcurrentRebuild -count=3 ./third_party/nebula/
+DATA RACE 报告数: 12
+FAIL
+FAIL	github.com/mumusds/qiao/third_party/nebula	0.716s
+FAIL
+
+# 第一处报告
+WARNING: DATA RACE
+Read at 0x00c0001b8368 by goroutine 10:
+  github.com/mumusds/qiao/third_party/nebula.(*relayManager).StartRelays()
+      third_party/nebula/relay_manager.go:64 +0xed
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoStartRelaysConcurrentRebuild.func2()
+      third_party/nebula/qiao_relays_test.go:49 +0x92
+
+Previous write at 0x00c0001b8368 by goroutine 9:
+  github.com/mumusds/qiao/third_party/nebula.(*RemoteList).qiaoSetRelays()
+      third_party/nebula/qiao_relays.go:30 +0x10b
+  github.com/mumusds/qiao/third_party/nebula.(*RemoteList).unlockedCollect()
+      third_party/nebula/remote_list.go:749 +0x1a44
+  github.com/mumusds/qiao/third_party/nebula.(*RemoteList).Rebuild()
+      third_party/nebula/remote_list.go:535 +0xb0
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoStartRelaysConcurrentRebuild.func1()
+      third_party/nebula/qiao_relays_test.go:35 +0x3dc
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoStartRelaysConcurrentRebuild()
+      third_party/nebula/qiao_relays_test.go:54 +0x133a
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2260 +0x38
+
+Goroutine 10 (running) created at:
+  sync.(*WaitGroup).Go()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/sync/waitgroup.go:238 +0x72
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2260 +0x38
+
+Goroutine 9 (running) created at:
+  testing.(*T).Run()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2260 +0xb12
+  testing.runTests.func1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2744 +0x84
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.runTests()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2742 +0x9e9

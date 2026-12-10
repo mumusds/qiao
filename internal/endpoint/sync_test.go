@@ -1234,6 +1234,7 @@ func TestLoadWorldSelfRevokedOrNotMember(t *testing.T) {
 	for name, build := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newSyncFixture(t)
+			expired := f.now.Add(proofLife + time.Minute) // 证明已过期，绑定仍有效
 			b := f.peer("dev-b", "10.77.0.3")
 			s := stateSet{Policy: f.policyM(1, 1, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "tcp", 22))}
 			s.Membership, s.Revocation = build(f, b)
@@ -1244,14 +1245,25 @@ func TestLoadWorldSelfRevokedOrNotMember(t *testing.T) {
 			if l.ProofSequence != 3 || l.PolicyVersion != 1 {
 				t.Errorf("证明本身是有效的，应如实报告序号: 序号 %d 版本 %d", l.ProofSequence, l.PolicyVersion)
 			}
+			// SelfRevoked 与证明是否新鲜无关，grants.Evaluate 不会为它保留上游规则（M2-B 复核，2026-12-10）。
+			if !l.World.SelfRevoked {
+				t.Error("本机已被撤销或不在成员快照里，World.SelfRevoked 应为真")
+			}
+			// 证明过期后读本机保存的撤销状态：列出本机的仍判成已撤销。
+			if l := f.worldAt(expired); strings.Contains(name, "撤销名单") && !l.World.SelfRevoked {
+				t.Error("证明过期后，本机保存的撤销状态仍列出本机，World.SelfRevoked 应为真")
+			}
 		})
 	}
-	// 对照：同样的构造、本机是成员且未撤销时是可用的。
+	// 对照：同样的构造、本机是成员且未撤销时是可用的；只是证明过期不算本机已撤销。
 	f := newSyncFixture(t)
 	b := f.peer("dev-b", "10.77.0.3")
 	f.mustAcceptState(f.state(3, 1, []core.Rule{r(f.self.id, b.id, "tcp", 22)}, f.self, b), b)
-	if l := f.world(); l.World.ValidUntil.IsZero() || l.ProofProblem != "" {
-		t.Errorf("对照组不可用: %q", l.ProofProblem)
+	if l := f.world(); l.World.ValidUntil.IsZero() || l.ProofProblem != "" || l.World.SelfRevoked {
+		t.Errorf("对照组不可用: %q SelfRevoked=%v", l.ProofProblem, l.World.SelfRevoked)
+	}
+	if l := f.worldAt(f.now.Add(proofLife + time.Minute)); l.World.SelfRevoked {
+		t.Error("只是证明过期，不应判成本机已撤销")
 	}
 }
 

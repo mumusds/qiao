@@ -1,0 +1,26 @@
+上游回移：StartRelays 持读锁复制中继列表（RemoteList.CopyRelays）。
+原因：relay_manager.go 的 StartRelays 不加锁读 hostinfo.remotes.relays，与 Rebuild 的写竞争（qiao_relays_test.go）。
+来源: github.com/slackhq/nebula v1.12.1-0.20261207185051-de4321eabc69 h1:lHHELPgkt5uurMKpNmzavVN0UNeaWc/nEYppPMqDtWQ=
+不回移：上游主线同一函数的分片握手（参数 now、later）。本补丁只取开头读取中继列表的几行。
+CopyRelays 本身加在 remote_list.go（非受保护文件，经 patches/qiao.patch），与上游主线逐字相同。
+
+--- a/relay_manager.go
++++ b/relay_manager.go
+@@ -61,12 +61,15 @@
+ // stage 0 handshake packet for vpnIp through it.
+ func (rm *relayManager) StartRelays(f *Interface, vpnIp netip.Addr, hh *HandshakeHostInfo, stage0 []byte) {
+ 	hostinfo := hh.hostinfo
+-	if !rm.GetUseRelays() || len(hostinfo.remotes.relays) == 0 {
++	var relays []netip.Addr
++	if rm.GetUseRelays() {
++		relays = hostinfo.remotes.CopyRelays()
++	}
++	if len(relays) == 0 {
+ 		hh.lastRelays = nil
+ 		return
+ 	}
+ 
+-	relays := hostinfo.remotes.relays
+ 	listLevel := slog.LevelDebug
+ 	prior := hh.lastRelays
+ 	if !slices.Equal(relays, prior) {

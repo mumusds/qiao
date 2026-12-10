@@ -1,0 +1,4 @@
+# 改动后（回移上游主线 CopyRelays）2026-12-10T09:18:00Z
+# go test -race -run 'TestQiaoStartRelaysConcurrentRebuild|TestStartRelays' -count=20 ./third_party/nebula/
+DATA RACE 报告数: 0
+ok  	github.com/mumusds/qiao/third_party/nebula	2.342s

@@ -1632,6 +1632,8 @@ func TestJudgeCentralConditions(t *testing.T) {
 		{"状态证明已过期", true, func(l *lab, d, _ *dev) { d.w.ValidUntil = l.clk.Now().Add(-time.Second) }},
 		{"状态证明恰在截止时刻", true, func(l *lab, d, _ *dev) { d.w.ValidUntil = l.clk.Now() }},
 		{"对端不在名单里", false, func(l *lab, d, peer *dev) { delete(d.w.Peers, peer.id) }},
+		// LoadWorld 对“本机已被撤销”给出的是零值 ValidUntil 加 SelfRevoked：不是“只差证明”，不保留。
+		{"本机已被撤销", false, func(l *lab, d, _ *dev) { d.w.ValidUntil, d.w.SelfRevoked = time.Time{}, true }},
 		{"对端身份已过期", false, func(l *lab, d, peer *dev) {
 			p := d.w.Peers[peer.id]
 			p.NotAfter = l.clk.Now().Unix()
