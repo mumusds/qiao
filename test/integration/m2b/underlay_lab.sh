@@ -167,6 +167,14 @@ alive() { # 真实 SSH、模型 API、两条长连接都还在交付；不在交
   [ -z "$why" ] && return 0; ALIVE_WHY="$why"; return 1
 }
 wait_alive() { for _ in $(seq "$1"); do alive && return 0; done; return 1; }   # 轮数（每轮约 3 秒）
+# 长时间或反复断网之后，TCP 的重传按指数退避，最长 120 秒一次（Linux TCP_RTO_MAX）。A→B 的 SSH 会话里只有 B 在输出，
+# 网络恢复后要等 B 的下一次重传才续上，与隧道多快重连无关。ssh_resume 记下 B 端的退避状态，最多等 140 秒，打印续上用的毫秒数。
+ssh_resume() {
+  SSH_BK="$(in_ns "$B" ss -tnio state established '( sport = :22 )' | grep -o 'rto:[0-9]*\|backoff:[0-9]*' | tr '\n' ' ')"
+  local t0; t0=$(ms)
+  for _ in $(seq 140); do grew "$W/ssh-main.log" 1 && { echo $(( $(ms) - t0 )); return 0; }; done
+  echo -1; return 1
+}
 paths() { echo "A→B $(path a "${VIP[b]}")，A→C $(path a "${VIP[c]}")，B→C $(path b "${VIP[c]}")"; }
 wait_any_path() { for _ in $(seq $(( $4 * 5 ))); do case "$(path "$1" "$2")" in direct|relay) return 0;; esac; sleep 0.2; done; return 1; }
 bulk() { in_ns "${NSOF[$1]}" python3 "$LIB/bulk.py" send "$2" "$3" "$4"; }   # 节点 地址 端口 秒 → “Mbit/s 字节 秒”
@@ -293,6 +301,8 @@ sys.exit(0 if v and len(ok) == len(rows) and pct(.95) <= 10000 else 1)
 PY
 while read -r l; do say "  $l"; done <"$W/reconnect.out"
 [ "$r2" = 0 ] && ok "50 毫秒 RTT 下只通 HTTPS 20～28 秒后放开 UDP：每轮都自动重连，P95 ≤ 10 秒（NFR-04；underlay-reconnect-50ms.csv）" || bad "重连不满足（underlay-reconnect-50ms.csv）"
+t="$(ssh_resume)" && ok "同一个 SSH 会话在最后一轮放开后 ${t}ms 续上，没有断（放开时 B 端 sshd 的 TCP 重传状态：${SSH_BK:-没有待重传}）" \
+  || bad "SSH 会话 140 秒内没有续上（B 端 TCP 重传状态：$SSH_BK）"
 wait_alive 10 || bad "重连后业务没恢复：$ALIVE_WHY"
 block a c
 wait_path a "${VIP[c]}" relay 40 >/dev/null || bad "A→C 没有转入中继"
@@ -342,11 +352,12 @@ in_ns "$A" ip link add qc0 type veth peer name qc1; in_ns "$A" ip link set qc0 u
 ip netns exec "$A" python3 test/integration/m0a/sniff.py eth0 25 "$MARK" "$OUT/underlay-sniff-a-eth0.json" & S1=$!; PIDS+=($S1)
 ip netns exec "$A" python3 test/integration/m0a/sniff.py qc0 25 "$MARK" "$OUT/underlay-sniff-a-qc0.json" & S2=$!; PIDS+=($S2)
 gdrop() { in_ns "$A" nft list table inet qiao_guard 2>/dev/null | grep -o 'packets [0-9]*' | awk '{s+=$2} END {print s+0}'; }
-d0="$(gdrop)"; u0="$(awk '{print $2}' "$W/us-7502.log" 2>/dev/null || echo 0)"
+d0="$(gdrop)"
 t0=$(ms); in_ns "$A" ip addr add "$CADDR" dev qc0
 for _ in $(seq 50); do [ -n "$(sfield a conflict)" ] && break; sleep 0.1; done
 cf="$(sfield a conflict)"
 echo "$cf" | grep -q "qc0" && echo "$cf" | grep -q "$CPFX" && ok "$(( $(ms) - t0 ))ms 后 A 暂停冲突范围的组网通信：$cf" || bad "A 没有发现冲突（conflict=$cf）"
+sleep 0.3; u0="$(awk '{print $2}' "$W/us-7502.log" 2>/dev/null || echo 0)"   # 冲突生效以后再记：加地址前已在路上的包会稍后落地
 tsilent 7202 3 && ok "冲突范围内的 C：A→C 长连接停止交付" || bad "冲突时 A→C 仍在交付"
 tflowing 7201 3 && grew "$W/ssh-main.log" 1.5 && ok "冲突范围外的 B：A→B 的长连接与 SSH 照常" || bad "冲突时 A→B 也停了"
 ctl a peers >"$OUT/underlay-peers-a-conflict.txt" 2>&1 || true
@@ -360,7 +371,8 @@ python3 -c 'import json,sys; sys.exit(not any(e["kind"]=="conflict" and not e.ge
 t="$(tray a 'model.tray_state(status)[0] + " | " + str([r for r in model.footer(status) if r[0] == "组网网段"])')"
 case "$t" in limited\ \|*冲突*) ok "托盘：连接受限，底栏“组网网段 冲突：冲突范围内的对端暂停组网通信”";; *) bad "托盘：$t";; esac
 sleep 2; d1="$(gdrop)"; u1="$(awk '{print $2}' "$W/us-7502.log" 2>/dev/null || echo 0)"
-[ "$d1" -gt "$d0" ] && [ "$u1" = "$u0" ] && ok "发往 C 的明文被出站保护挡住（计数 $d0 → $d1），C 没收到带标记的 UDP" || bad "出站保护计数 $d0 → $d1，C 收到 $u0 → $u1"
+lr=$(( $(awk '{print $1}' "$W/us-7502.log") / 1000000 - t0 ))
+[ "$d1" -gt "$d0" ] && [ "$u1" = "$u0" ] && ok "发往 C 的明文被出站保护挡住（计数 $d0 → $d1），冲突期间 C 没收到带标记的 UDP（最后一个在加冲突地址后 ${lr}ms 落地）" || bad "出站保护计数 $d0 → $d1，C 收到 $u0 → $u1（最后一个在加冲突地址后 ${lr}ms）"
 kill -TERM "$S2" 2>/dev/null || true; wait "$S2" 2>/dev/null || true   # 接口删掉后抓包会出错，先让它收尾写出结果
 t0=$(ms); in_ns "$A" ip link del qc0
 for _ in $(seq 50); do [ -z "$(sfield a conflict)" ] && break; sleep 0.1; done
@@ -382,6 +394,7 @@ for p in "a ${VIP[b]}" "a ${VIP[c]}" "b ${VIP[c]}"; do wait_any_path $p direct 2
 sleep 15   # 打洞或回切有冷却，给它时间
 note "NAT 后的路径：$(paths)（直连与中继都算正常，如实记录）"
 ctl a peers >"$OUT/underlay-peers-a-nat.txt" 2>&1 || true
+for r in r2 r3; do echo "== $r（$(ip -n "$(rns "$r")" -br addr show up0 | awk '{print $3}')）的 UDP 映射"; in_ns "$(rns "$r")" grep ' udp ' /proc/net/nf_conntrack || true; done >"$OUT/underlay-nat-conntrack.txt"
 
 say "== 7 低 MTU 与丢包：r1 外侧 MTU 1280，经 r1 的包双向 1% 丢弃"
 ip -n "$(rns r1)" link set up0 mtu 1280; ip -n "$(rns r2)" link set dn0 mtu 1280
@@ -433,7 +446,7 @@ sleep 10; note "换网后的路径：$(paths)"
 
 say "== 10 休眠唤醒：冻结 A 的全部进程并断开链路，过了证明截止再唤醒"
 wait_proof a 10 || true
-end="$(sfield a proof_valid_until)"; c0201="$(tcount 7201)"
+end="$(sfield a proof_valid_until)"
 mkdir -p "$FZ"
 for p in $(ip netns pids "$A"); do echo "$p" >"$FZ/cgroup.procs" 2>/dev/null || true; done
 echo FROZEN >"$FZ/freezer.state"
@@ -449,13 +462,17 @@ NFT
 ip -n "$A" link set eth0 up; ip -n "$A" route replace default via 172.16.4.1
 tw=$(ms); echo THAWED >"$FZ/freezer.state"
 sleep 10
-ln="$(awk -v a=$((tw + 1500)) '$1>a' "$W/ssh-main.log" | wc -l)"; c1="$(tcount 7201)"
-[ "$ln" = 0 ] && [ "$c1" = "$c0201" ] && ok "唤醒后 10 秒（同步被挡住）：SSH 与 A→B 长连接都没有交付（唤醒后第一个包就按截止拒绝）" || bad "证明已过截止仍有交付：SSH $ln 行，A→B $c0201 → $c1"
+ln="$(awk -v a=$((tw + 1500)) '$1>a' "$W/ssh-main.log" | wc -l)"; lb=$(( $(awk '{print $1}' "$W/ts-7201.log") / 1000000 - tw ))
+[ "$ln" = 0 ] && [ "$lb" -lt 0 ] && ok "唤醒后 10 秒（同步被挡住）：SSH 与 A→B 长连接都没有交付（B 最后一次收到在唤醒前 $(( -lb ))ms；唤醒后第一个包就按截止拒绝）" \
+  || bad "证明已过截止仍有交付：唤醒后 SSH $ln 行，B 最后一次收到在唤醒后 ${lb}ms"
 pp="$(sfield a proof_problem)"; hl="$(sfield a halt)"
 [ -n "$pp" ] && [ -z "$hl" ] && ok "A 显示证明不可用（$pp），没有误判成时钟跳变" || bad "A：proof_problem=$pp halt=$hl"
 t0=$(ms); in_ns "$A" nft delete table inet ul_nosync
 wait_proof a 60 && ok "放开同步后 $(( $(ms) - t0 ))ms 取得新证明" || bad "放开同步后没有新证明"
-wait_alive 20 && ok "业务自动恢复（从放开同步起 $(( $(ms) - t0 ))ms，含退避重试）" || bad "唤醒后业务没恢复：$ALIVE_WHY；$(paths)"
+tflowing 7201 20 && ok "A→B 长连接在放开同步后 $(( $(ms) - t0 ))ms 恢复交付（A 一侧在发，下一次发送即续上）" || bad "唤醒后 A→B 长连接没恢复"
+t="$(ssh_resume)" && ok "同一个 SSH 会话在取得新证明后 ${t}ms 续上，没有断（B 端 sshd 的 TCP 重传状态：${SSH_BK:-没有待重传}）" \
+  || bad "SSH 会话 140 秒内没有续上（B 端 TCP 重传状态：$SSH_BK）"
+wait_alive 20 && ok "业务都已恢复：$(paths)" || bad "唤醒后业务没恢复：$ALIVE_WHY；$(paths)"
 while read -r p; do echo "$p" >/sys/fs/cgroup/freezer/cgroup.procs 2>/dev/null || true; done <"$FZ/cgroup.procs"; rmdir "$FZ" 2>/dev/null || true
 
 say "== 收尾：A、B 搬回网桥"
