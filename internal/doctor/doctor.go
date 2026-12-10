@@ -127,7 +127,7 @@ func Run(ctx context.Context, o Options) *Report {
 	r.checkConflicts(overlay, o.Tun)
 	r.checkGateway(ctx, boot.GatewayURL, boot.GatewayPin, boot.Trust.NetworkID, o.Timeout)
 	if en == nil {
-		for _, id := range []string{"tun", "guard", "routes", "data-path", "state-proof"} {
+		for _, id := range []string{"tun", "guard", "routes", "data-path", "state-proof", "audit"} {
 			r.add(id, Skip, "入网完成后才检查", "")
 		}
 		return r.finish()
@@ -140,6 +140,7 @@ func Run(ctx context.Context, o Options) *Report {
 	live, _ := ipc.NewClient(sock).Status(ctx) // 连不上时为 nil：两项检查各自说明
 	r.checkDataPath(live)
 	r.checkProof(live, o.Now)
+	r.checkAudit(live)
 	r.checkExposure(live, ip, o.MeshOnly, peerctl.DefaultPort)
 	return r.finish()
 }
@@ -466,11 +467,41 @@ func (r *Report) checkProof(st *ipc.Status, now time.Time) {
 		r.add("state-proof", Fail, "业务访问全部暂停："+st.Halt, "按原因校正本机时钟（NTP），或腾出本机库所在磁盘；恢复后自动放开")
 	case st.Unfinished != "":
 		r.add("state-proof", Fail, "最近一次规则下发未完成，相关范围保持阻断："+st.Unfinished, "查看 qiaod 日志；问题消除后自动重试")
+	case st.Storage == ipc.StorageGateway:
+		detail := ipc.StorageGatewayText
+		if t := ipc.SafeDeadline(st, now); t != "" {
+			detail += "；" + t
+		}
+		r.add("state-proof", Fail, detail, ipc.StorageGatewayFix)
 	case st.Signer == ipc.SignerLate:
 		r.add("state-proof", Fail, ipc.SignerLateText(st, now)+fmt.Sprintf("（提交序号 %d）", st.ProofSequence), fix)
 	case st.Control == ipc.ControlOffline:
 		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效（提交序号 %d）；控制面离线，无法续取：%s", st.ProofSequence, ipc.SafeDeadline(st, now)), "")
 	default:
 		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效，还剩 %s（提交序号 %d）；到期前由同步自动续取", left.Round(time.Second), st.ProofSequence), "")
+	}
+}
+
+// checkAudit 报告本机库能否写入与审计队列（T12、AUD-04、规格 L322 的三种：本地已无法记账、中央积压、队列即将满）。
+// 即将满只提醒，不算未通过。
+func (r *Report) checkAudit(st *ipc.Status) {
+	if st == nil {
+		r.add("audit", Skip, "连不上本机服务 qiaod", "启动 qiaod")
+		return
+	}
+	if st.Storage == ipc.StorageLocal {
+		r.add("audit", Fail, ipc.StorageLocalText, ipc.StorageLocalFix)
+		return
+	}
+	text, fix := ipc.AuditText(st)
+	switch {
+	case st.Audit.Full || st.Audit.Backlog:
+		r.add("audit", Fail, text, fix)
+	case text != "":
+		r.add("audit", Pass, text, fix)
+	case st.Audit.Unsent > 0:
+		r.add("audit", Pass, fmt.Sprintf("本机库可写；%d 批审计日志等下次同步后上传", st.Audit.Unsent), "")
+	default:
+		r.add("audit", Pass, "本机库可写；审计日志都已传到网关", "")
 	}
 }

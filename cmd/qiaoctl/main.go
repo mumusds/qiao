@@ -181,6 +181,19 @@ func main() {
 		if st.NoDataPath {
 			fmt.Printf("%s。处理：%s\n", ipc.NoDataPathText, ipc.NoDataPathFix)
 		}
+		switch st.Storage {
+		case ipc.StorageGateway:
+			line := ipc.StorageGatewayText
+			if t := ipc.SafeDeadline(st, now); t != "" {
+				line += "。" + t
+			}
+			fmt.Printf("%s。处理：%s\n", line, ipc.StorageGatewayFix)
+		case ipc.StorageLocal:
+			fmt.Printf("%s。处理：%s\n", ipc.StorageLocalText, ipc.StorageLocalFix)
+		}
+		if text, fix := ipc.AuditText(st); text != "" {
+			fmt.Printf("%s。处理：%s\n", text, fix)
+		}
 		if st.Halt != "" {
 			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)
 		}

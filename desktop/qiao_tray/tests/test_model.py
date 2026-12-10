@@ -63,6 +63,46 @@ class ModelTest(unittest.TestCase):
         self.assertEqual((a["path_tone"], a["reason"]), ("bad", "直连没有建立；到网关隧道不通，无法中继 · 每 8 秒自动重试"))
         self.assertIn("到网关隧道不通", model.card(st, st["outbound"][0], NOW)["path"])
 
+    def test_storage_and_audit(self):
+        """存储故障与审计队列（T12；AUD-04、规格 L322）：句子与 internal/ipc/health.go 相同，各配处置；
+        审计只在已满时让图标受限，积压与将满只进底栏和本机一栏。"""
+        st = fixture.status(NOW)
+        st.update(pending_in=0, storage="gateway", signer="unknown")
+        state, tip = model.tray_state(st, now=NOW)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("网关存储故障：网关的库写不进，取不到新的状态证明；已建连接可用到安全截止", tip)
+        self.assertEqual(model.footer(st, NOW)[1][1:3], ("在线 · 网关存储故障", "bad"))
+        self.assertIn("恢复后自动补取", model.devices(st, NOW)["self"]["alert"])
+        st = fixture.status(NOW)
+        st.update(pending_in=0, storage="local")
+        self.assertIn("本机库写不进", model.tray_state(st, now=NOW)[1])
+        self.assertIn(("本机库", "写不进：新的申请与批准暂停", "bad", "本机观察"), model.footer(st, NOW))
+        self.assertIn("本机的拒绝与阻断照常生效", model.devices(st, NOW)["self"]["alert"])
+        # 审计三种情况，按“已满 > 中央积压 > 即将满”只显示最要紧的一种
+        st = fixture.status(NOW)
+        st["pending_in"] = 0
+        st["audit"] = {"bytes": 900, "max_bytes": 1000, "unsent": 4, "oldest": 0, "warn": True, "full": False}
+        self.assertEqual(model.tray_state(st, now=NOW)[0], model.TRAY_OK)
+        self.assertIn(("审计日志", "队列即将满 · 已用 90%", "warn", "本机观察"), model.footer(st, NOW))
+        st["audit"]["backlog"] = True
+        self.assertIn(("审计日志", "中央积压 4 批，没有传到网关", "warn", "本机观察"), model.footer(st, NOW))
+        self.assertIn("请网关管理员检查网关存储", model.devices(st, NOW)["self"]["alert"])
+        st["audit"]["full"] = True
+        state, tip = model.tray_state(st, now=NOW)
+        self.assertEqual(state, model.TRAY_LIMITED)
+        self.assertIn("本地已无法记账", tip)
+        self.assertEqual(model.devices(st, NOW)["self"]["alert"].count("\n"), 0)
+        # 正常时不多出行
+        st = fixture.status(NOW)
+        self.assertFalse([r for r in model.footer(st, NOW) if r[0] in ("本机库", "审计日志")])
+        self.assertEqual(model.devices(st, NOW)["self"]["alert"], "")
+        # 事件：存储故障弹气泡并标为要紧，审计不标
+        n = model.notification({"kind": "storage", "detail": "x"}, st, locked=False)
+        self.assertEqual((n["title"], n["urgent"]), ("存储故障", True))
+        self.assertFalse(model.notification({"kind": "audit", "detail": "x"}, st, locked=False)["urgent"])
+        row = model.inbox([{"id": 1, "kind": "storage", "detail": "x", "created": NOW}], st, NOW)[0]
+        self.assertEqual((row["tone"], row["state"]), ("bad", "仍在发生"))
+
     def test_halt(self):
         """时钟失信或本机库写不进：业务全部暂停，托盘、底栏、事件、通知都说出原因（POL-05、规格 L279）。"""
         st = fixture.status(NOW)

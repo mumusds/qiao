@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // 会话阶段。
@@ -95,6 +97,8 @@ func (s *Service) VerifyLogin(ctx context.Context, browser, code, source string)
 }
 
 // Session 按令牌取会话。过了空闲或最长寿命、账号被停用的会话当场删除并返回 ErrNoSession。
+// 库写不进（存储故障，T12）时改为只读核对同样的条件：仍有效的会话照常可用，只是不顺延空闲期（只会更早失效），
+// 管理员因此仍能打开总览、看到存储故障横幅；已失效的会话照样拒绝，只是删不掉。
 func (s *Service) Session(ctx context.Context, token string) (*Session, error) {
 	if token == "" {
 		return nil, ErrNoSession
@@ -103,20 +107,11 @@ func (s *Service) Session(ctx context.Context, token string) (*Session, error) {
 	id := hashToken(token)
 	var out *Session
 	err := s.db.Update(ctx, func(tx *sql.Tx) error {
-		var se Session
-		var created, seen, max int64
-		var dis, st int
-		err := tx.QueryRow(`select s.account_id, s.stage, s.csrf, s.created_at, s.last_seen_at, s.max_until, a.email, a.role, a.disabled, a.totp_state
-			from web_sessions s join accounts a on a.id = s.account_id where s.id = ?`, id).
-			Scan(&se.AccountID, &se.Stage, &se.CSRF, &created, &seen, &max, &se.Email, &se.Role, &dis, &st)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		se, seen, ok, err := s.loadSession(tx, id, now)
+		if err != nil || se == nil {
 			return err
 		}
-		idle := time.Unix(seen, 0).Add(s.o.SessionIdle)
-		if dis != 0 || !now.Before(time.Unix(max, 0)) || (se.Stage == StageFull && !now.Before(idle)) || !se.Role.Valid() {
+		if !ok {
 			_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
 			return err
 		}
@@ -124,12 +119,21 @@ func (s *Service) Session(ctx context.Context, token string) (*Session, error) {
 			if _, err := tx.Exec(`update web_sessions set last_seen_at = ? where id = ?`, now.Unix(), id); err != nil {
 				return err
 			}
-			idle = now.Add(s.o.SessionIdle)
+			se.IdleUntil = now.Add(s.o.SessionIdle)
 		}
-		se.TOTP, se.CreatedAt, se.IdleUntil, se.MaxUntil = st == 2, time.Unix(created, 0), idle, time.Unix(max, 0)
-		out = &se
+		out = se
 		return nil
 	})
+	if store.IsStorage(err) {
+		out = nil
+		err = s.db.View(ctx, func(tx *sql.Tx) error {
+			se, _, ok, err := s.loadSession(tx, id, now)
+			if ok {
+				out = se
+			}
+			return err
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +141,27 @@ func (s *Service) Session(ctx context.Context, token string) (*Session, error) {
 		return nil, ErrNoSession
 	}
 	return out, nil
+}
+
+// loadSession 读出会话并判定是否仍有效：账号未停用、未过最长寿命、完整会话未过空闲期、角色有效。
+// 没有这条会话时 se 为 nil；seen 是上次访问的时刻。
+func (s *Service) loadSession(tx *sql.Tx, id []byte, now time.Time) (se *Session, seen int64, ok bool, err error) {
+	var v Session
+	var created, max int64
+	var dis, st int
+	err = tx.QueryRow(`select s.account_id, s.stage, s.csrf, s.created_at, s.last_seen_at, s.max_until, a.email, a.role, a.disabled, a.totp_state
+		from web_sessions s join accounts a on a.id = s.account_id where s.id = ?`, id).
+		Scan(&v.AccountID, &v.Stage, &v.CSRF, &created, &seen, &max, &v.Email, &v.Role, &dis, &st)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	idle := time.Unix(seen, 0).Add(s.o.SessionIdle)
+	ok = dis == 0 && now.Before(time.Unix(max, 0)) && (v.Stage != StageFull || now.Before(idle)) && v.Role.Valid()
+	v.TOTP, v.CreatedAt, v.IdleUntil, v.MaxUntil = st == 2, time.Unix(created, 0), idle, time.Unix(max, 0)
+	return &v, seen, ok, nil
 }
 
 // Logout 作废会话。服务端立即生效（WEB-01）。

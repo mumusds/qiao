@@ -302,6 +302,9 @@ type PathInfo struct {
 	CertOK bool
 }
 
+// RelayDrops 取出并清零各节点自上次调用以来因中继限速被丢弃的包数，按节点的组网地址（网关用，GW-02）。
+func (t *Tunnel) RelayDrops() map[netip.Addr]uint64 { return t.ctrl.QiaoRelayDrops() }
+
 // Path 给出到 peer 的当前路径。
 func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	h := t.ctrl.GetHostInfoByVpnAddr(peer, false)

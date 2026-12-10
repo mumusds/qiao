@@ -331,6 +331,32 @@ func (s *Service) Allowed(querier, target netip.Addr) bool {
 // Recovery 返回恢复模式的记录（网站横幅、状态命令用）。
 func (s *Service) Recovery() recovery.State { return s.cur.Load().rec }
 
+// Storage 是网关库的写入健康（GW-06 存储健康；恢复的判定见 store.HealthSettle）。
+func (s *Service) Storage() store.Health { return s.db.Health() }
+
+// Freshness 是网关存着的最新状态证明的签发与截止时刻（GW-06；网站总览据此提示签名器停推与全网停止业务的时刻）。
+// 签发时刻也就是签名器最近一次推来新状态的时刻。没有证明或证明验不过时都为 0。
+type Freshness struct{ IssuedAt, ExpiresAt int64 }
+
+// Freshness 读出网关存着的最新状态证明的时刻。
+func (s *Service) Freshness(ctx context.Context) (Freshness, error) {
+	var raw []byte
+	err := s.db.View(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `select proof from state_bundle where id = 1`).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Freshness{}, nil
+	}
+	if err != nil {
+		return Freshness{}, err
+	}
+	var p core.FreshnessProof
+	if core.Verify(raw, s.trust.NetworkID, s.trust.Resolver(), &p) != nil {
+		return Freshness{}, nil
+	}
+	return Freshness{IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}, nil
+}
+
 // related 判定两个地址之间是否存在策略规则。通配规则只对在册成员成立。
 func (v *view) related(a, b netip.Addr) bool {
 	if _, ok := v.pairs[[2]netip.Addr{a, b}]; ok {
@@ -655,6 +681,15 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(control.APIError{Code: code, Message: msg})
 	}
+	// internalErr 回内部错误；存储故障单独回 503，让设备与管理端如实显示“网关存储故障”（T12）。
+	internalErr := func(w http.ResponseWriter, what string, err error) {
+		l.Error(what, "error", err)
+		if store.IsStorage(err) {
+			fail(w, http.StatusServiceUnavailable, control.CodeStorage, control.StorageText)
+			return
+		}
+		fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
+	}
 	read := func(w http.ResponseWriter, r *http.Request, v any) bool {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, control.MaxBody))
 		if err != nil || json.Unmarshal(data, v) != nil {
@@ -692,8 +727,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		case errors.Is(err, ErrBadPolicy):
 			fail(w, http.StatusBadRequest, control.CodeBadRequest, err.Error())
 		default:
-			l.Error("保存策略失败", "error", err)
-			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
+			internalErr(w, "保存策略失败", err)
 		}
 	})
 	adminCall := func(path, action string, fn func(r *http.Request, payload []byte) (any, int, string)) {
@@ -709,7 +743,8 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			}
 			out, status, code := fn(r, env.Payload)
 			if status != http.StatusOK {
-				fail(w, status, code, map[int]string{http.StatusBadRequest: "请求无效", http.StatusNotFound: "没有这份草稿", http.StatusConflict: "草稿不在待处理状态"}[status])
+				fail(w, status, code, map[int]string{http.StatusBadRequest: "请求无效", http.StatusNotFound: "没有这份草稿", http.StatusConflict: "草稿不在待处理状态",
+					http.StatusInternalServerError: "网关内部错误", http.StatusServiceUnavailable: control.StorageText}[status])
 				return
 			}
 			l.Info("管理调用", "action", action)
@@ -719,6 +754,9 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 	}
 	internal := func(err error) (any, int, string) {
 		l.Error("草稿操作失败", "error", err)
+		if store.IsStorage(err) {
+			return nil, http.StatusServiceUnavailable, control.CodeStorage
+		}
 		return nil, http.StatusInternalServerError, control.CodeInternal
 	}
 	adminCall(control.PathAdminDrafts, control.ActionDrafts, func(r *http.Request, payload []byte) (any, int, string) {
@@ -774,6 +812,9 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		f, err := s.ExportState(r.Context())
 		if err != nil {
 			l.Error("导出状态失败", "error", err)
+			if store.IsStorage(err) {
+				return nil, http.StatusServiceUnavailable, control.CodeStorage
+			}
 			return nil, http.StatusInternalServerError, control.CodeInternal
 		}
 		return f, http.StatusOK, ""
@@ -801,8 +842,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		case errors.Is(err, ErrBadPolicy):
 			fail(w, http.StatusBadRequest, control.CodeBadRequest, "状态对象未通过验证")
 		default:
-			l.Error("保存状态失败", "error", err)
-			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
+			internalErr(w, "保存状态失败", err)
 		}
 	})
 	mux.HandleFunc("POST "+control.PathAuditBatches, func(w http.ResponseWriter, r *http.Request) {
@@ -820,8 +860,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		case errors.Is(err, ErrBadAudit):
 			fail(w, http.StatusBadRequest, control.CodeBadRequest, err.Error())
 		default:
-			l.Error("保存审计批次失败", "error", err)
-			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
+			internalErr(w, "保存审计批次失败", err)
 		}
 	})
 	mux.HandleFunc("POST "+control.PathSync, func(w http.ResponseWriter, r *http.Request) {
@@ -840,8 +879,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 				fail(w, http.StatusUnauthorized, control.CodeDeviceAuth, err.Error())
 				return
 			}
-			l.Error("同步失败", "error", err)
-			fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
+			internalErr(w, "同步失败", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -868,7 +906,10 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 	var r core.DeviceRequest
 	if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
 		// 可能是刚签发、视图还没刷新的设备：刷新一次再试。
-		if s.Refresh(ctx) != nil {
+		if err := s.Refresh(ctx); err != nil {
+			if store.IsStorage(err) {
+				return nil, nil, err // 存储故障不说成凭据无效（T12）
+			}
 			return nil, nil, ErrDeviceAuth
 		}
 		v = s.cur.Load()
@@ -896,7 +937,10 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `insert into device_nonces(nonce, seen_at) values(?,?)`, r.Nonce, now.Unix()); err != nil {
-			return ErrDeviceAuth
+			if store.IsStorage(err) {
+				return err // 写不进不是重放：如实报存储故障（T12）
+			}
+			return ErrDeviceAuth // 随机数已用过：重放
 		}
 		return nil
 	}); err != nil {

@@ -20,6 +20,8 @@ const (
 	EvPathDown    = "path_down"    // 到某对端持续没有可用数据路径
 	EvIPCDenied   = "ipc_denied"   // 本机接口上的越权尝试
 	EvHalt        = "halt"         // 本机暂停全部业务：时钟失信或启动时本机库写不进
+	EvStorage     = "storage"      // 网关存储故障，或本机库写不进（T12）
+	EvAudit       = "audit"        // 审计队列：即将满、中央积压、本地已无法记账（AUD-04、规格 L322）
 )
 
 // Event 是一条本机事件。

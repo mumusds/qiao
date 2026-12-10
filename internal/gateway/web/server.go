@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
@@ -21,6 +22,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/recovery"
+	"github.com/mumusds/qiao/internal/store"
 	webassets "github.com/mumusds/qiao/web"
 )
 
@@ -55,6 +57,9 @@ type Network interface {
 	AuditRejects(ctx context.Context, limit int) ([]gwsync.AuditReject, error)
 	// 网关是否处于从备份恢复后的恢复模式（T10、ADR 0020）。
 	Recovery() recovery.State
+	// 网关健康（GW-06）：库的写入健康（store.Health），签名器最近推来的状态证明的时刻。
+	Storage() store.Health
+	Freshness(ctx context.Context) (gwsync.Freshness, error)
 }
 
 // Enrollments 是待审批的入网申请（只读；批准与签发在 qiao-admin）。
@@ -80,6 +85,15 @@ type Config struct {
 	// GatewayCertNotAfter 是网关自己隧道证书的截止时间（Unix 秒）；0 表示还没有证书，-1 表示证书验不过。
 	CertWarnBefore      time.Duration
 	GatewayCertNotAfter int64
+	// RelayLimited 列出最近被中继限速丢过包的节点（GW-02）；nil 表示网关没有开中继。
+	RelayLimited func() []RelayHit
+}
+
+// RelayHit 是一台最近因中继限速被丢过包的节点：组网地址、这段时间累计丢弃的包数、最后一次丢弃的时刻（Unix 秒）。
+type RelayHit struct {
+	IP    netip.Addr
+	Drops uint64
+	Last  int64
 }
 
 // Server 是后台网站。

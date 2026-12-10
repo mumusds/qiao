@@ -27,6 +27,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/conf"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
+	"github.com/mumusds/qiao/internal/gateway/web"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
@@ -215,13 +216,21 @@ func serve(dir, unlockFile string) error {
 	if err != nil {
 		return err
 	}
+	var relayLimited func() []web.RelayHit
 	if tun != nil {
 		defer tun.Stop()
+		if cfg.RelayEnabled() {
+			rw := newRelayWatch()
+			go rw.run(ctx, tun.RelayDrops, log)
+			relayLimited = rw.list
+		}
 	}
 	// 新设备签发后要进入视图；定期刷新即可，发布策略时另有即时刷新。
+	// 同一循环里看库的写入健康（store.Health），存储故障与恢复各写一行日志（GW-06）。
 	go func() {
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
+		sick := ""
 		for {
 			select {
 			case <-ctx.Done():
@@ -230,11 +239,19 @@ func serve(dir, unlockFile string) error {
 				if err := syn.Refresh(ctx); err != nil && ctx.Err() == nil {
 					log.Warn("刷新成员视图失败", "error", err)
 				}
+				if h := db.Health(); h.Err != sick {
+					if h.Err != "" {
+						log.Error("网关存储故障：库写不进，设备取不到新的状态证明；腾出空间或修复磁盘后自动恢复", "error", h.Err)
+					} else {
+						log.Info("网关存储已恢复")
+					}
+					sick = h.Err
+				}
 			}
 		}
 	}()
 
-	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log, gatewayCertNotAfter(dir, trust))
+	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log, gatewayCertNotAfter(dir, trust), relayLimited)
 	if err != nil {
 		return err
 	}
@@ -309,12 +326,12 @@ func startTunnel(dir, unlockFile string, cfg *conf.Config, trust *core.TrustBund
 	}
 	t, err := tunnel.Start(tunnel.Config{Gateway: true, CAPEM: []byte(trust.CACertPEM), CertPEM: crt, Key: key,
 		Self: preflight.GatewayAddr(trust.Prefix()), Overlay: trust.Prefix(), Listen: listen, Relay: cfg.RelayEnabled(), Logger: log,
-		Tuning: tunnel.Tuning{IdleTimeout: conf.Dur(cfg.TunnelIdle, tunnel.DefaultIdleTimeout)}})
+		Tuning: tunnel.Tuning{IdleTimeout: conf.Dur(cfg.TunnelIdle, tunnel.DefaultIdleTimeout), RelayRate: cfg.RelayRate(tunnel.DefaultRelayRate)}})
 	if err != nil {
 		return nil, err
 	}
 	t.SetQueryFilter(syn.Allowed)
-	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled())
+	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled(), "relay_rate_mbit", cfg.RelayRate(tunnel.DefaultRelayRate)*8/1_000_000)
 	return t, nil
 }
 

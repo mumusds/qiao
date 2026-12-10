@@ -502,7 +502,17 @@ func (d *daemon) conditions(ctx context.Context) {
 	set(d.unfinished != "", grants.EvApplyFailed, "apply", "", "规则下发未完成，相关范围保持阻断")
 	set(d.book.Held() > 0, grants.EvApplyFailed, "held", "", "拒绝、撤回或取消还没写进本机库，相关范围保持阻断并自动重写")
 	set(d.halt() != "", grants.EvHalt, "halt", "", "业务访问全部暂停："+d.halt())
-	set(d.syncFails >= controlOfflineAfter, grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
+	storage := d.storageState()
+	set(d.syncFails >= controlOfflineAfter && storage == "", grants.EvSyncFailed, "sync", "", "与网关同步连续失败；沿用本机已验证的状态直到截止时间")
+	// 本机库写不进时这条事件本身也记不进本机库：托盘与命令行靠状态里的 storage 显示。
+	set(storage == ipc.StorageGateway, grants.EvStorage, "storage/gateway", "", ipc.StorageGatewayText)
+	set(storage == ipc.StorageLocal, grants.EvStorage, "storage/local", "", ipc.StorageLocalText)
+	if a, err := d.book.AuditStatus(ctx); err == nil {
+		backlog := d.auditBacklog()
+		set(a.Full, grants.EvAudit, "audit/full", "", "本地已无法记账：审计队列已满，新的申请与批准暂停")
+		set(backlog, grants.EvAudit, "audit/backlog", "", "中央积压：审计日志连续几轮没有传到网关")
+		set(a.Warn && !a.Full, grants.EvAudit, "audit/warn", "", "审计队列即将满")
+	}
 	for _, p := range d.st.Peers {
 		down := p.Path == string(tunnel.PathNone) && now.Sub(time.Unix(p.Since, 0)) >= d.o.alertAfter
 		detail := p.IP + " 持续没有可用数据路径"
@@ -513,16 +523,36 @@ func (d *daemon) conditions(ctx context.Context) {
 	}
 }
 
+// storageState 给出存储故障（T12）：网关答了“存储故障”，或本机库写不进；都没有时为空。这时控制通路是通的。
+func (d *daemon) storageState() string {
+	switch {
+	case d.syncFails > 0 && d.syncWhy == ipc.StorageGateway:
+		return ipc.StorageGateway
+	case d.syncFails > 0 && d.syncWhy == ipc.StorageLocal, d.book != nil && d.book.StorageHealth().Err != "":
+		return ipc.StorageLocal
+	}
+	return ""
+}
+
+// auditBacklog 判断中央积压（规格 L322）：同步正常，审计上传却连续几轮没被网关收下。
+func (d *daemon) auditBacklog() bool {
+	return d.syncFails == 0 && d.auditFails.Load() >= controlOfflineAfter
+}
+
 // health 填写控制面、中继、签名器三项健康与“没有可用数据路径”的诊断（NET-01，故障表 L385～391）。都是本机观察，
 // 只用于显示，不参与任何判定：业务是否放行只看授权、证明与证书的截止。
 func (d *daemon) health(st *ipc.Status, now time.Time, direct bool) {
+	st.Storage = d.storageState()
 	st.Control = ipc.Unknown
 	switch {
+	case d.syncFails > 0 && d.syncWhy != "":
+		st.Control = ipc.ControlOnline
 	case d.syncFails >= controlOfflineAfter:
 		st.Control = ipc.ControlOffline
 	case st.LastSyncOK > 0:
 		st.Control = ipc.ControlOnline
 	}
+	st.Audit.Backlog = d.auditBacklog()
 	switch {
 	case st.Gateway != "connected":
 		st.Relay = ipc.RelayUnreachable
@@ -533,7 +563,8 @@ func (d *daemon) health(st *ipc.Status, now time.Time, direct bool) {
 	}
 	// 签名器按寿命的三分之一续签（docs/dev/10）。控制通路正常、证明却超过寿命的一半没换新，说明至少错过了一次。
 	st.ProofIssuedAt, st.Signer = d.proofIssued, ipc.Unknown
-	if life := d.proofExpires - d.proofIssued; st.Control == ipc.ControlOnline && d.proofIssued > 0 && life > 0 {
+	// 有存储故障时证明换不新不是签名器的事，不下结论。
+	if life := d.proofExpires - d.proofIssued; st.Control == ipc.ControlOnline && st.Storage == "" && d.proofIssued > 0 && life > 0 {
 		st.Signer = ipc.SignerOK
 		if now.Unix()-d.proofIssued > life/2 {
 			st.Signer = ipc.SignerLate

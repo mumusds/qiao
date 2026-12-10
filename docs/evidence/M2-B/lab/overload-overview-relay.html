@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>总览 · 实验网</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app">
+<aside class="side">
+<div class="brand-row"><svg class="logo" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"></rect><path d="M5 19c2-7 6-10 9-10s7 3 9 10M5 19h18M10 19v-5M14 19v-8M18 19v-5"></path></svg><span class="site">实验网</span></div>
+<nav><a href="/overview" class="on" aria-current="page">总览</a><a href="/devices">设备</a><a href="/grants">授权</a><a href="/policy">访问策略</a><a href="/audit">审计</a><a href="/accounts">账号管理</a><a href="/account">账号安全</a></nav>
+<div class="who"><span>admin@corp.test</span><span class="role">管理员</span>
+<form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="（已抹去）"><button class="link" type="submit">退出</button></form></div>
+</aside>
+<div class="content">
+
+
+<main>
+<h1>总览</h1>
+<p class="sub">实验网 的当前状态。数字旁的标签说明它来自谁。</p>
+
+
+
+<div class="note warn"><b>中继限速：2 台设备经网关中继的流量超过每节点上限，超出部分被丢弃。</b>node-a <span class="mute">10.77.0.2</span> 丢弃 2508 个包（最近 2026-12-09 23:53:53）；node-b <span class="mute">10.77.0.3</span> 丢弃 989 个包（最近 2026-12-09 23:53:53）。上限在网关配置的 <code>relay_rate_mbit</code>；能直连的设备对不受影响。</div>
+
+
+
+
+<div class="grid">
+<a class="card stat" href="/devices"><span>已入网设备</span><b>3</b>
+<svg class="bar" viewBox="0 0 3 1" preserveAspectRatio="none" aria-hidden="true"><rect class="s-ok" width="3" height="1"></rect><rect class="s-warn" x="3" width="0" height="1"></rect><rect class="s-off" x="3" width="0" height="1"></rect></svg>
+<span>近期在线 3 · 状态陈旧 0 · 状态未知 0</span></a>
+<a class="card stat" href="/policy"><span>访问策略</span><b>版本 4</b>
+<svg class="bar" viewBox="0 0 3 1" preserveAspectRatio="none" aria-hidden="true"><rect class="s-ok" width="3" height="1"></rect><rect class="s-warn" x="3" width="0" height="1"></rect><rect class="s-bad" x="3" width="0" height="1"></rect></svg>
+<span>4 条上限规则 · 已生效 3 · 待确认 0 · 失败 0</span></a>
+<a class="card stat" href="/policy"><span>待签署的策略草稿</span><b>0</b><span>签署与发布在 qiao-admin</span></a>
+<a class="card stat" href="/devices"><span>待审批的入网申请</span><b>0</b><span>核对指纹后在 qiao-admin 批准</span></a>
+<div class="card stat"><span>邮件服务</span><b class="ok">正常</b><span>待投递 0 封</span></div>
+<a class="card stat" href="/audit?result=denied"><span>近 24 小时被拒绝的操作</span><b>0</b><span>越权、伪造请求等</span></a>
+</div>
+<div class="card">
+<h2>最近的操作 <span class="src">网关记录</span></h2>
+<div class="tablewrap"><table>
+<thead><tr><th>时间</th><th>谁</th><th>做了什么</th><th>结果</th></tr></thead>
+<tbody><tr>
+<td class="nowrap mute">2026-12-09 23:53:43</td><td>签发端（qiao-admin）</td><td>发布策略 <span class="mute">· 策略版本 4</span></td>
+<td><span class="chip ok">成功</span></td>
+</tr><tr>
+<td class="nowrap mute">2026-12-09 23:53:11</td><td>签发端（qiao-admin）</td><td>发布策略 <span class="mute">· 策略版本 4</span></td>
+<td><span class="chip ok">成功</span></td>
+</tr><tr>
+<td class="nowrap mute">2026-12-09 23:53:09</td><td>签发端（qiao-admin）</td><td>发布策略 <span class="mute">· 策略版本 3</span></td>
+<td><span class="chip ok">成功</span></td>
+</tr><tr>
+<td class="nowrap mute">2026-12-09 23:53:04</td><td>admin@corp.test</td><td>登录</td>
+<td><span class="chip ok">成功</span></td>
+</tr><tr>
+<td class="nowrap mute">2026-12-09 23:53:02</td><td>网关主机控制台</td><td>添加账号 <span class="mute">· admin@corp.test（管理员）</span></td>
+<td><span class="chip ok">成功</span></td>
+</tr></tbody>
+</table></div>
+<p class="more"><a href="/audit">查看全部操作记录</a></p>
+
+</div>
+<div class="card">
+<h2>怎么读这些数字</h2>
+<dl class="legend">
+<dt><span class="src">网关记录</span></dt><dd>“近期在线”指设备在最近 45 秒内来同步过。超过这个时间显示“状态陈旧”，不代表设备已离线。</dd>
+<dt><span class="src">设备签名</span></dt><dd>“已生效”只在收到<b>设备自己签名</b>的确认后才计入；“已送达”只说明网关把策略发给了设备。</dd>
+<dt class="word">访问上限</dt><dd>策略规则是<b>访问上限</b>，不等于已经允许访问：每一条访问还要目的设备的所有者在自己的设备上同意。</dd>
+<dt class="word">连接审计</dt><dd>网站不保存连接记录（谁在何时连了谁）：这里没有数据，不等于没有连接发生。</dd>
+<dt class="word">成员目录</dt><dd>成员目录对端点<b>可见</b>：每台设备能看到全网设备的名称、组网地址与指纹，但看不到别人之间的授权关系。</dd>
+</dl>
+</div>
+</main>
+
+<footer>实验网 · 本网站只展示状态与管理账号；它不能代替设备所有者在自己的设备上同意访问。</footer>
+</div>
+</div>
+</body>
+</html>

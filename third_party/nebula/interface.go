@@ -105,6 +105,8 @@ type Interface struct {
 
 	// qiao：回切冷却与直连探测间隔（qiao_promote.go）
 	qiaoPromote qiaoPromote
+	// qiao：中继按节点限速（qiao_relaylimit.go）
+	qiaoRelayLimit qiaoRelayLimit
 
 	sendRecvErrorConfig   recvErrorConfig
 	acceptRecvErrorConfig recvErrorConfig
@@ -391,11 +393,11 @@ type rxContext struct {
 	lhh          *LightHouseHandler
 	ctCache      *firewall.ConntrackCacheTicker
 	// relayBatch holds forwarded relay packets, which borrow their receive buffers until flushed
-	relayBatch *batch.SendBatch
+	relayBatch *qiaoRelayBatch // qiao：包装上游的 *batch.SendBatch，按节点限速（qiao_relaylimit.go）
 }
 
 func newRxContext(f *Interface, q int) *rxContext {
-	return &rxContext{
+	rxc := &rxContext{
 		q:            q,
 		scratch:      make([]byte, mtu),
 		nb:           make([]byte, 12, 12),
@@ -404,8 +406,9 @@ func newRxContext(f *Interface, q int) *rxContext {
 		hostmapCache: map[uint32]*HostInfo{},
 		lhh:          f.lightHouse.NewRequestHandler(),
 		ctCache:      firewall.NewConntrackCacheTicker(f.ctx, f.l, f.conntrackCacheTimeout),
-		relayBatch:   batch.NewSendBatch(f.writers[q], batch.SendBatchCap, 0),
 	}
+	rxc.relayBatch = f.qiaoNewRelayBatch(batch.NewSendBatch(f.writers[q], batch.SendBatchCap, 0), rxc) // qiao
+	return rxc
 }
 
 func (f *Interface) listenOut(i int) {
@@ -506,7 +509,7 @@ func (f *Interface) listenIn(queue tio.Queue, i int) {
 // flushSendBatch drains sb to the underlay and accounts for anything it could not deliver. A shortfall means
 // specific destinations were undeliverable (a stale remote, a reject rule), which the backend logs per peer at
 // debug; here it is only a counter, so one unreachable peer cannot spam a log line per batch.
-func (f *Interface) flushSendBatch(sb *batch.SendBatch, q int) {
+func (f *Interface) flushSendBatch(sb qiaoSendBatch, q int) { // qiao：参数由 *batch.SendBatch 放宽为接口，以接收中继限速的包装类型
 	queued := sb.Len()
 	written, err := sb.Flush()
 	if err != nil {
@@ -519,10 +522,11 @@ func (f *Interface) flushSendBatch(sb *batch.SendBatch, q int) {
 
 func (f *Interface) RegisterConfigChangeCallbacks(c *config.C) {
 	c.RegisterReloadCallback(f.reloadFirewall)
-	f.qiaoReloadPromote(c) // qiao
+	f.qiaoReloadPromote(c)    // qiao
+	f.qiaoReloadRelayLimit(c) // qiao
 	for _, reload := range []func(*config.C){
 		f.reloadSendRecvError, f.reloadAcceptRecvError, f.reloadDisconnectInvalid, f.reloadMisc,
-		f.qiaoReloadPromote, // qiao
+		f.qiaoReloadPromote, f.qiaoReloadRelayLimit, // qiao
 	} {
 		c.RegisterReloadCallback(func(c *config.C, _ *config.Reload) { reload(c) })
 	}

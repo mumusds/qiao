@@ -27,6 +27,11 @@ ONLINE_TEXT = {"online": "近期在线", "stale": "状态陈旧", "unknown": "�
 RELAY_TEXT = {"available": ("可经网关中继", ""), "off": ("网关没有开启中继", "warn"), "unreachable": ("无法中继", "bad")}
 NO_DATA_PATH = "没有可用数据路径：到网关隧道（UDP）不通，也没有直连；控制通路（HTTPS）正常。首版不能只靠 HTTPS 组网"
 NO_DATA_PATH_FIX = "放行本机到网关隧道端口的 UDP 出站（只放行 HTTPS 的网络不受支持）；本机的拒绝与阻断照常可用"
+# 存储故障（T12）。
+STORAGE_TEXT = {
+    "gateway": ("网关存储故障：网关的库写不进，取不到新的状态证明", "由网关管理员腾出网关状态目录所在磁盘的空间或修复磁盘；恢复后自动补取"),
+    "local": ("本机库写不进（磁盘已满或读写出错）：新的申请与批准暂停", "腾出本机状态目录所在磁盘的空间；恢复可写后自动继续。本机的拒绝与阻断照常生效"),
+}
 SERVICE_TEXT = {
     "open": "有服务应答",
     "refused": "对端主机拒绝连接（该端口没有服务在监听）",
@@ -43,6 +48,8 @@ EVENT_TEXT = {
     "path_down": "持续断线",
     "ipc_denied": "越权尝试",
     "halt": "全部暂停",
+    "storage": "存储故障",
+    "audit": "审计日志",
 }
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
@@ -187,6 +194,23 @@ def signer_late(status, now=None):
     return text
 
 
+def audit_text(status):
+    """审计队列最要紧的一种情况与处置（AUD-04、规格 L322）：(文字, 处置, 色调)；都正常时文字为空。"""
+    a = (status or {}).get("audit") or {}
+    if a.get("full"):
+        return ("本地已无法记账：审计队列已满，新的申请与批准暂停；已生效的授权、拒绝与撤回照常",
+                "恢复与网关的同步后自动上传并腾出队列；也可调大 qiaod 的 --audit-max-bytes", "bad")
+    if a.get("backlog"):
+        text = "中央积压：%d 批审计日志没有传到网关" % a.get("unsent", 0)
+        if a.get("oldest"):
+            text += "（最早 %s）" % time.strftime("%m-%d %H:%M", time.localtime(a["oldest"]))
+        return text, "网关恢复接收后自动补传；请网关管理员检查网关存储", "warn"
+    if a.get("warn") and a.get("max_bytes"):
+        return ("审计队列即将满：已用 %d%%，%d 批没有传到网关" % (a.get("bytes", 0) * 100 // a["max_bytes"], a.get("unsent", 0)),
+                "恢复与网关的同步后自动上传；满了以后新的申请与批准会暂停", "warn")
+    return "", "", ""
+
+
 def span(row, now=None):
     """同时给出“剩多久”和“到何时”（UX-06）。"""
     now = time.time() if now is None else now
@@ -326,13 +350,27 @@ def empty_text(column, flt, query, has_peers, can_operate):
     return "还没有出站申请。点右上角“申请访问…”（Ctrl+N）选择设备与端口。"
 
 
+def alerts(status):
+    """本机的异常与处置，每条一行，显示在“设备”页本机一栏：没有数据路径、存储故障、审计队列。都正常时为空。"""
+    status = status or {}
+    out = []
+    if status.get("no_data_path"):
+        out.append(NO_DATA_PATH + "。" + NO_DATA_PATH_FIX)
+    if status.get("storage") in STORAGE_TEXT:
+        out.append("。".join(STORAGE_TEXT[status["storage"]]))
+    text, fix, _ = audit_text(status)
+    if text:
+        out.append(text + "。" + fix)
+    return "\n".join(out)
+
+
 def devices(status, now=None):
     """“设备”页：本机身份，以及本机看得到的每台设备的路径与在线状态，各带来源（UX-01、UX-04）。"""
     now = time.time() if now is None else now
     me = (status or {}).get("self", {})
     mine = {"name": name_of(me.get("name"), me.get("ip"), me.get("device_id")), "ip": me.get("ip", ""), "device_id": me.get("device_id", ""),
             "fingerprint": me.get("fingerprint", ""), "cert_fingerprint": me.get("cert_fingerprint", ""),
-            "alert": NO_DATA_PATH + "。" + NO_DATA_PATH_FIX if (status or {}).get("no_data_path") else ""}
+            "alert": alerts(status)}
     peers = []
     for p in (status or {}).get("peers") or []:
         related = bool(p.get("related"))
@@ -401,7 +439,8 @@ def inbox(events, status=None, now=None):
     for e in events:
         kind = e.get("kind", "")
         resolved = bool(e.get("resolved"))
-        tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad"}.get(kind, "warn")
+        tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad",
+                                       "storage": "bad"}.get(kind, "warn")
         detail = e.get("detail", "")
         subject = e.get("subject", "")
         open_id = ""
@@ -415,7 +454,7 @@ def inbox(events, status=None, now=None):
                     resolved, tone = True, "off"
         elif subject in names and names[subject] not in detail:
             detail = (names[subject] + "：" + detail) if detail else names[subject]
-        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down", "halt") else "已记录")
+        state = "已恢复" if e.get("resolved") else ("已处理" if resolved else "未处理" if kind == "request_new" else "仍在发生" if kind in ("apply_failed", "proof", "sync_failed", "path_down", "halt", "storage", "audit") else "已记录")
         if e.get("count", 1) > 1:
             detail += "（共 %d 次）" % e["count"]
         out.append({"id": e.get("id", 0), "kind": kind, "title": EVENT_TEXT.get(kind, kind), "detail": detail, "tone": tone, "state": state,
@@ -542,10 +581,17 @@ def tray_state(status, error=None, now=None):
     if status.get("control") == "offline":
         deadline = safe_deadline(status, now)
         return TRAY_LIMITED, head + " · 控制面离线" + ("；" + deadline if deadline else "")
+    if status.get("storage") == "gateway":
+        deadline = safe_deadline(status, now)
+        return TRAY_LIMITED, head + " · " + STORAGE_TEXT["gateway"][0] + ("；" + deadline if deadline else "")
+    if status.get("storage") == "local":
+        return TRAY_LIMITED, head + " · " + STORAGE_TEXT["local"][0]
     if status.get("gateway") != "connected":
         return TRAY_LIMITED, head + " · 到网关的隧道不通（本机观察）"
     if status.get("signer") == "late":
         return TRAY_LIMITED, head + " · " + signer_late(status, now)
+    if (status.get("audit") or {}).get("full"):
+        return TRAY_LIMITED, head + " · 本地已无法记账，新的申请与批准暂停"
     n = status.get("pending_in", 0)
     if n:
         return TRAY_ATTENTION, head + " · %d 条申请待我处理" % n
@@ -586,6 +632,8 @@ def footer(status, now=None):
     end = status.get("proof_valid_until") or 0
     if status.get("control") == "offline" and safe_deadline(status, now):
         control = ("离线 · 安全截止 " + time.strftime("%H:%M:%S", time.localtime(end)), "bad")
+    elif status.get("control") == "online" and status.get("storage") == "gateway":
+        control = ("在线 · 网关存储故障", "bad")
     out = [("网关隧道", gw, tone, "本机观察"), ("控制面", control[0], control[1], "本机观察"),
            ("策略", "v%s" % status.get("policy_version", 0), "", "签名器签署")]
     if status.get("proof_valid_until") and not status.get("proof_problem"):
@@ -598,6 +646,15 @@ def footer(status, now=None):
         out.append(("状态证明", "不可用：" + (status.get("proof_problem") or "尚未取得"), "bad", "本机观察"))
     if status.get("no_data_path"):
         out.append(("数据路径", "没有：只通 HTTPS，首版不能只靠 HTTPS 组网", "bad", "本机观察"))
+    if status.get("storage") == "local":
+        out.append(("本机库", "写不进：新的申请与批准暂停", "bad", "本机观察"))
+    a = status.get("audit") or {}
+    if a.get("full"):
+        out.append(("审计日志", "本地已无法记账：新的申请与批准暂停", "bad", "本机观察"))
+    elif a.get("backlog"):
+        out.append(("审计日志", "中央积压 %d 批，没有传到网关" % a.get("unsent", 0), "warn", "本机观察"))
+    elif a.get("warn") and a.get("max_bytes"):
+        out.append(("审计日志", "队列即将满 · 已用 %d%%" % (a.get("bytes", 0) * 100 // a["max_bytes"]), "warn", "本机观察"))
     if status.get("halt"):
         out.append(("业务访问", "全部暂停：" + status["halt"], "bad", "本机观察"))
     if status.get("unfinished"):
@@ -615,7 +672,7 @@ def notification(event, status, locked):
     屏幕锁定时（或判断不了是否锁定时）只说“有待处理的组网事件”，不带对方、端口，也不带操作（OPS-04、T21）。
     """
     kind = event.get("kind")
-    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed", "halt") or event.get("resolved"):
+    if kind not in ("request_new", "apply_failed", "proof", "path_down", "sync_failed", "halt", "storage", "audit") or event.get("resolved"):
         return None
     if locked:
         return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}
@@ -629,7 +686,7 @@ def notification(event, status, locked):
         return {"title": "%s 申请访问 %s" % (name_of(row.get("peer_name"), row.get("peer_ip"), row.get("peer")), scope_text(row.get("proto"), row.get("port"))),
                 "body": "申请 %s。点击查看完整指纹后再决定。" % for_text(row.get("seconds", 0)),
                 "action": ("review", event.get("subject")), "urgent": False}
-    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof", "halt")}
+    return {"title": EVENT_TEXT[kind], "body": event.get("detail", ""), "action": ("open", ""), "urgent": kind in ("apply_failed", "proof", "halt", "storage")}
 
 
 def dump(status, error=None, locked=True, events=()):

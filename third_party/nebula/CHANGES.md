@@ -85,6 +85,9 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `connection_manager.go`（M2-B） | 判定主会话失效的分支里加 3 行：失效的是直连会话就记一次“失去直连” | 同上 |
 | `qiao_promote.go`（新） | `qiaoPromote`：按对端组网地址记失去直连的时刻；冷却期内不探测，之后按起始间隔、每次翻倍、到上限的间隔探测；计数原子化，没有记录时直连会话的快路径不加锁 | 同上 |
 | `qiao_promote_test.go`（新） | 未配置时不限制；冷却、退避序列、按对端分开、回到直连后重置；配置键读取 | 回归 |
+| `interface.go`（M2-B 第 3 批） | `rxContext.relayBatch` 的类型换成 `*qiaoRelayBatch`，`newRxContext` 用它包住上游原来的发送批；`flushSendBatch` 的参数改为只含 `Len`、`Flush` 的小接口 `qiaoSendBatch`；结构体加字段 `qiaoRelayLimit`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadRelayLimit` | 中继按节点限速（GW-02；补充与勘误 C9；ADR 0010）。配置里没有 `qiao.relay_rate_bytes` 时速率为 0，包装类型直接转交，行为与上游相同 |
+| `qiao_relaylimit.go`（新） | `qiaoRelayBatch.Commit`：受保护的 `outside.go` 转发中继包时调用，此时外层头已用发送方会话验过；按头里的中继索引查出发送方节点，查它的字节令牌桶，超额就不排进发送批（丢弃）并按节点计数；查不到发送方时不转发。`qiaoRelayLimit`：每节点一个桶，桶深 100 毫秒，1 分钟无流量的项清掉。`Control.QiaoRelayDrops` 取出并清零各节点的丢弃计数 | 同上。只少转发，不改认证、解密、重新加密与中继的建立；`outside.go` 一字不改 |
+| `qiao_relaylimit_test.go`（新） | 令牌桶：未配置不限、桶深、按节点分开、按时间补充、补充不超过桶深、计数取出即清零、清理空闲项、配置键读取；用上游自带的中继转发测试路径核对超额的包没有发出、计数记在发送方 | 回归 |
 
 验证：`make upstream-check`（32 个受保护文件与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
 
@@ -93,6 +96,8 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 - `relay_manager.go`（受保护文件）的 `StartRelays` 不加锁读 `hostinfo.remotes.relays`。第 7 节的检查让中继集合不变时不再写；集合真变了（灯塔送来不同的中继）时，仍有一次切片头的替换与这次读竞争。qiao 只有自己的网关一个中继，集合只在第一次拿到中继信息时变一次。彻底消除要在这个受保护文件里加锁，按约定交项目负责人决定。
 
 - 回切：对端收到一次经认证的直连应答就切回直连（`outside.go` 的漫游处理，受保护文件）。qiao 只约束本端发起的探测（第 7 节）；两端都按同一规则冷却，所以冷却期内路径不会被拉回。做不到“持续可达一段时间再切回”，按负责人决定（2026-12-09）写进补充与勘误第 2 节，不改受保护文件。
+
+- 中继限速（第 7 节）丢弃发生在认证与重新加密之后，限的是转发带宽，不是网关花在这些包上的 CPU；建中继的请求本身不经过它。两台在线端点之间建好而暂时不用的中继条目不单独回收，随两端到网关的会话回收（补充与勘误 C9）。要更早丢弃或单独回收，都得改受保护的 `outside.go`、`relay_manager.go`。
 
 - 中继的建立（`relay_manager.go`，受保护文件）仍然对任何两个已入网成员开放。它不透露地址，没有规则的对端也收不到业务数据，但按“许可关系”拒绝建立中继需要在这个受保护文件里加检查。是否放开由项目负责人决定，见 [ADR 0010](../../docs/adr/0010-受控灯塔发现与中继.md)。
 - 灯塔（`lighthouse.go`）整体保留并已加查询过滤。“端点不用灯塔、只靠静态主机表加中继”经 M1-B 核实做不到：中继信息只能经灯塔消息到达（`RemoteList.unlockedSetRelay` 只在灯塔应答与更新通知的处理里被调用）。

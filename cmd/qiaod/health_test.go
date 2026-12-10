@@ -67,3 +67,39 @@ func TestHealth(t *testing.T) {
 		}
 	}
 }
+
+// 存储故障与中央积压（T12；规格 L322）：同步失败是网关或本机存储造成的，控制面仍算在线，不报“控制面离线”，
+// 也不对签名器下结论；同步正常而审计上传连续 3 轮没被收下才算中央积压。
+func TestHealthStorageAndBacklog(t *testing.T) {
+	now := time.Unix(10_000, 0)
+	cases := []struct {
+		name         string
+		fails        int
+		why          string
+		auditFails   int32
+		storage, ctl string
+		signer       string
+		backlog      bool
+	}{
+		{"网关存储故障", 1, ipc.StorageGateway, 0, ipc.StorageGateway, ipc.ControlOnline, ipc.Unknown, false},
+		{"网关存储故障持续多轮：不说成控制面离线", 5, ipc.StorageGateway, 0, ipc.StorageGateway, ipc.ControlOnline, ipc.Unknown, false},
+		{"本机库写不进", 1, ipc.StorageLocal, 0, ipc.StorageLocal, ipc.ControlOnline, ipc.Unknown, false},
+		{"真断开：控制面离线，不是存储故障", 3, "", 0, "", ipc.ControlOffline, ipc.Unknown, false},
+		{"同步正常、审计连续 3 轮没被收下：中央积压", 0, "", 3, "", ipc.ControlOnline, ipc.SignerOK, true},
+		{"审计只失败 2 轮", 0, "", 2, "", ipc.ControlOnline, ipc.SignerOK, false},
+		{"同步也失败：不算中央积压", 1, "", 5, "", ipc.Unknown, ipc.Unknown, false},
+	}
+	for _, c := range cases {
+		d := &daemon{syncFails: c.fails, syncWhy: c.why, proofIssued: 9_800, proofExpires: 9_800 + 900}
+		d.auditFails.Store(c.auditFails)
+		st := ipc.Status{LastSyncOK: 9_990, Gateway: "connected"}
+		if c.fails > 0 && c.why == "" && c.ctl == ipc.Unknown {
+			st.LastSyncOK = 0
+		}
+		d.health(&st, now, true)
+		if st.Storage != c.storage || st.Control != c.ctl || st.Signer != c.signer || st.Audit.Backlog != c.backlog {
+			t.Errorf("%s：storage %q control %s signer %s backlog %v；应为 %q %s %s %v", c.name,
+				st.Storage, st.Control, st.Signer, st.Audit.Backlog, c.storage, c.ctl, c.signer, c.backlog)
+		}
+	}
+}

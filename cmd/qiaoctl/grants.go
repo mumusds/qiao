@@ -730,11 +730,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if st.Halt != "" {
 			fmt.Printf("业务访问全部暂停：%s。\n", st.Halt)
 		}
-		switch {
-		case st.Audit.Full:
-			fmt.Println("审计日志：本机队列已满，传到网关之前不能新建申请或批准；已生效的授权不受影响")
-		case st.Audit.Warn:
-			fmt.Printf("审计日志：本机队列已用 %d%%，有 %d 批尚未传到网关\n", st.Audit.Bytes*100/st.Audit.MaxBytes, st.Audit.Unsent)
+		if text, fix := ipc.AuditText(st); text != "" {
+			fmt.Printf("%s。处理：%s\n", text, fix)
 		}
 		if st.Unfinished != "" {
 			fmt.Printf("未完成：%s（相关范围保持阻断）\n", st.Unfinished)

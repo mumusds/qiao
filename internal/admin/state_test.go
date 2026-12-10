@@ -13,6 +13,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/freshness"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // 权威状态的三份签名对象与状态签名器（internal/admin/state.go；POL-03、POL-05、POL-07、UX-06、T30）。
@@ -851,5 +852,48 @@ func TestConcurrentApproveSameRequest(t *testing.T) {
 	}
 	if _, err := other.Approve(ctx, raw, "10.77.0.10", fp); err == nil {
 		t.Fatal("同一份申请换个地址又被批准了一次")
+	}
+}
+
+// 签名器的库写不进时（T12）：提交序号落不了盘就不签，报存储故障，不误报“被别人改动”而退出；
+// 恢复可写后自动接着签，序号不回退，端点照常接受。
+func TestSignerStorageFailureResumes(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
+	v := f.verifier(freshness.HighWater{}, 0)
+	sg := f.signer(0)
+	b1, err := sg.Issue(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Accept(*b1); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := func(on bool) {
+		t.Helper()
+		q := `pragma query_only = 0`
+		if on {
+			q = `pragma query_only = 1`
+		}
+		if err := admin.SignerDB(sg).View(ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, q); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.sign(admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22}) // 新状态：内存里的提交会前进
+	readOnly(true)
+	for i := 0; i < 2; i++ {
+		bd, err := sg.Issue(ctx, 0)
+		if bd != nil || !store.IsStorage(err) || errors.Is(err, admin.ErrSignerStale) {
+			t.Fatalf("第 %d 次：库写不进时应不签并报存储故障：%v", i+1, err)
+		}
+	}
+	readOnly(false)
+	b2, err := sg.Issue(ctx, 0)
+	if err != nil {
+		t.Fatalf("恢复可写后应自动接着签：%v", err)
+	}
+	st, err := v.Accept(*b2)
+	if err != nil || st.Proof.Sequence != 2 {
+		t.Fatalf("恢复后的证明：%v", err)
 	}
 }

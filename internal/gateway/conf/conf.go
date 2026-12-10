@@ -38,6 +38,8 @@ type Config struct {
 	// TunnelIdle：隧道会话多久没有任何经认证的包就回收，连同网关记下的该设备候选地址（GW-02“空闲超时”）。
 	// 默认 10m，不能少于 1m（在线的端点每 30 秒问一次网关）。
 	TunnelIdle string `json:"tunnel_idle,omitempty"`
+	// RelayRateMbit：每台设备经网关中继转发的速率上限（Mbit/s），超出的包丢弃（GW-02）。默认 100，范围 1～100000。
+	RelayRateMbit int `json:"relay_rate_mbit,omitempty"`
 	// Directory、Presence 见各自的说明；nil 取默认。
 	Directory *Directory `json:"directory,omitempty"`
 	Presence  *Presence  `json:"presence,omitempty"`
@@ -184,6 +186,14 @@ func Dur(v string, def time.Duration) time.Duration {
 // RelayEnabled 返回是否提供中继。
 func (c *Config) RelayEnabled() bool { return c.Relay == nil || *c.Relay }
 
+// RelayRate 返回每台设备经中继转发的速率上限（字节/秒）；没写时为 def。
+func (c *Config) RelayRate(def int64) int64 {
+	if c.RelayRateMbit == 0 {
+		return def
+	}
+	return int64(c.RelayRateMbit) * 1_000_000 / 8
+}
+
 // Validate 检查各地址的格式。
 func (c *Config) Validate() error {
 	for name, v := range map[string]string{"listen": c.Listen, "tunnel_listen": c.TunnelListen, "tunnel_public": c.TunnelPublic} {
@@ -205,6 +215,9 @@ func (c *Config) Validate() error {
 		if d, err := time.ParseDuration(c.TunnelIdle); err != nil || d < time.Minute {
 			return fmt.Errorf("conf: tunnel_idle 须是不少于 1m 的时长，实际 %q", c.TunnelIdle)
 		}
+	}
+	if c.RelayRateMbit < 0 || c.RelayRateMbit > 100000 {
+		return fmt.Errorf("conf: relay_rate_mbit 须在 1 与 100000 之间（不写取默认 100），实际 %d", c.RelayRateMbit)
 	}
 	if c.Devices != nil && c.Devices.CertWarnBefore != "" {
 		if d, err := time.ParseDuration(c.Devices.CertWarnBefore); err != nil || d <= 0 {

@@ -20,6 +20,7 @@ import (
 	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/peerctl"
+	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel"
 )
 
@@ -67,6 +68,8 @@ type daemon struct {
 	// 仍要据此显示“签名器已多久没有续签”（故障表第 4 行）。三者只用于显示。
 	retry                     map[string]*retryState
 	relayOff                  atomic.Bool
+	auditFails                atomic.Int32 // 连续几轮审计上传没被网关收下（中央积压）
+	syncWhy                   string       // 最近一次同步失败是不是存储故障：ipc.StorageGateway、StorageLocal 或空
 	proofIssued, proofExpires int64
 
 	// 时钟可信（POL-05）：clockBad 非空时业务全部暂停；clockGen 每判一次失信加一，syncGen 是在途同步开始时的 clockGen，
@@ -528,9 +531,19 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 			d.st.LastSyncError = d.st.LastSyncError[:200]
 		}
 		d.syncFails++
+		// 网关答了“存储故障”，或本机写不进网关给的对象：控制通路是通的，不算控制面离线（T12）。
+		var ae *control.APIError
+		switch {
+		case errors.As(err, &ae) && ae.Code == control.CodeStorage:
+			d.syncWhy = ipc.StorageGateway
+		case store.IsStorage(err):
+			d.syncWhy = ipc.StorageLocal
+		default:
+			d.syncWhy = ""
+		}
 	} else {
 		d.st.LastSyncOK, d.st.LastSyncError = time.Now().Unix(), ""
-		d.syncFails = 0
+		d.syncFails, d.syncWhy = 0, ""
 		d.startAudit(ctx) // 网关可达：把攒下的审计批次传上去
 	}
 	if err == nil {
@@ -589,6 +602,16 @@ func (d *daemon) startAudit(ctx context.Context) {
 	id := grants.AuditIdent{NetworkID: d.en.Binding.NetworkID, Generation: d.en.Bootstrap.Trust.Generation, DeviceID: d.en.Binding.DeviceID, BootID: d.bootID}
 	go func() {
 		defer d.auditBusy.Store(false)
+		// 中央积压（规格 L322）：网关连续几轮没有收下。本机这一侧的失败（封批、读写本机库）不算在内，那是本机库的问题。
+		central := 0 // 1 这一轮都传上去了；-1 网关没收下
+		defer func() {
+			switch central {
+			case 1:
+				d.auditFails.Store(0)
+			case -1:
+				d.auditFails.Add(1)
+			}
+		}()
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if _, err := d.book.AuditSeal(actx, d.audit, id); err != nil {
@@ -598,7 +621,11 @@ func (d *daemon) startAudit(ctx context.Context) {
 		for round := 0; round < 16; round++ {
 			// 请求体是 JSON（批次按 base64 编码）：原文总长留在请求上限的一半以内。
 			pend, err := d.book.AuditPending(actx, control.MaxAuditUploadBatches, control.MaxBody/2)
-			if err != nil || len(pend) == 0 {
+			if err != nil {
+				break
+			}
+			if len(pend) == 0 {
+				central = 1
 				break
 			}
 			auth, err := endpoint.SignAuditUpload(d.auth, id.NetworkID, id.DeviceID, time.Now())
@@ -612,13 +639,16 @@ func (d *daemon) startAudit(ctx context.Context) {
 			resp, err := d.gw.AuditUpload(actx, auth, raws)
 			if err != nil || len(resp.Results) != len(pend) {
 				d.log.Warn("审计批次上传失败，下次同步时重试", "error", err)
+				central = -1
 				return
 			}
 			for i, r := range resp.Results {
 				if r.Status != control.AuditAccepted && r.Status != control.AuditDuplicate {
 					d.log.Warn("网关拒收审计批次，保留在本机队列", "batch", pend[i].Seq, "reason", r.Reason)
+					central = -1
 					return
 				}
+				central = 1
 				if err := d.book.AuditAck(actx, pend[i].Seq); err != nil {
 					return
 				}

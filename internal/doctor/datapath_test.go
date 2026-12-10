@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
 )
 
@@ -61,4 +62,17 @@ func TestHealthDiagnoses(t *testing.T) {
 		proof, Fail, "签名器可能停机", "8 分钟后业务访问全部暂停", "qiao-admin signer")
 	check(&ipc.Status{ProofValidUntil: 10_480, ProofIssuedAt: 9_580, Signer: ipc.Unknown, Control: ipc.ControlOffline},
 		proof, Pass, "控制面离线", "已建连接可用到安全截止", "剩余 8 分钟")
+	// 存储故障（T12）：网关的库写不进时写明，不说成签名器停机。
+	check(&ipc.Status{ProofValidUntil: 10_480, ProofIssuedAt: 9_580, Signer: ipc.Unknown, Control: ipc.ControlOnline, Storage: ipc.StorageGateway},
+		proof, Fail, "网关存储故障", "已建连接可用到安全截止", "腾出网关状态目录")
+
+	// 审计队列与本机库（AUD-04、规格 L322）：已满、中央积压未通过；即将满只提醒。
+	audit := func(r *Report, st *ipc.Status) { r.checkAudit(st) }
+	check(&ipc.Status{Storage: ipc.StorageLocal}, audit, Fail, "本机库写不进", "本机的拒绝与阻断照常生效")
+	check(&ipc.Status{Audit: grants.AuditStatus{Full: true, Warn: true, MaxBytes: 100, Bytes: 100}}, audit, Fail, "本地已无法记账", "--audit-max-bytes")
+	check(&ipc.Status{Audit: grants.AuditStatus{Backlog: true, Unsent: 4}}, audit, Fail, "中央积压：4 批", "网关管理员")
+	check(&ipc.Status{Audit: grants.AuditStatus{Warn: true, MaxBytes: 100, Bytes: 85, Unsent: 2}}, audit, Pass, "即将满：已用 85%")
+	check(&ipc.Status{Audit: grants.AuditStatus{Unsent: 1}}, audit, Pass, "1 批审计日志等下次同步后上传")
+	check(&ipc.Status{}, audit, Pass, "都已传到网关")
+	check(nil, audit, Skip, "连不上本机服务")
 }

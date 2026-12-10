@@ -26,6 +26,7 @@ import (
 	"github.com/mumusds/qiao/internal/freshness"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
+	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/version"
 )
 
@@ -543,6 +544,7 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 	defer poll.Stop()
 	var lastKey string
 	var lastOK time.Time
+	storageSick := false // 已记过“库写不进”：每两秒重试，只在开始与恢复时各记一行
 	for {
 		key, kerr := sg.StateKey(ctx)
 		if kerr != nil {
@@ -555,7 +557,16 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 					log.Error("停止签发", "error", err)
 					return err
 				}
-				if ctx.Err() == nil {
+				switch {
+				case ctx.Err() != nil:
+				case store.IsStorage(err):
+					// 登记簿写不进（磁盘满、只读、读写出错）：提交序号落不了盘就不签，每两秒重试，恢复后自动继续。
+					// 状态没变时续签不用写库（写入的内容与库里相同），所以只在状态变了而落不了盘时才到这里。
+					if !storageSick {
+						log.Error("签名器的库写不进：停止签发新证明，设备将在最近一份证明的截止时间停止业务；腾出空间或修复磁盘后自动继续", "error", err)
+						storageSick = true
+					}
+				default:
 					log.Warn("本轮证明没有送达", "error", err)
 				}
 				lastOK = time.Now().Add(-every + 2*time.Second) // 失败后下一次轮询就重试
@@ -563,6 +574,10 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 					lastKey = key
 				}
 			} else {
+				if storageSick {
+					log.Info("签名器的库已恢复：继续签发")
+					storageSick = false
+				}
 				if key != lastKey {
 					log.Info("已为新的权威状态签发证明")
 				}

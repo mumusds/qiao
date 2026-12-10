@@ -32,9 +32,11 @@ ms() { date +%s%3N; }
 trunc() { python3 -c 'import sys; print(sys.stdin.read().rstrip("\n")[:int(sys.argv[1])])' "$1"; }   # 按字符截断（cut -c 按字节，会截断中文）
 ctl() { local n="$1"; shift; local cmd="$1"; shift; in_ns "${NSOF[$n]}" "$BIN/qiaoctl" "$cmd" --dir "$W/$n" --socket "$SOCKS/$n.sock" "$@"; }  # 节点 命令 参数…
 
+# 连同子孙进程一起结束：后台的 ( 命令 | 命令 ) & 只记下外层子 shell，只杀它会留下孤儿（如一直挂着的 ssh）。
+kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill -9 "$1" 2>/dev/null || true; }
 lab_cleanup() {
   rm -rf "$SOCKS"/*.sock 2>/dev/null || true
-  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null || true; done
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
   ip link set "qlab-g" up 2>/dev/null || true
   for ns in "$A" "$B" "$C" "$G"; do
     in_ns "$ns" nft delete table inet qiao_guard 2>/dev/null || true

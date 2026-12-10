@@ -14,6 +14,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/recovery"
+	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
 
@@ -193,6 +194,9 @@ func toAPIError(err error) (int, control.APIError) {
 		return http.StatusConflict, control.APIError{Code: control.CodePoolFull, Message: ErrPoolFull.Error()}
 	case errors.Is(err, ErrBadRequest), errors.Is(err, identity.ErrIssuedMismatch), errors.Is(err, nebcert.ErrNonConforming), isVerifyErr(err):
 		return http.StatusBadRequest, control.APIError{Code: control.CodeBadRequest, Message: err.Error()}
+	}
+	if store.IsStorage(err) {
+		return http.StatusServiceUnavailable, control.APIError{Code: control.CodeStorage, Message: control.StorageText}
 	}
 	// 内部错误的细节不回给调用方。
 	return http.StatusInternalServerError, control.APIError{Code: control.CodeInternal, Message: "网关内部错误"}

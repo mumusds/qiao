@@ -482,6 +482,9 @@ func (b *Book) ProbeWrite(ctx context.Context, reset bool) error {
 	})
 }
 
+// StorageHealth 返回本机库的写入健康（T12；恢复的判定见 store.HealthSettle）。
+func (b *Book) StorageHealth() store.Health { return b.db.Health() }
+
 // WallHigh 返回本机库记下的墙上时钟高水位（Unix 秒；没有记录为 0）。
 func (b *Book) WallHigh(ctx context.Context) (v int64, err error) {
 	err = b.db.View(ctx, func(tx *sql.Tx) error {

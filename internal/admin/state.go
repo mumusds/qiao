@@ -314,6 +314,9 @@ type Signer struct {
 	Trust *core.TrustBundle
 	db    *store.DB
 	auth  *freshness.Authority
+	// persisted 是这个进程最后一次读到或写进登记簿的签名器状态。落盘失败（磁盘满）时内存里的提交已前进、
+	// 登记簿没有：下一轮按它核对登记簿，不误判为“被别人改动”，重新落盘成功后才签（序号不回退，也不跳签）。
+	persisted freshness.Saved
 }
 
 // Devices 返回签发端登记过的全部设备（含已撤销的）的绑定、隧道证书与显示名对象，写进独立检查点：
@@ -392,7 +395,7 @@ func OpenSigner(ctx context.Context, dir string, secret []byte, now func() time.
 		db.Close()
 		return nil, fmt.Errorf("admin: 恢复签名器状态: %w", err)
 	}
-	return &Signer{Trust: t, db: db, auth: auth}, nil
+	return &Signer{Trust: t, db: db, auth: auth, persisted: auth.Saved()}, nil
 }
 
 func (s *Signer) Close() error { return s.db.Close() }
@@ -499,7 +502,7 @@ func (s *Signer) catchUp(ctx context.Context) error {
 // 两轮之间有多个新版本时先按顺序逐个提交（catchUp）。
 // 返回可直接交给网关转发的整组对象。
 func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.Bundle, error) {
-	before := s.auth.Saved()
+	before := s.persisted
 	inStep := func(tx *sql.Tx) error {
 		if err := notRecovering(ctx, tx); err != nil {
 			return err
@@ -536,7 +539,8 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.
 			return nil, err
 		}
 	}
-	enc, err := cbor.Marshal(s.auth.Saved())
+	sv := s.auth.Saved()
+	enc, err := cbor.Marshal(sv)
 	if err != nil {
 		return nil, err
 	}
@@ -547,8 +551,9 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.
 		_, err := tx.ExecContext(ctx, `insert into signer_state(id, state) values(1, ?) on conflict(id) do update set state = excluded.state`, enc)
 		return err
 	}); err != nil {
-		return nil, err
+		return nil, err // 没落盘就不签；存储故障时 store.IsStorage(err) 为真
 	}
+	s.persisted = sv
 	proof, err := s.auth.Issue("*", lifetime)
 	if err != nil {
 		return nil, err

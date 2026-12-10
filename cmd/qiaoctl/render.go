@@ -224,6 +224,14 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 	switch st.Control {
 	case ipc.ControlOnline:
 		fmt.Fprintf(w, "  %s  %s %s\n", label("控制面"), s.OK("在线"), s.Dim("本机观察 · 最后同步 "+clock(st.LastSyncOK)))
+		if st.Storage == ipc.StorageGateway {
+			line := s.Bad(ipc.StorageGatewayText + "。")
+			if t := ipc.SafeDeadline(st, now); t != "" {
+				line += s.Warn(t + "。")
+			}
+			fmt.Fprintf(w, "  %s  %s\n", label(""), line)
+			fmt.Fprintf(w, "  %s  %s\n", label(""), s.Dim("→ "+ipc.StorageGatewayFix))
+		}
 	case ipc.ControlOffline:
 		last := "从未同步"
 		if st.LastSyncOK > 0 {
@@ -248,6 +256,18 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 	if st.NoDataPath {
 		fmt.Fprintf(w, "  %s  %s\n", label("数据路径"), s.Bad(ipc.NoDataPathText+"。"))
 		fmt.Fprintf(w, "  %s  %s\n", label(""), s.Dim("→ "+ipc.NoDataPathFix))
+	}
+	if st.Storage == ipc.StorageLocal {
+		fmt.Fprintf(w, "  %s  %s\n", label("本机库"), s.Bad(ipc.StorageLocalText+"。"))
+		fmt.Fprintf(w, "  %s  %s\n", label(""), s.Dim("→ "+ipc.StorageLocalFix))
+	}
+	if text, fix := ipc.AuditText(st); text != "" {
+		tone := s.Warn
+		if st.Audit.Full {
+			tone = s.Bad
+		}
+		fmt.Fprintf(w, "  %s  %s\n", label("审计日志"), tone(text+"。"))
+		fmt.Fprintf(w, "  %s  %s\n", label(""), s.Dim("→ "+fix))
 	}
 	if st.Halt != "" {
 		fmt.Fprintf(w, "  %s  %s\n", label("业务访问"), s.Bad("全部暂停："+st.Halt+"。"))
@@ -323,7 +343,8 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 }
 
 var eventKindText = map[string]string{grants.EvRequestNew: "新的访问申请", grants.EvApplyFailed: "规则未生效", grants.EvProof: "中央状态证明",
-	grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试", grants.EvHalt: "全部暂停"}
+	grants.EvSyncFailed: "同步失败", grants.EvPathDown: "持续断线", grants.EvIPCDenied: "越权尝试", grants.EvHalt: "全部暂停",
+	grants.EvStorage: "存储故障", grants.EvAudit: "审计日志"}
 
 // eventTTY 打印一条事件：时间、种类、说明各占一列，已恢复的变暗。
 func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {

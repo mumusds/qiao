@@ -189,6 +189,34 @@ func TestPeersTTYHealth(t *testing.T) {
 	if strings.Contains(out, "已连接") {
 		t.Error("只通 HTTPS 时任何地方都不应写“已连接”")
 	}
+
+	// 存储故障与审计队列（T12；AUD-04、规格 L322）：各一行加一行处置，只在异常时出现。
+	st.NoDataPath, st.Gateway, st.Relay = false, "connected", ipc.RelayAvailable
+	st.Storage = ipc.StorageGateway
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out = strip(buf.String())
+	for _, want := range []string{"控制面    在线", ipc.StorageGatewayText, "已建连接可用到安全截止", "→ " + ipc.StorageGatewayFix} {
+		if !strings.Contains(out, want) {
+			t.Errorf("网关存储故障：缺少 %q：\n%s", want, out)
+		}
+	}
+	st.Storage = ipc.StorageLocal
+	st.Audit = grants.AuditStatus{Backlog: true, Unsent: 3}
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	out = strip(buf.String())
+	for _, want := range []string{"本机库", ipc.StorageLocalText, "→ " + ipc.StorageLocalFix, "审计日志", "中央积压：3 批审计日志没有传到网关", "→ 网关恢复接收后自动补传"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("本机库与审计：缺少 %q：\n%s", want, out)
+		}
+	}
+	st.Storage, st.Audit = "", grants.AuditStatus{}
+	buf.Reset()
+	peersTTY(&buf, cli.Style{On: true}, st, now)
+	if out = strip(buf.String()); strings.Contains(out, "本机库") || strings.Contains(out, "审计日志") || strings.Contains(out, "存储故障") {
+		t.Errorf("正常时不应出现存储与审计行：\n%s", out)
+	}
 }
 
 func TestEventTTYAndNextStep(t *testing.T) {

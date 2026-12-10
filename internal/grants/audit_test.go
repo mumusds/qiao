@@ -185,6 +185,41 @@ func TestAuditFullBlocksOnlyNewGrants(t *testing.T) {
 	noErr(t, a.book.Submit(bg, a.w, mine))
 }
 
+// 队列到了提醒线：先删网关已确认的最旧批次（中央已有），未确认的一条不删；上传确认之后不用等 7 天的保留期就能腾出空间。
+func TestAuditPruneMakesRoomFromAcked(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	ka, err := keystore.Generate(core.PurposeDeviceAudit)
+	noErr(t, err)
+	id, _ := l.establish(a, b, "tcp", 22, h8, h1)
+	first := a.seal(ka)
+	noErr(t, a.book.Cancel(bg, a.w, id)) // 来源端取消：再记一条
+	l.deliver(a, b)
+	pending := a.seal(ka) // 全部待传的批次：前面那批加上新封的
+	if len(first) != 1 || len(pending) < 2 {
+		t.Fatalf("批次 %d %d", len(first), len(pending))
+	}
+	second := pending[1:]
+	all := len(pending)
+	st, _ := a.book.AuditStatus(bg)
+	a.book.SetAuditLimit(st.Bytes) // 正好满
+	noErr(t, a.book.AuditPrune(bg, DefaultAuditKeep))
+	if st, _ := a.book.AuditStatus(bg); !st.Full || st.Unsent != all {
+		t.Fatalf("都没确认时一条不删：%+v", st)
+	}
+	for _, x := range first {
+		noErr(t, a.book.AuditAck(bg, x.BatchSeq))
+	}
+	noErr(t, a.book.AuditPrune(bg, DefaultAuditKeep))
+	st, _ = a.book.AuditStatus(bg)
+	if st.Full || st.Unsent != len(second) {
+		t.Fatalf("确认的批次应被删掉、未确认的留下：%+v", st)
+	}
+	if rows, _ := a.book.AuditPending(bg, 10, 1<<30); len(rows) != len(second) || rows[0].Seq != second[0].BatchSeq {
+		t.Fatalf("待传 %+v", rows)
+	}
+}
+
 // AUD-03、ADR 0020：网关从备份恢复后落后于本机已确认的批次，本机把仍留存的那些重新置为待传；
 // 在报链头之后才确认的批次不动。
 func TestAuditReconcile(t *testing.T) {

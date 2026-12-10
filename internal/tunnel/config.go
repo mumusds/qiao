@@ -33,6 +33,8 @@ type Tuning struct {
 	PromoteCooldown, PromoteInterval, PromoteIntervalMax time.Duration
 	// IdleTimeout：会话这么久没有任何经认证的包就回收，连同网关记下的候选地址（GW-02“空闲超时”）。网关用。
 	IdleTimeout time.Duration
+	// RelayRate：每个节点每秒可经网关中继转发的字节数，超出的包丢弃（GW-02“中继按已认证节点设置速率”）。网关用。
+	RelayRate int64
 }
 
 // 默认值（docs/dev/10）。
@@ -41,6 +43,8 @@ const (
 	DefaultPromoteInterval    = 5 * time.Second
 	DefaultPromoteIntervalMax = 20 * time.Second
 	DefaultIdleTimeout        = 10 * time.Minute
+	DefaultRelayRate          = 100_000_000 / 8 // 每节点 100 Mbit/s，高于 NFR-04 的中继目标 50 Mbit/s
+	MinRelayRate              = 1_000_000 / 8   // 1 Mbit/s
 )
 
 func (t Tuning) withDefaults() Tuning {
@@ -71,6 +75,9 @@ func (t Tuning) withDefaults() Tuning {
 	if t.IdleTimeout == 0 {
 		t.IdleTimeout = DefaultIdleTimeout
 	}
+	if t.RelayRate == 0 {
+		t.RelayRate = DefaultRelayRate
+	}
 	return t
 }
 
@@ -94,6 +101,8 @@ func (t Tuning) check() error {
 		return fmt.Errorf("tunnel: 直连探测间隔上限 %s 小于起始间隔 %s", t.PromoteIntervalMax, t.PromoteInterval)
 	case t.IdleTimeout < time.Minute:
 		return fmt.Errorf("tunnel: 空闲回收不能少于 1 分钟：%s", t.IdleTimeout)
+	case t.RelayRate < MinRelayRate:
+		return fmt.Errorf("tunnel: 中继限速不能低于 1 Mbit/s：%d 字节/秒", t.RelayRate)
 	}
 	return nil
 }
@@ -150,6 +159,10 @@ func render(in renderInput) (string, error) {
 		cfg["punchy"] = map[string]any{"punch": false, "respond": false}
 		// 离开的端点按空闲超时回收，网关也不再给出它过时的候选地址（GW-02）。在线的端点每 30 秒问一次网关，不会被回收。
 		cfg["tunnels"] = map[string]any{"drop_inactive": true, "inactivity_timeout": t.IdleTimeout.String()}
+		// 中继按节点限速（GW-02；third_party/nebula/qiao_relaylimit.go）。不转发时不需要。
+		if in.relay {
+			cfg["qiao"] = map[string]any{"relay_rate_bytes": t.RelayRate}
+		}
 		fw["inbound"], fw["outbound"] = []any{}, []any{}
 	} else {
 		if !in.gwVIP.IsValid() || in.gwUnderlay == "" {

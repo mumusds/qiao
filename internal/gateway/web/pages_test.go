@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/recovery"
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // fakeNet 是页面测试用的组网状态。草稿的“先到先得”规则照 gwsync 的写；
@@ -34,9 +36,15 @@ type fakeNet struct {
 	rejects []gwsync.AuditReject
 	revoked []gwsync.Device
 	rec     recovery.State
+	health  store.Health
+	fresh   gwsync.Freshness
 }
 
 func (f *fakeNet) Recovery() recovery.State { return f.rec }
+func (f *fakeNet) Storage() store.Health    { return f.health }
+func (f *fakeNet) Freshness(context.Context) (gwsync.Freshness, error) {
+	return f.fresh, nil
+}
 
 func (f *fakeNet) RevokedDevices() []gwsync.Device { return f.revoked }
 
@@ -496,6 +504,39 @@ func TestRecoveryNotice(t *testing.T) {
 	s.net.rec.Active = false
 	if _, page, _ = op.get("/overview"); strings.Contains(page, "恢复模式") {
 		t.Error("解除后仍显示恢复模式")
+	}
+}
+
+// 网关健康（GW-06；T12）：存储故障、签名器停推与证明到期、中继限速受影响的设备，各在总览上一条横幅，正常时没有。
+func TestOverviewHealth(t *testing.T) {
+	s := newSite(t)
+	op := s.user("op@x.test", auth.RoleOperator)
+	now := s.srv.now()
+	s.net.devs = []gwsync.Device{{DeviceID: "dev-a", Name: "开发笔记本", IP: "10.77.0.2"}}
+	s.net.fresh = gwsync.Freshness{IssuedAt: now.Add(-time.Minute).Unix(), ExpiresAt: now.Add(4 * time.Minute).Unix()}
+	_, page, _ := op.get("/overview")
+	for _, no := range []string{"网关存储故障", "状态签名器已", "状态证明已于", "中继限速"} {
+		if strings.Contains(page, no) {
+			t.Errorf("正常时不应出现 %q", no)
+		}
+	}
+	s.net.health = store.Health{Err: "database or disk is full", Since: now.Add(-time.Minute)}
+	s.net.fresh.IssuedAt = now.Add(-5 * time.Minute).Unix() // 寿命 9 分钟，已过一半
+	s.srv.cfg.RelayLimited = func() []RelayHit {
+		return []RelayHit{{IP: netip.MustParseAddr("10.77.0.2"), Drops: 42, Last: now.Unix()}, {IP: netip.MustParseAddr("10.77.0.9"), Drops: 1, Last: now.Unix()}}
+	}
+	_, page, _ = op.get("/overview")
+	want(t, page, "网关存储故障", "网关的库写不进", "全部设备将于", "腾出网关状态目录所在磁盘的空间",
+		"状态签名器已 5 分钟没有推来新状态", "qiao-admin signer",
+		"中继限速：2 台设备", "开发笔记本", "10.77.0.2", "丢弃 42 个包", "10.77.0.9", "relay_rate_mbit")
+	if strings.Contains(page, "database or disk is full") {
+		t.Error("总览不应把底层错误原文给网页")
+	}
+	s.net.fresh.ExpiresAt = now.Add(-time.Second).Unix()
+	_, page, _ = op.get("/overview")
+	want(t, page, "状态证明已于", "全部设备的业务访问已暂停")
+	if strings.Contains(page, "状态签名器已 ") || strings.Contains(page, "全部设备将于") {
+		t.Error("证明已到期时不应再写“将于”")
 	}
 }
 

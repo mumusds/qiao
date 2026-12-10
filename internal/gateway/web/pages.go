@@ -68,6 +68,20 @@ type overviewData struct {
 	GatewaySoon, GatewayBad bool
 	// Restored 是网关从备份恢复的时刻；非 0 表示仍在恢复模式（T10、ADR 0020）。
 	Restored int64
+	// 网关健康（GW-06）。StorageSince 非 0 表示库写不进；ProofUntil 是网关存着的最新状态证明的截止，
+	// 签名器超过证明寿命的一半没推来新状态时 SignerLate，证明已过期时 ProofGone（全部设备已停止业务）。
+	StorageSince          int64
+	ProofUntil            int64
+	SignerAgo             string
+	SignerLate, ProofGone bool
+	Relay                 []relayRow
+}
+
+// relayRow 是总览上“中继限速”一行：被丢过包的节点。
+type relayRow struct {
+	Name, IP string
+	Drops    uint64
+	Last     int64
 }
 
 func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +103,18 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if rec := s.cfg.Net.Recovery(); rec.Active {
 		d.Restored = rec.RestoredAt
+	}
+	if h := s.cfg.Net.Storage(); h.Err != "" {
+		d.StorageSince = h.Since.Unix()
+	}
+	if f, err := s.cfg.Net.Freshness(ctx); err != nil {
+		s.cfg.Log.Error("读取状态证明失败", "error", err)
+	} else if f.ExpiresAt > 0 {
+		now := s.now().Unix()
+		d.ProofUntil = f.ExpiresAt
+		d.ProofGone = now >= f.ExpiresAt
+		d.SignerLate = !d.ProofGone && now-f.IssuedAt > (f.ExpiresAt-f.IssuedAt)/2
+		d.SignerAgo = control.DurationText(time.Duration(now-f.IssuedAt) * time.Second)
 	}
 	warn := s.cfg.CertWarnBefore
 	d.WarnText, d.WarnFlag = control.DurationText(warn), flagDur(warn)
@@ -116,6 +142,16 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 			d.Failed++
 		default:
 			d.Waiting++
+		}
+	}
+	if s.cfg.RelayLimited != nil {
+		names := map[string]string{}
+		for _, x := range devs {
+			names[x.IP] = x.Name
+		}
+		for _, h := range s.cfg.RelayLimited() {
+			ip := h.IP.String()
+			d.Relay = append(d.Relay, relayRow{Name: names[ip], IP: ip, Drops: h.Drops, Last: h.Last})
 		}
 	}
 	pv, err := s.cfg.Net.Policy(ctx)

@@ -62,8 +62,10 @@ type Peer struct {
 	Retry  int    `json:"retry,omitempty"`
 }
 
-// Status.Control、Status.Relay、Status.Signer 的取值。
+// Status.Control、Status.Relay、Status.Signer、Status.Storage 的取值。
 const (
+	StorageGateway   = "gateway"
+	StorageLocal     = "local"
 	ControlOnline    = "online"
 	ControlOffline   = "offline"
 	RelayAvailable   = "available"
@@ -142,9 +144,12 @@ type Status struct {
 	Signer        string `json:"signer"`
 	// NoDataPath：控制通路正常，但到网关隧道（UDP）不通，与任何对端也没有直连——没有可用数据路径（NET-01）。
 	// 首版不能只靠 HTTPS 组网；本地撤回照常可用。
-	NoDataPath bool  `json:"no_data_path,omitempty"`
-	Outbound   []Row `json:"outbound"`
-	Inbound    []Row `json:"inbound"`
+	NoDataPath bool `json:"no_data_path,omitempty"`
+	// Storage：gateway 网关的库写不进（同步时网关回 storage_unavailable），取不到新证明，已建连接按截止运行；
+	// local 本机库写不进（磁盘已满或读写出错）。空 = 正常。有存储故障时 Signer 为 unknown（不把它说成签名器停机）。
+	Storage  string `json:"storage,omitempty"`
+	Outbound []Row  `json:"outbound"`
+	Inbound  []Row  `json:"inbound"`
 	// 待办数：入口待本机处理的、出口仍在等对端的。
 	PendingIn  int `json:"pending_in"`
 	PendingOut int `json:"pending_out"`
@@ -239,7 +244,8 @@ func AsError(err error) *Error {
 	case errors.Is(err, grants.ErrBadRequest), errors.Is(err, grants.ErrDuration), errors.Is(err, grants.ErrNoPeer), errors.Is(err, grants.ErrNoRule):
 		return &Error{CodeBadRequest, err.Error()}
 	case errors.Is(err, grants.ErrState), errors.Is(err, grants.ErrStale), errors.Is(err, grants.ErrMismatch),
-		errors.Is(err, grants.ErrDuplicate), errors.Is(err, grants.ErrTooManyPending): // 状态不允许：已有有效授权、待处理已到上限（UX-03）
+		errors.Is(err, grants.ErrDuplicate), errors.Is(err, grants.ErrTooManyPending), // 状态不允许：已有有效授权、待处理已到上限（UX-03）
+		errors.Is(err, grants.ErrAuditFull): // 审计队列已满（AUD-04）：等日志传到网关后再试
 		return &Error{CodeConflict, err.Error()}
 	}
 	return &Error{CodeFailed, err.Error()}

@@ -34,6 +34,35 @@ func SignerLateText(st *Status, now time.Time) string {
 	return text
 }
 
+// 存储故障（T12）。
+const (
+	StorageGatewayText = "网关存储故障：网关的库写不进，取不到新的状态证明"
+	StorageGatewayFix  = "由网关管理员腾出网关状态目录所在磁盘的空间或修复磁盘；恢复后自动补取"
+	StorageLocalText   = "本机库写不进（磁盘已满或读写出错）：新的申请与批准暂停"
+	StorageLocalFix    = "腾出本机状态目录所在磁盘的空间；恢复可写后自动继续。本机的拒绝与阻断照常生效"
+)
+
+// AuditText 给出审计队列最要紧的一种情况与处置（AUD-04、规格 L322 的三种：本地已无法记账、中央积压、队列即将满），
+// 都正常时为空。
+func AuditText(st *Status) (text, fix string) {
+	a := st.Audit
+	switch {
+	case a.Full:
+		return "本地已无法记账：审计队列已满，新的申请与批准暂停；已生效的授权、拒绝与撤回照常",
+			"恢复与网关的同步后自动上传并腾出队列；也可调大 qiaod 的 --audit-max-bytes"
+	case a.Backlog:
+		text = fmt.Sprintf("中央积压：%d 批审计日志没有传到网关", a.Unsent)
+		if a.Oldest > 0 {
+			text += "（最早 " + time.Unix(a.Oldest, 0).Local().Format("01-02 15:04") + "）"
+		}
+		return text, "网关恢复接收后自动补传；请网关管理员检查网关存储"
+	case a.Warn && a.MaxBytes > 0:
+		return fmt.Sprintf("审计队列即将满：已用 %d%%，%d 批没有传到网关", a.Bytes*100/a.MaxBytes, a.Unsent),
+			"恢复与网关的同步后自动上传；满了以后新的申请与批准会暂停"
+	}
+	return "", ""
+}
+
 // RetryText 给出对端不可达时的重试状态，例如“每 8 秒自动重试”。
 func RetryText(p Peer) string {
 	if p.Retry <= 0 {

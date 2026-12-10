@@ -36,6 +36,7 @@ type DB struct {
 	sql           *sql.DB
 	path          string
 	SQLiteVersion string
+	health        health
 }
 
 // Open 打开或创建数据库，校验 SQLite 版本与持久化模式，并应用迁移。
@@ -139,7 +140,12 @@ func (db *DB) migrate(ctx context.Context, ms []Migration) error {
 }
 
 // Update 在一个写事务里执行 fn。fn 返回错误则回滚；Update 返回 nil 表示事务已提交并落盘。
-func (db *DB) Update(ctx context.Context, fn func(*sql.Tx) error) error {
+// 存储故障归为 ErrStorage，并记进 Health。
+func (db *DB) Update(ctx context.Context, fn func(*sql.Tx) error) (err error) {
+	defer func() {
+		err = classify(err)
+		db.health.note(err)
+	}()
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -151,14 +157,14 @@ func (db *DB) Update(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// View 在只读事务里执行 fn。
+// View 在只读事务里执行 fn。读不出的存储故障同样归为 ErrStorage（不改变 Health，它只看写入）。
 func (db *DB) View(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := db.sql.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return classify(err)
 	}
 	defer tx.Rollback()
-	return fn(tx)
+	return classify(fn(tx))
 }
 
 // Backup 把一致的快照写到 dst（不得已存在），权限 0600，并做完整性检查（GW-05）。

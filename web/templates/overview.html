@@ -3,6 +3,10 @@
 <h1>总览</h1>
 <p class="sub">{{.Site}} 的当前状态。数字旁的标签说明它来自谁。</p>
 {{if .Restored}}<div class="note bad"><b>网关处于恢复模式（{{ts .Restored}} 从备份恢复）。</b>设备之间暂不互相发现，入网、签发、续证、改名与发布暂停；状态签名器推来恢复之后签发的状态即自动解除。恢复码与独立恢复凭据已作废，请重新生成。</div>{{end}}
+{{if .StorageSince}}<div class="note bad"><b>网关存储故障（自 {{ts .StorageSince}}）：网关的库写不进。</b>设备取不到新的状态证明，已建连接按证明截止运行{{if and .ProofUntil (not .ProofGone)}}，全部设备将于 {{ts .ProofUntil}} 停止业务{{end}}。腾出网关状态目录所在磁盘的空间或修复磁盘后自动恢复。</div>{{end}}
+{{if .ProofGone}}<div class="note bad"><b>状态证明已于 {{ts .ProofUntil}} 到期：全部设备的业务访问已暂停。</b>检查状态签名器（<code>qiao-admin signer</code>）是否在运行；推来新证明后自动恢复。</div>
+{{else if .SignerLate}}<div class="note warn"><b>状态签名器已 {{.SignerAgo}}没有推来新状态：全部设备将于 {{ts .ProofUntil}} 停止业务。</b>检查状态签名器（<code>qiao-admin signer</code>）是否在运行。</div>{{end}}
+{{if .Relay}}<div class="note warn"><b>中继限速：{{len .Relay}} 台设备经网关中继的流量超过每节点上限，超出部分被丢弃。</b>{{range $i, $r := .Relay}}{{if $i}}；{{end}}{{if $r.Name}}{{$r.Name}} {{end}}<span class="mute">{{$r.IP}}</span> 丢弃 {{$r.Drops}} 个包（最近 {{ts $r.Last}}）{{end}}。上限在网关配置的 <code>relay_rate_mbit</code>；能直连的设备对不受影响。</div>{{end}}
 {{if not .Mail.Healthy}}<div class="note bad">邮件投递故障：{{.MailClass}}。新的登录可能收不到验证码；已建立的组网连接不受影响。</div>{{end}}
 {{if .CertDue}}<div class="note warn"><b>有 {{.CertDue}} 台设备的证书在 {{.WarnText}}内到期。</b>在签发端运行 <code>qiao-admin renew --due {{.WarnFlag}}</code> 续证；身份与地址不变，连接不中断。</div>{{end}}
 {{if .GatewayBad}}<div class="note bad"><b>网关的隧道证书无效或已过期。</b>设备之间经网关的发现与中继不可用。在签发端运行 <code>qiao-admin gateway-cert</code> 重新签发，换上后重启 qiao-gateway。</div>

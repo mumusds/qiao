@@ -285,12 +285,32 @@ func (b *Book) AuditReconcile(ctx context.Context, heads []control.AuditHead, be
 	return
 }
 
-// AuditPrune 删除确认已超过 keep 的批次。未确认的批次不删。
+// AuditPrune 删除确认已超过 keep 的批次；用量到了提醒线时再从最旧的已确认批次删起。未确认的批次不删。
 func (b *Book) AuditPrune(ctx context.Context, keep time.Duration) error {
 	cut := b.now().Add(-keep).Unix()
+	b.mu.Lock()
+	max := b.auditMax
+	b.mu.Unlock()
 	return b.db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DELETE FROM audit_batches WHERE acked <> 0 AND acked <= ?`, cut)
-		return err
+		if _, err := tx.Exec(`DELETE FROM audit_batches WHERE acked <> 0 AND acked <= ?`, cut); err != nil {
+			return err
+		}
+		// 用量到了提醒线：网关已确认的批次中央已有，从最旧的起先删，让出的位置留给还没传上去的日志（AUD-04）。
+		// 未确认的批次与事件一条不删。
+		for max > 0 {
+			used, err := auditUsage(tx)
+			if err != nil || used*100 < max*AuditWarnPercent {
+				return err
+			}
+			r, err := tx.Exec(`DELETE FROM audit_batches WHERE batch_seq = (SELECT MIN(batch_seq) FROM audit_batches WHERE acked <> 0)`)
+			if err != nil {
+				return err
+			}
+			if n, _ := r.RowsAffected(); n == 0 {
+				return nil
+			}
+		}
+		return nil
 	})
 }
 
@@ -302,6 +322,8 @@ type AuditStatus struct {
 	Oldest   int64 `json:"oldest"`    // 最早一份未确认批次的封批时刻；没有则为 0
 	Warn     bool  `json:"warn"`      // 用量达到提醒线
 	Full     bool  `json:"full"`      // 已满：新建申请与批准被拒绝
+	// Backlog：中央积压——控制面在线，但连续几轮上传都没被网关收下（规格 L322）。由 qiaod 填写。
+	Backlog bool `json:"backlog,omitempty"`
 }
 
 func (b *Book) AuditStatus(ctx context.Context) (st AuditStatus, err error) {

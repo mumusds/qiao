@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/mumusds/qiao/internal/freshness"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // 网关对状态签名器整组对象的接收与转发、设备的策略应用确认、策略三态（POL-05、POL-07、GW-03）。
@@ -682,5 +684,75 @@ func TestGatewayAbsorbsRevocation(t *testing.T) {
 	}
 	if w.syn.Allowed(a.ip, c.ip) {
 		t.Error("刷新后丙又能被发现")
+	}
+}
+
+// T12：网关的库写不进时，设备调用回 503 storage_unavailable，不说成凭据无效（401 device_auth）；
+// 签名器推送同样回 503。恢复可写后照常。
+func TestHTTPStorageUnavailable(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
+	w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
+	sg := w.signer()
+	b1 := w.issue(sg)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mux := w.enr.Mux(log)
+	w.syn.Register(mux, log, w.enr.CheckAdmin)
+	do := func(path string, v any) (int, control.APIError) {
+		t.Helper()
+		body, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)))
+		var ae control.APIError
+		_ = json.Unmarshal(rec.Body.Bytes(), &ae)
+		return rec.Code, ae
+	}
+	readOnly := func(on bool) {
+		t.Helper()
+		q := `pragma query_only = 0`
+		if on {
+			q = `pragma query_only = 1`
+		}
+		if err := w.db.View(ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, q); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readOnly(true)
+	if code, ae := do(control.PathSync, control.SyncRequest{Auth: w.auth(a, nil)}); code != http.StatusServiceUnavailable || ae.Code != control.CodeStorage {
+		t.Errorf("库写不进时同步：%d %s，预期 503 %s", code, ae.Code, control.CodeStorage)
+	}
+	if code, ae := do(control.PathState, b1); code != http.StatusServiceUnavailable || ae.Code != control.CodeStorage {
+		t.Errorf("库写不进时签名器推送：%d %s", code, ae.Code)
+	}
+	if h := w.syn.Storage(); h.Err == "" {
+		t.Error("库写不进时 Storage() 应报告故障")
+	}
+	// 伪造的凭据照样是 401：存储故障不让拒绝变宽松，也不让它变成别的错误。
+	stranger := &device{id: a.id}
+	var err error
+	if stranger.auth, err = keystore.Generate(core.PurposeDeviceAuth); err != nil {
+		t.Fatal(err)
+	}
+	if code, ae := do(control.PathSync, control.SyncRequest{Auth: w.auth(stranger, nil)}); code == http.StatusOK || ae.Code == "" {
+		t.Errorf("库写不进时伪造凭据：%d %s", code, ae.Code)
+	}
+	readOnly(false)
+	if code, ae := do(control.PathSync, control.SyncRequest{Auth: w.auth(a, nil)}); code != http.StatusOK {
+		t.Errorf("恢复可写后同步：%d %s", code, ae.Code)
+	}
+	if h := w.syn.Storage(); h.Err == "" {
+		t.Errorf("刚恢复可写（不满 %v）Storage() 就清除了", store.HealthSettle) // 清除的时机由 store 的测试核对
+	}
+	if f, err := w.syn.Freshness(ctx); err != nil || f.ExpiresAt != 0 {
+		t.Errorf("网关还没收到过证明时 Freshness：%+v %v", f, err)
+	}
+	if code, _ := do(control.PathState, b1); code != http.StatusOK {
+		t.Fatalf("恢复可写后签名器推送：%d", code)
+	}
+	if f, err := w.syn.Freshness(ctx); err != nil || f.IssuedAt != w.now.Unix() || f.ExpiresAt <= f.IssuedAt {
+		t.Errorf("Freshness：%+v %v", f, err)
 	}
 }

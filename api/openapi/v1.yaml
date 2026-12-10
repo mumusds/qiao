@@ -551,6 +551,9 @@ components:
       type: object
       required: [error, message]
       properties:
-        error: {type: string, enum: [invite_invalid, bad_request, name_taken, pool_full, not_found, state_conflict, admin_auth, device_auth, stale_version, rate_limited, recovering, rollback, fork, internal]}
+        error:
+          type: string
+          enum: [invite_invalid, bad_request, name_taken, pool_full, not_found, state_conflict, admin_auth, device_auth, stale_version, rate_limited, recovering, rollback, fork, storage_unavailable, internal]
+          description: "storage_unavailable（HTTP 503）：网关的库写不进或读不出（磁盘已满、只读、读写出错；T12）。设备与管理端不要把它当成凭据问题；恢复后原样重试"
         message: {type: string}
         suggestion: {type: string, description: name_taken 时给出的可用名称}

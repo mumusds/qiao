@@ -401,11 +401,15 @@ const (
 	CodeDeviceAuth    = "device_auth"
 	CodeStale         = "stale_version"
 	CodeInternal      = "internal"
-	CodeRateLimited   = "rate_limited" // 来源地址请求过于频繁（HTTP 429）
-	CodeRecovering    = "recovering"   // 网关处于恢复模式（HTTP 409，ADR 0020）
-	CodeRollback      = "rollback"     // 推送的状态低于网关已见过的（HTTP 409）
-	CodeFork          = "fork"         // 推送的状态与网关已有的同一版本内容不同（HTTP 409）
+	CodeRateLimited   = "rate_limited"        // 来源地址请求过于频繁（HTTP 429）
+	CodeRecovering    = "recovering"          // 网关处于恢复模式（HTTP 409，ADR 0020）
+	CodeRollback      = "rollback"            // 推送的状态低于网关已见过的（HTTP 409）
+	CodeFork          = "fork"                // 推送的状态与网关已有的同一版本内容不同（HTTP 409）
+	CodeStorage       = "storage_unavailable" // 网关的库写不进或读不出（磁盘已满、只读、读写出错；HTTP 503）
 )
+
+// StorageText 是网关存储故障时回给调用方的说明。
+const StorageText = "网关存储故障：库写不进或读不出（磁盘已满、只读或读写出错）。已建连接按状态证明的截止运行；腾出空间或修复磁盘后自动恢复"
 
 // ErrPin 表示对端出示的 TLS 公钥不是引导文件里登记的那一把。
 var ErrPin = errors.New("control: 网关 TLS 公钥与引导信息中的指纹不符")

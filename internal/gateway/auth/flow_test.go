@@ -324,6 +324,44 @@ func TestSendQuota(t *testing.T) {
 }
 
 // WEB-01：注销、空闲、最长寿命、停用、改角色。
+// 库写不进时（T12）：仍有效的会话只读核对后照常可用，但不顺延空闲期；过了空闲期照样拒绝。
+func TestSessionStorageReadOnly(t *testing.T) {
+	e := newEnv(t, nil)
+	e.account("a@x.test", RoleAdmin)
+	r := e.login("a@x.test", "b")
+	start := e.clock()
+	readOnly := func(on bool) {
+		t.Helper()
+		q := `pragma query_only = 0`
+		if on {
+			q = `pragma query_only = 1`
+		}
+		if err := e.db.View(bg, func(tx *sql.Tx) error { _, err := tx.Exec(q); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.advance(29 * time.Minute)
+	readOnly(true)
+	se, err := e.s.Session(bg, r.Token)
+	if err != nil {
+		t.Fatalf("库写不进时仍有效的会话: %v", err)
+	}
+	if e.db.Health().Err == "" {
+		t.Fatal("没有造出存储故障：顺延空闲期的写入成功了")
+	}
+	if want := start.Add(DefaultOptions().SessionIdle); !se.IdleUntil.Equal(want) {
+		t.Errorf("库写不进时空闲期被顺延：%v，预期仍是 %v", se.IdleUntil, want)
+	}
+	e.advance(2 * time.Minute)
+	if _, err := e.s.Session(bg, r.Token); !errors.Is(err, ErrNoSession) {
+		t.Errorf("库写不进时过了空闲期: %v", err)
+	}
+	readOnly(false)
+	if _, err := e.s.Session(bg, r.Token); !errors.Is(err, ErrNoSession) {
+		t.Errorf("恢复后过期会话: %v", err)
+	}
+}
+
 func TestSessionLifetime(t *testing.T) {
 	e := newEnv(t, nil)
 	a := e.account("a@x.test", RoleAdmin)
