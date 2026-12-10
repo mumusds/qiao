@@ -88,7 +88,7 @@ A→B 的业务流每轮一对端口：TCP 长连接（`flow.py`）与 UDP 序�
 - `internal/grants`：`TestRefuseHeldUntilWritten`、`TestRefuseHeldMemoryOnlyAndClearedByApprove`、`TestRefuseRevisionCheck`、`TestCancelHeldUntilWritten`、`TestNoticeDelivered`、`TestWallHigh`（写失败用 SQLite 触发器模拟“磁盘已满”）。
 - `internal/tunnel`：`TestGateDeadlineAndControlPort`；`TestSetRulesOrderAndBlock` 增加截止与续期。
 - `cmd/qiaod`：`TestClockWatch`（往回拨、往前跳、休眠不算跳变）。
-- `third_party/nebula`：`TestQiaoRelaysNotRewrittenWhenUnchanged`（竞争检测下运行）。`make upstream-check` 通过；`make upstream-test` 除 `udp` 包两项需要 IPv6 的测试外全部通过（与 M0-D 记录相同）。
+- `third_party/nebula`：`TestQiaoRelaysNotRewrittenWhenUnchanged`（竞争检测下运行；2026-12-10 注：该测试已随上游回移在 846bf63 删去，现为 `TestQiaoStartRelaysConcurrentRebuild`）。`make upstream-check` 通过；`make upstream-test` 除 `udp` 包两项需要 IPv6 的测试外全部通过（与 M0-D 记录相同）。
 - 托盘：`test_halt`（“全部暂停”的托盘状态、底栏、事件行、通知等级，锁屏时不带原因）。
 
 ## 3. 已从源码核实
@@ -669,6 +669,8 @@ M1-B 的 `paths_lab.sh` 第 3、6 步原来在恢复直连后只发约 30 秒业
 ## 6. 归并与全卡结论
 
 全卡（M2-B 第一～五批，加上以前各卡的证据）的用例结论。“netns”指开发容器里的实验网；真机项一律待内网验收。
+
+（2026-12-10 注：下表的“部分通过”不在 dev/08 的四种结论之内，T07 在本卡另有两种说法。各用例的现行结论见[用例总账](../用例总账.md)，模拟环境与真机分两栏登记。）
 
 | 用例 | 结论 | 依据 |
 |---|---|---|

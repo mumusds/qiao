@@ -140,7 +140,7 @@ func render(in renderInput) (string, error) {
 			"drop_multicast":       true,
 			"mtu":                  in.mtu,
 		},
-		"logging": map[string]any{"level": "warning", "format": "text"},
+		"logging": map[string]any{"level": upstreamLogLevel, "format": "text"},
 		"handshakes": map[string]any{
 			"try_interval": t.HandshakeInterval.String(),
 			"retries":      t.HandshakeRetries,

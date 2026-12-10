@@ -1,0 +1,79 @@
+{
+  "ok": false,
+  "phase": "enrolled",
+  "network_id": "net-9afa1d5847f1cf9c",
+  "name": "node-a",
+  "virtual_ip": "10.77.0.2",
+  "overlay": "10.77.0.0/24",
+  "default_route_v4": "无",
+  "default_route_v6": "无",
+  "checks": [
+    {
+      "id": "enrollment",
+      "status": "pass",
+      "detail": "已注册为 node-a（10.77.0.2），设备绑定与证书验证通过"
+    },
+    {
+      "id": "certificate",
+      "status": "pass",
+      "detail": "隧道证书有效至 2027-01-09 11:58（还剩 719 小时 58 分钟），绑定第 1 版"
+    },
+    {
+      "id": "key-permissions",
+      "status": "pass",
+      "detail": "状态目录与 3 个秘密文件仅属主可访问"
+    },
+    {
+      "id": "overlay-conflict",
+      "status": "pass",
+      "detail": "组网网段 10.77.0.0/24 与本机已有网络没有重叠"
+    },
+    {
+      "id": "gateway",
+      "status": "pass",
+      "detail": "网关控制通路可达，TLS 公钥与登记值一致；TLS 1.3 · X25519MLKEM768（混合后量子，ADR 0023）"
+    },
+    {
+      "id": "tun",
+      "status": "pass",
+      "detail": "隧道接口 qiao0 已启用，地址 10.77.0.2/24，MTU 1300"
+    },
+    {
+      "id": "guard",
+      "status": "pass",
+      "detail": "出站保护已装入内核：组网地址的流量不走隧道就丢弃"
+    },
+    {
+      "id": "routes",
+      "status": "pass",
+      "detail": "只有 10.77.0.0/24 经隧道；默认路由 IPv4 走 无、IPv6 走 无，未被改动"
+    },
+    {
+      "id": "data-path",
+      "status": "fail",
+      "detail": "没有可用数据路径：10.77.0.3（直连没有建立；网关没有开启中继） 直连不通，网关没有开启中继。有规则的对端 1 个：直连 0，经自有网关中继 0，无可用路径 1",
+      "fix": "确认对端在线；直连不通的设备之间需要中继：在网关配置里开启 relay"
+    },
+    {
+      "id": "data-path",
+      "status": "fail",
+      "detail": "没有可用数据路径：10.77.0.3（直连没有建立；网关没有开启中继） 直连不通，到网关隧道的会话也不通，无法中继。有规则的对端 1 个：直连 0，经自有网关中继 0，无可用路径 1",
+      "fix": "检查本机到网关隧道端口（UDP）的网络；网关的控制服务可达不代表数据路径可用"
+    },
+    {
+      "id": "state-proof",
+      "status": "pass",
+      "detail": "中央状态证明有效，还剩 13m58s（提交序号 2）；到期前由同步自动续取"
+    },
+    {
+      "id": "audit",
+      "status": "pass",
+      "detail": "本机库可写；审计日志都已传到网关"
+    },
+    {
+      "id": "exposure",
+      "status": "pass",
+      "detail": "没有监听在所有接口上的服务"
+    }
+  ]
+}

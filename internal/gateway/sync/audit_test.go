@@ -187,3 +187,27 @@ func TestAuditGrantsViewAndRetention(t *testing.T) {
 		t.Fatal("旧批次不应被重新收下")
 	}
 }
+
+// AUD-04：没有任何设备再上传时，网关的定时清理照样删掉过了保留期的事件。
+func TestPruneAuditWithoutUpload(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
+	w.upload(a, w.batch(a, "qa", 1, 1, nil, nil, ev(core.AuditRequestSent, "out", "req1", b.id)))
+	w.now = w.now.Add(29 * 24 * time.Hour)
+	if err := w.syn.PruneAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if evs, _ := w.syn.AuditEvents(ctx, "", 100); len(evs) != 1 {
+		t.Fatalf("保留期内被删了：剩 %d 条", len(evs))
+	}
+	w.now = w.now.Add(2 * 24 * time.Hour)
+	if err := w.syn.PruneAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if evs, _ := w.syn.AuditEvents(ctx, "", 100); len(evs) != 0 {
+		t.Fatalf("过了保留期仍剩 %d 条", len(evs))
+	}
+	if gaps, _ := w.syn.AuditGaps(ctx); len(gaps) != 0 {
+		t.Fatalf("清理不应算缺口 %+v", gaps)
+	}
+}

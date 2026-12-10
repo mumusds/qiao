@@ -278,7 +278,6 @@ d1="$(in_ns "$A" "$BIN/qiaoctl" peers --dir "$W/a" --json | jget drop_out_dst)"
 toc="$(in_ns "$A" nft -j list counter inet m1b_block to_c | python3 -c 'import json,sys;print([o["counter"]["packets"] for o in json.load(sys.stdin)["nftables"] if "counter" in o][0])')"
 in_ns "$A" nft delete table inet m1b_block
 [ "$d1" -gt "$d0" ] && [ "$toc" = 0 ] && ok "A 发往无规则地址的包在闸门被丢弃（计数 $d0→$d1）；A 物理口上发往 C 底层地址的包为 $toc 个" || bad "G1：闸门计数 $d0→$d1，发往 C 的包 $toc"
-grep -q "vpnAddrs=\[\(10.77.0.200\|${VIP[c]}\)\]" "$W/a.qiaod.log" && bad "qiaod 对未获准地址发起过握手" || ok "qiaod 日志里没有对这些地址的握手记录"
 
 say "== 8 网关不向无规则的成员透露候选地址（G2、GW-02）"
 # 自 M1-D 起成员目录默认开启：C 能看到其他成员的名称、组网地址与指纹（ADR 0008），
@@ -321,6 +320,9 @@ for n in a b c; do in_ns "$(lab_ns $n)" "$BIN/qiaoctl" peers --dir "$W/$n" --jso
 grep -q "PRIVATE KEY" "$W"/*.log "$W"/*/status-dump.json 2>/dev/null && leak=1
 [ "$leak" = 0 ] && ok "进程参数、服务日志、状态文件里没有解锁秘密与私钥" || bad "发现秘密外泄"
 grep -q "$AIP\|$BIP\|$CIP" "$W"/*/status-dump.json && bad "本机接口的状态里出现了对端真实地址" || ok "本机接口的状态不含任何对端的真实地址"
+# 上游的 Info 级日志逐条记对端的真实地址、漫游与隧道关闭；qiaod 与网关只收警告及以上（D1、D2、PRIV-01）。
+up="$(cat "$W"/*.log | grep -cE 'msg="?(Handshake message (sent|received)|Tunnel status|Host roamed|Close tunnel received)' || true)"
+[ "${up:-0}" = 0 ] && ok "服务日志里没有上游 Info 级的握手、漫游与隧道关闭记录（本次建过多条隧道）" || bad "服务日志里有 $up 行上游 Info 级记录"
 
 say ""
 if [ "$FAILS" = 0 ]; then say "结果：全部通过"; else say "结果：$FAILS 项未通过"; exit 1; fi

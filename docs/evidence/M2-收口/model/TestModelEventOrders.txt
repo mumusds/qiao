@@ -1,0 +1,6 @@
+# go test ./internal/grants/ -run TestModelEventOrders -count=1 -v（go1.27.4，4 核）
+=== RUN   TestModelEventOrders
+    model_test.go:87: 252 种顺序、1764 个事件后的状态全部符合；其中 144 个是“B 已撤回、A 仍显示已允许”（UX-04 最近确认）
+--- PASS: TestModelEventOrders (7.51s)
+PASS
+ok  	github.com/mumusds/qiao/internal/grants	7.521s

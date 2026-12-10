@@ -255,6 +255,10 @@ func auditReceived(ctx context.Context, tx *sql.Tx, deviceID string) ([]control.
 	return out, rows.Err()
 }
 
+// PruneAudit 按保留期清理中央审计。上传时顺带清理一次；网关另外定时调用，
+// 全网一段时间没有新的授权事件、没有设备上传时，旧事件也不会留过保留期（AUD-04、audit.keep）。
+func (s *Service) PruneAudit(ctx context.Context) error { return s.auditPrune(ctx) }
+
 // auditPrune 删除超过保留期的批次与事件，并记下每条队列删到了哪一批。
 func (s *Service) auditPrune(ctx context.Context) error {
 	keep := time.Duration(s.auditKeep.Load())

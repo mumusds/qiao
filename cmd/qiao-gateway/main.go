@@ -38,6 +38,9 @@ import (
 
 const program = "qiao-gateway"
 
+// auditPruneEvery 是中央审计定时清理的间隔。保留期本身是配置项 audit.keep（dev/10）；这里只决定过期后最晚多久删掉。
+const auditPruneEvery = time.Hour
+
 const usage = `用法：qiao-gateway <命令> [选项]
 
   serve    运行网关控制服务
@@ -226,11 +229,13 @@ func serve(dir, unlockFile string) error {
 		}
 	}
 	// 新设备签发后要进入视图；定期刷新即可，发布策略时另有即时刷新。
-	// 同一循环里看库的写入健康（store.Health），存储故障与恢复各写一行日志（GW-06）。
+	// 同一循环里看库的写入健康（store.Health），存储故障与恢复各写一行日志（GW-06）；
+	// 每小时按保留期清理一次中央审计，不等设备上传（AUD-04）。
 	go func() {
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		sick := ""
+		var pruned time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -238,6 +243,13 @@ func serve(dir, unlockFile string) error {
 			case <-t.C:
 				if err := syn.Refresh(ctx); err != nil && ctx.Err() == nil {
 					log.Warn("刷新成员视图失败", "error", err)
+				}
+				if time.Since(pruned) >= auditPruneEvery {
+					if err := syn.PruneAudit(ctx); err != nil && ctx.Err() == nil {
+						log.Warn("清理中央审计失败", "error", err)
+					} else {
+						pruned = time.Now()
+					}
 				}
 				if h := db.Health(); h.Err != sick {
 					if h.Err != "" {

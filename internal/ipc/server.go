@@ -85,8 +85,8 @@ func (l *limitListener) Accept() (net.Conn, error) {
 	}
 }
 
-// Serve 在 ln 上提供服务，直到 ctx 结束。
-func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+// routes 是本机接口的路由表。调用者凭据由 Serve 放进请求上下文；没有凭据的请求一律拒绝。
+func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.guard(RoleRead, "status", s.status))
 	mux.HandleFunc("GET /v1/events", s.guard(RoleRead, "events", s.events))
@@ -96,8 +96,13 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	mux.HandleFunc("GET /v1/audit", s.guard(RoleRead, "audit", s.audit))
 	// 导出会把还没封批的事件封批并用本机日志密钥签名：改动本机库，所以要操作权限。
 	mux.HandleFunc("POST /v1/audit/export", s.guard(RoleOperate, "audit.export", s.auditExport))
+	return mux
+}
+
+// Serve 在 ln 上提供服务，直到 ctx 结束。
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

@@ -46,7 +46,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 type dev struct {
-	t    *testing.T
+	t    testing.TB
 	id   string
 	ip   string
 	key  *keystore.Key
@@ -57,7 +57,7 @@ type dev struct {
 }
 
 type lab struct {
-	t       *testing.T
+	t       testing.TB
 	clk     *fakeClock
 	a, b, c *dev
 }
@@ -73,7 +73,7 @@ func defaultRules() []core.Rule {
 	}
 }
 
-func newLab(t *testing.T) *lab {
+func newLab(t testing.TB) *lab {
 	t.Helper()
 	l := &lab{t: t, clk: &fakeClock{t: time.Unix(1_800_000_000, 0)}}
 	dir := t.TempDir()
@@ -293,7 +293,7 @@ func (l *lab) establish(src, dst *dev, proto string, port uint16, reqSecs, grant
 	return id, rc
 }
 
-func sign(t *testing.T, k *keystore.Key, p core.Payload) []byte {
+func sign(t testing.TB, k *keystore.Key, p core.Payload) []byte {
 	t.Helper()
 	raw, err := core.Sign(k, p)
 	if err != nil {
@@ -325,7 +325,7 @@ func (l *lab) rcObj(src, dst *dev, row *Row) core.Receipt {
 	return rc
 }
 
-func wantErr(t *testing.T, err, target error, what string) {
+func wantErr(t testing.TB, err, target error, what string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("%s：预期失败，实际成功", what)
@@ -335,7 +335,7 @@ func wantErr(t *testing.T, err, target error, what string) {
 	}
 }
 
-func noErr(t *testing.T, err error) {
+func noErr(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
@@ -616,6 +616,26 @@ func TestReplayOldReceiptAfterWithdraw(t *testing.T) {
 	}
 	if len(a.evalOut()) != 0 {
 		t.Fatal("重放旧回执恢复了权限")
+	}
+}
+
+// 撤回只作用于被撤回的那一行：同一对设备反方向的独立许可照常按自己的范围放行（T28）。
+func TestWithdrawLeavesReverseGrant(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	ab, _ := l.establish(a, b, "tcp", 22, h8, h8)
+	ba, _ := l.establish(b, a, "tcp", 22, h8, h8)
+
+	noErr(t, b.book.Refuse(bg, b.w, ab, 0))
+	l.deliver(b, a)
+	if has(b.evalIn(), ab) || has(a.evalOut(), ab) {
+		t.Fatal("撤回后 A→B 仍放行")
+	}
+	if !has(b.evalOut(), ba) || !has(a.evalIn(), ba) {
+		t.Fatalf("撤回 A→B 连累了反方向的 B→A：B 出口 %+v，A 入口 %+v", b.evalOut(), a.evalIn())
+	}
+	if r := a.in(ba); r.State != StApproved {
+		t.Fatalf("A 的入口行 %+v", r)
 	}
 }
 

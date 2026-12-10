@@ -215,7 +215,7 @@ sleep 6
 [ -n "$(problem c2)" ] && ok "没轮换的 C2（第 1 世代）拿不到新证明：$(problem c2)" || bad "C2 仍有有效证明"
 [ -z "$(peerof b "device_id=${DEV[c2]}" device_id)" ] && [ -z "$(peerof a2 "device_id=${DEV[c2]}" device_id)" ] && ok "第 2 世代的 B、A2 都看不到 C2" || bad "第 2 世代里看得到 C2"
 [ "$(rc in_ns "$C" python3 "$LIB/tcp.py" send "${VIP[b]}" 22 probe 2)" != 0 ] && ok "C2 连不到 B" || bad "C2 连到了 B"
-note "C2 与网关的隧道握手一直超时（日志里 $(grep -c "Handshake timed out" "$W/c2.qiaod.log" || true) 次）：第 2 世代网关的证书出自新根证书"
+note "C2 与网关的隧道建不起来：第 2 世代网关的证书出自新根证书（上游的握手超时是 Info 级，不进服务日志；见下面的 doctor）"
 ctl c2 doctor >"$OUT/rotate-old-device-doctor.txt" 2>&1 || true
 note "C2 的 qiaoctl doctor（全文见 rotate-old-device-doctor.txt）：$(grep -m2 -E "网关|证明" "$OUT/rotate-old-device-doctor.txt" | tr '\n' ' ' | trunc 200)"
 newinvite x

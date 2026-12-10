@@ -48,7 +48,7 @@ type Config struct {
 	Relay bool
 
 	Tuning Tuning
-	Logger *slog.Logger
+	Logger *slog.Logger // 只给上游用，只收警告及以上（upstreamLogLevel）
 
 	testCipher string // 仅包内测试可设，用来证明套件不一致时握手失败（X02）
 }
@@ -73,6 +73,7 @@ func Start(cfg Config) (*Tunnel, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	cfg.Logger = upstreamLogger(cfg.Logger)
 	if cfg.Key == nil || !cfg.Self.Is4() || !cfg.Overlay.Contains(cfg.Self) {
 		return nil, errors.New("tunnel: 缺少隧道密钥，或本机地址不在组网网段内")
 	}
