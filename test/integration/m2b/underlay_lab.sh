@@ -248,7 +248,7 @@ dq_on "$A" 25ms; dq_on "$B" 25ms -s "$AIP"
 r1="$(in_ns "$A" python3 "$LIB/udpprobe.py" rtt "$BIP" 9999 30)"
 awk -v a="$(echo "$r1" | awk '{print $2}')" 'BEGIN{exit !(a >= 50 && a <= 56)}' \
   && ok "A 收的、B 收的来自 A 的各推迟 25 毫秒：用户态 RTT（min avg p95 max 丢）$r1 毫秒" || bad "推迟后的 RTT：$r1"
-note "ping 看不到收包一侧的推迟（用网卡收包时的时间戳）：$(in_ns "$A" ping -c 5 -i 0.2 -q "$BIP" | tail -1)"
+note "ping 只算进对端收包一侧的推迟，本机收包一侧的推迟在网卡打时间戳之后、算不进去，所以只有一半：$(in_ns "$A" ping -c 5 -i 0.2 -q "$BIP" | tail -1)"
 r="$(bulk a "$BIP" 7399 10)"
 awk -v d="$(mbit "$r")" 'BEGIN{exit !(d >= 200)}' && ok "推迟后单条 TCP（A→B 底层，10 秒）$(mbit "$r") Mbit/s，远高于本批要测的中继限值 100" || bad "推迟后单条 TCP：$r"
 ip netns exec "$B" python3 "$LIB/udpprobe.py" sink "$BIP" 9998 3 >"$W/useq.out" & SK=$!; sleep 0.3
@@ -350,7 +350,7 @@ echo "$cf" | grep -q "qc0" && echo "$cf" | grep -q "$CPFX" && ok "$(( $(ms) - t0
 tsilent 7202 3 && ok "冲突范围内的 C：A→C 长连接停止交付" || bad "冲突时 A→C 仍在交付"
 tflowing 7201 3 && grew "$W/ssh-main.log" 1.5 && ok "冲突范围外的 B：A→B 的长连接与 SSH 照常" || bad "冲突时 A→B 也停了"
 ctl a peers >"$OUT/underlay-peers-a-conflict.txt" 2>&1 || true
-grep -q "组网网段  冲突：.*qc0" "$OUT/underlay-peers-a-conflict.txt" && grep -q "让管理员为组网换一个网段" "$OUT/underlay-peers-a-conflict.txt" \
+grep -q "组网网段冲突：.*qc0" "$OUT/underlay-peers-a-conflict.txt" && grep -q "让管理员为组网换一个网段" "$OUT/underlay-peers-a-conflict.txt" \
   && ok "qiaoctl peers 写明冲突的接口、前缀与改法（underlay-peers-a-conflict.txt）" || bad "peers 没写明冲突"
 r="$(rc ctl a doctor --json)"; python3 -c 'import json,sys
 c={x["id"]:x for x in json.load(open(sys.argv[1]))["checks"]}["overlay-conflict"]; print(c["status"]); sys.exit(c["status"]!="fail")' "$W/last.out" >/dev/null \
@@ -361,12 +361,13 @@ t="$(tray a 'model.tray_state(status)[0] + " | " + str([r for r in model.footer(
 case "$t" in limited\ \|*冲突*) ok "托盘：连接受限，底栏“组网网段 冲突：冲突范围内的对端暂停组网通信”";; *) bad "托盘：$t";; esac
 sleep 2; d1="$(gdrop)"; u1="$(awk '{print $2}' "$W/us-7502.log" 2>/dev/null || echo 0)"
 [ "$d1" -gt "$d0" ] && [ "$u1" = "$u0" ] && ok "发往 C 的明文被出站保护挡住（计数 $d0 → $d1），C 没收到带标记的 UDP" || bad "出站保护计数 $d0 → $d1，C 收到 $u0 → $u1"
+kill -TERM "$S2" 2>/dev/null || true; wait "$S2" 2>/dev/null || true   # 接口删掉后抓包会出错，先让它收尾写出结果
 t0=$(ms); in_ns "$A" ip link del qc0
 for _ in $(seq 50); do [ -z "$(sfield a conflict)" ] && break; sleep 0.1; done
 [ -z "$(sfield a conflict)" ] && tflowing 7202 10 && ok "删掉接口后 $(( $(ms) - t0 ))ms 自动恢复：冲突消失，A→C 长连接重新交付" || bad "删掉接口后没恢复（conflict=$(sfield a conflict)）"
-wait "$S1" "$S2" 2>/dev/null || true
-h1="$(jget marker_hits <"$OUT/underlay-sniff-a-eth0.json")"; h2="$(jget marker_hits <"$OUT/underlay-sniff-a-qc0.json")"
-[ "$h1" = 0 ] && [ "$h2" = 0 ] && ok "冲突前后 25 秒，A 的物理口与冲突接口上都没有明文标记（underlay-sniff-a-*.json）" || bad "抓到明文：eth0 $h1，qc0 $h2"
+wait "$S1" 2>/dev/null || true
+h1="$(jget marker_hits <"$OUT/underlay-sniff-a-eth0.json" 2>/dev/null || echo 缺)"; h2="$(jget marker_hits <"$OUT/underlay-sniff-a-qc0.json" 2>/dev/null || echo 缺)"
+[ "$h1" = 0 ] && [ "$h2" = 0 ] && ok "A 的物理口（冲突前后 25 秒）与冲突接口（冲突期间）上都没有明文标记（underlay-sniff-a-*.json）" || bad "抓到明文：eth0 $h1，qc0 $h2"
 
 say "== 6 NAT：A 搬到两层 NAT 后（r1 → r2），B 搬到一层 NAT 后（r3）"
 topo_routers
