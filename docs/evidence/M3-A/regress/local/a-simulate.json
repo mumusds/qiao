@@ -1,0 +1,1 @@
+{"allowed":false,"reason":"没有对应的申请记录（先由来源端 qiaoctl request）","judged_at":1797000740,"policy_version":4,"proof_sequence":2,"proof_valid_until":1797001626,"unknown":["对端此刻是否在线、能否连通（本机只有观察，见 qiaoctl peers）","对端本机的授权表：对端可能已经撤回，通知还没送到本机","对端的状态证明与设备证书此刻是否有效","对端的服务是否在运行（见 qiaoctl check）"]}

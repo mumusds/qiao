@@ -1,0 +1,142 @@
+[
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "X25519MLKEM768"
+    ],
+    "key_shares": [
+     "X25519MLKEM768"
+    ],
+    "offered_versions": [
+     "TLS 1.3"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "X25519MLKEM768"
+  ],
+  "key_shares": [
+   "X25519MLKEM768"
+  ],
+  "client": "192.0.2.10:38550",
+  "server": "192.0.2.1:8443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "X25519MLKEM768"
+    ],
+    "key_shares": [
+     "X25519MLKEM768"
+    ],
+    "offered_versions": [
+     "TLS 1.3"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "X25519MLKEM768"
+  ],
+  "key_shares": [
+   "X25519MLKEM768"
+  ],
+  "client": "192.0.2.10:38556",
+  "server": "192.0.2.1:8443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "X25519MLKEM768"
+    ],
+    "key_shares": [
+     "X25519MLKEM768"
+    ],
+    "offered_versions": [
+     "TLS 1.3"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "X25519MLKEM768"
+  ],
+  "key_shares": [
+   "X25519MLKEM768"
+  ],
+  "client": "192.0.2.10:38570",
+  "server": "192.0.2.1:8443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "X25519MLKEM768"
+    ],
+    "key_shares": [
+     "X25519MLKEM768"
+    ],
+    "offered_versions": [
+     "TLS 1.3"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "X25519MLKEM768"
+  ],
+  "key_shares": [
+   "X25519MLKEM768"
+  ],
+  "client": "192.0.2.10:38572",
+  "server": "192.0.2.1:8443"
+ }
+]

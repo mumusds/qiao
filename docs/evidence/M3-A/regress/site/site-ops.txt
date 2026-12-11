@@ -1,0 +1,18 @@
+14:52:30  console            -         account.add            ok      admin@corp.test（管理员） 安装器
+14:52:31  console            -         account.add            ok      op@corp.test（受限操作者） 网关主机控制台
+14:52:31  console            -         account.add            ok      ro@corp.test（只读审计员） 网关主机控制台
+14:52:31  qiao-admin         -         policy.publish         ok      策略版本 4 签名器的一组状态对象已通过验证并发布
+14:52:32  admin@corp.test    admin     login                  ok       邮件验证码
+14:52:33  op@corp.test       operator  login                  ok       邮件验证码
+14:52:34  ro@corp.test       auditor   login                  ok       邮件验证码
+14:52:38  op@corp.test       operator  policy.draft           ok      草稿 1 基于版本 4，2 条规则；待 qiao-admin 签署
+14:52:38  admin@corp.test    admin     policy.draft           failed   没有保存：打开页面之后，别人先提交了草稿 1
+14:52:38  admin@corp.test    admin     policy.draft           ok      草稿 2 基于版本 4，2 条规则；待 qiao-admin 签署
+14:52:38  ro@corp.test       auditor   access.denied          denied  POST /policy/drafts 角色无此权限
+14:52:38  ro@corp.test       auditor   access.denied          denied  POST /policy/drafts/1/withdraw 角色无此权限
+14:52:38  ro@corp.test       auditor   access.denied          denied  GET /accounts 角色无此权限
+14:52:38  op@corp.test       operator  access.denied          denied  GET /accounts 角色无此权限
+14:52:40  qiao-admin         -         policy.draft.signed    ok      草稿 1 发布为版本 5
+14:52:41  qiao-admin         -         policy.publish         ok      策略版本 5 签名器的一组状态对象已通过验证并发布
+14:52:42  qiao-admin         -         policy.draft.rejected  ok      草稿 2 基线已变，请重提
+14:53:06  admin@corp.test    admin     login                  ok       邮件验证码

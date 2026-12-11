@@ -1,0 +1,41 @@
+  程序：候选包 v1.0.0-rc.3（b8988041db51），发布根 SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad
+== 0 搭建：建网、网关与后台网站、收信桩、A、B、签名器；A→B 的 SSH 长会话；管理员登录后台
+  通过  网关配置：smtp.timeout = 3s，web.code_ttl = 1m（重启后生效）
+  通过  管理员已登录后台
+  通过  A→B 的 SSH 长会话在往返
+== 1 退信
+  通过  服务器永久拒收（550）：分类为退信，不留在队列里重试
+  通过  之后一封正常投递成功，状态恢复正常
+== 2 慢投递，但在时限内
+  通过  服务器 1 秒后才应答（时限 3 秒）：送达，用时 1181 毫秒
+  通过  用这封里的验证码登录成功
+== 3 超过时限：排队重试，恢复后补发
+  通过  服务器 5 秒后才应答（时限 3 秒）：按连不上处理，留在队列里重试（pending=1）
+  通过  验证码页提示邮件故障，可以稍后重新发送或联系管理员（截取见 mail-code-page.html）
+  通过  此时已登录的后台照常可用
+  通过  服务器恢复后，队列里的验证码补发到（恢复后 2997 毫秒；申请后共 11758 毫秒）
+  通过  补发的验证码仍在有效期内，登录成功
+  通过  投递恢复正常后，状态恢复正常，验证码页不再提示故障
+== 4 SMTP 不可达超过验证码有效期，再恢复
+  通过  G 到 S:2525 不通：验证码在队列里等待重试
+  通过  过了验证码有效期（1 分钟）：队列里那封已清掉，状态记为“排队超过有效期，未投递”
+  通过  恢复连通后：过期的那封没有补发
+  通过  重新申请的验证码送达（495 毫秒）
+  通过  用新的验证码登录成功
+== 5 组网与后台不受影响
+  通过  SSH 长会话仍在
+  通过  故障期间 SSH 会话往返 513 次，最长间隔 217 毫秒
+  通过  管理员的后台会话全程可用
+== 6 G 主动发起的连接
+  通过  G 主动发起的 TCP 连接只有 S:2525（mail-egress.txt）
+  记录  G 主动发起的 UDP：无（网关上的隧道只应答端点发来的包）
+== 7 秘密
+  通过  网关日志、配置与本实验证据里没有 SMTP 口令、解锁秘密、验证码
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 25475 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 25758 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 25669 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 25718 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 25800 Killed                  ip netns exec "$B" /usr/sbin/sshd -D -e -p 22 -o "ListenAddress=${VIP[b]}" -h "$W/ssh/host" -o "AuthorizedKeysFile=$W/ssh/authorized_keys" -o PidFile=none -o UsePAM=no -o StrictModes=no -o PasswordAuthentication=no -o ClientAliveInterval=1 2>> "$W/sshd.log"
+test/integration/lib/lab.sh: line 39: 26206 Killed                  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" > "$W/sink.out" 2>&1

@@ -1,0 +1,9 @@
+发行：v0.9.0（序号 3，提交 5106415989bfadf823a7e4b6eff2124a504b3a7d）
+签名：发布根第 1 版的发布密钥，1 把里至少 1 把
+清单到期：2027-12-11T16:15:27Z；最低安全版本：v0.9.0
+发布根指纹（本机保存）：
+  SHA256:94fecd60fd3d1970207437fd7eb8eafd3ac756013d271593a5c0b4edda4bc979
+注意：这是回退（v1.0.0-rc.1 → v0.9.0），由发布者签的序号更高的清单授权，版本不低于最低安全版本 v0.9.0。
+自检通过：qiaod v0.9.0
+已升级：qiao-client v1.0.0-rc.1 → v0.9.0；旧版本留在 /opt/qiao/qiao-client/releases，状态快照在 /var/lib/qiao/installed/snapshots/qiao-client-v1.0.0-rc.1-1797005817908327943
+服务 qiaod.service 从停止到健康检查通过用了 2.2s

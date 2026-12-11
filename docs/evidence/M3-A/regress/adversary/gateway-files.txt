@@ -1,0 +1,11 @@
+bootstrap.json 644
+control-tls.crt 644
+control-tls.key 600（含 PEM 私钥）
+gateway-tunnel.pub 644
+gateway.db 600
+gateway.db-shm 600
+gateway.db-wal 600
+gateway.json 644
+trust.json 644
+tunnel.crt 644
+tunnel.key 600

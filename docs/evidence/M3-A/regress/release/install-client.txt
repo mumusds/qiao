@@ -1,0 +1,9 @@
+发行：v1.0.0-rc.1（序号 1，提交 b8988041db5101c63baa44eb0edc0c4b6d7bf0f7）
+签名：发布根第 1 版的发布密钥，1 把里至少 1 把
+清单到期：2027-12-11T16:12:35Z；最低安全版本：v1.0.0-rc.1
+发布根指纹（与独立途径得到的相符）：
+  SHA256:ae6701d0636e1611c33e08e9300f7f5010d4b445357b82f4faf87320ffa06829
+已装：qiao-client v1.0.0-rc.1 → /opt/qiao/qiao-client/releases/v1.0.0-rc.1
+程序：qiao-install、qiaoctl、qiaod（在 /usr/local/bin）
+服务单元：qiao-guard.service、qiaod.service（在 /etc/systemd/system）
+→ 接下来：systemctl daemon-reload，然后 qiao-install client（入网），再 systemctl enable --now qiao-guard.service qiaod.service（qiao-guard 在开机时、网络上线之前装入出站保护）。已在运行的服务要重启才用上新程序。

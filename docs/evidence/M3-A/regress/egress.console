@@ -1,0 +1,59 @@
+  程序：候选包 v1.0.0-rc.3（b8988041db51），发布根 SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad
+== 0 构建与签名
+  记录  dist1：v1.0.0-rc.1，提交 b20a6064b8b8
+  记录  dist2：v1.0.0-rc.2，提交 b20a6064b8b8
+  通过  发布者签出两份清单：序号 1 v1.0.0-rc.1、序号 2 v1.0.0-rc.2
+== 1 外网桩与对照
+  通过  五台主机的默认路由与 DNS 都指向外网桩 192.0.2.254；代理环境变量也指向它
+  通过  对照：A 解析域名（192.0.2.254 udp/53）、访问 203.0.113.9 tcp/80，A 的记录与外网桩都记下了（记录有效）
+== 2 安装
+  通过  五台主机在各自的命名空间里从序号 1 的清单装上 v1.0.0-rc.1
+  通过  A 用包里的 qiao-install 装上托盘（/usr/bin/python3.12）
+== 3 冷启动
+  通过  网关经桩按单元文件启动；网站配置后试发了一封邮件
+== 4 注册
+  通过  A：qiao-install client --operator 建组并把桌面账户 qiaolab-desk 加进操作组
+  通过  A、B、C 入网，qiaod 经桩启动并拿到状态证明
+== 5 正常运行
+  通过  A→B tcp/22 已授权
+  通过  A→B 的 SSH 长会话在输出
+  通过  A 往 C 的组网地址发包（没有授权）：连不上
+  通过  A 运行 qiaoctl doctor：核对网关可达
+  通过  60 秒里 A 的物理接口上没有发往 C（192.0.2.30）的包：只向已获准对端的候选地址探测（阻断项 13）
+== 6 网站加载与登录
+  通过  无头浏览器打开登录页：/login 200 requests=2 foreign=0 scripts=0
+  通过  邮件验证码登录（网关经 SMTP 发出验证码）
+  通过  开启动态码（配对二维码是内联图片）
+  通过  邮件验证码 + 动态码登录
+  通过  无头浏览器打开 7 个管理页面：都是 200，请求全在本站，页面没有脚本（web-requests.txt）
+== 7 托盘通知
+  通过  B 向 A 申请 tcp/7000，A 上桌面账户的托盘发出通知：有待处理的组网事件
+  记录  托盘（进程 21533 python3.12）：常驻内存 152.9 MiB；B 发出申请到通知送达 453ms（含申请经隧道送到 A、qiaod 推给托盘、托盘发通知）
+== 8 中继与切回
+  通过  切断 A↔B 底层直连：A 自动经网关中继（9767ms），没有改任何配置
+  通过  中继路径上新建 SSH 照常
+  通过  恢复直连：自动切回直连（28561ms）
+== 9 崩溃
+  通过  A 的 qiaod 被 SIGKILL：隧道接口没了，组网段的包按默认路由会走物理接口
+  通过  出站保护仍在，丢弃了 12 个发往组网段的包（qiaod 不在期间）
+  通过  qiaod 经桩重启，拿到证明
+  通过  网关被 SIGKILL 后经桩重启，A 照常同步
+== 10 升级
+  通过  五台主机升级到 v1.0.0-rc.2（先网关、签发端，后端点），A、B 照常拿到证明
+== 11 退网与卸载
+  通过  C 在线退网：管理员撤销、C 收到签名的撤销状态后清理，退出码 0
+  通过  C 卸载程序
+== 12 判定
+  通过  11 段记录（含对照）：每一处外连都对应已说明的功能，外网桩没有收到任何包（egress-report.txt）
+  记录  本容器的内核没有 IPv6：IPv6 出站未执行，归真机
+== 13 网站静态资源与选路选项
+  通过  网站模板与静态文件里没有站外地址（内联 SVG 的命名空间 www.w3.org/2000/svg 是标识，不会请求）
+  记录  命令行里与中继有关的说明： 	直连失效后这么久之内不探测直连、留在中继上（NET-01 回切冷却） (default 30s); peers 显示对端（名称、组网地址、指纹）与当前数据路径（直连 / 经自有网关中继 / 无可用路径）;
+  通过  源码、网站与托盘都没有“强制中继”的选项（T32：同一份配置下自动选路）
+== 14 秘密
+  通过  证据里没有解锁秘密、SMTP 口令、动态码种子与会话
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 19419 Killed                  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" > "$W/sink.out" 2>&1
+test/integration/lib/lab.sh: line 39: 20084 Killed                  ip netns exec "$B" /usr/sbin/sshd -D -e -p 22 -o "ListenAddress=${VIP[b]}" -h "$W/ssh/host" -o "AuthorizedKeysFile=$W/ssh/authorized_keys" -o PidFile=none -o UsePAM=no -o StrictModes=no -o PasswordAuthentication=no 2>> "$W/sshd.log"
+test/integration/lib/lab.sh: line 39: 20091 Killed                  ( "${SSH[@]}" 'while date +%s%3N; do sleep 0.2; done' 2> /dev/null > "$W/ssh.stream" )

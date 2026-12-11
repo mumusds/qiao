@@ -1,0 +1,5 @@
+已导出到 /var/tmp/qiao-regress/restore/tmp.ihy43MvuoB/ev-a.json
+  状态序号  3（签发于 2026-12-11 15:06:58）
+  版本      策略 5　成员 5　撤销 2
+  设备绑定  1 份
+文件只含签名对象，不含密钥。交给签发端：qiao-admin reconcile --evidence 文件

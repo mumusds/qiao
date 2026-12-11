@@ -1,0 +1,2 @@
+已卸载 qiao-client v1.0.0-rc.2：删除了 /opt/qiao/qiao-client、/usr/local/bin/qiao-install、/usr/local/bin/qiaoctl、/usr/local/bin/qiaod、/etc/systemd/system/qiao-guard.service、/etc/systemd/system/qiaod.service
+本机信任（发布根与高水位）保留在 /var/lib/qiao/installed：以后重装不会接受更旧的发行

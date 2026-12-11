@@ -1,0 +1,22 @@
+time=2026-12-11T15:44:25.520Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=100
+time=2026-12-11T15:44:26.774Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=8
+time=2026-12-11T15:45:06.774Z level=WARN msg=中继限速：丢弃超出每节点上限的中继流量 ip=10.77.0.2 packets=925
+time=2026-12-11T15:45:16.775Z level=WARN msg=中继限速：丢弃超出每节点上限的中继流量 ip=10.77.0.3 packets=964
+time=2026-12-11T15:46:05.996Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:06.123Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:06.124Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:06.124Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:06.324Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:06.776Z level=ERROR msg=网关存储故障：库写不进，设备取不到新的状态证明；腾出空间或修复磁盘后自动恢复 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:07.309Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:08.955Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:09.097Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:09.181Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:09.187Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:09.422Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:46:10.335Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-11T15:47:11.776Z level=INFO msg=网关存储已恢复
+time=2026-12-11T15:49:42.251Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=8
+time=2026-12-11T15:49:57.290Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=8
+time=2026-12-11T15:52:11.726Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=100
+time=2026-12-11T15:52:21.726Z level=WARN msg=中继限速：丢弃超出每节点上限的中继流量 ip=10.77.0.2 packets=468

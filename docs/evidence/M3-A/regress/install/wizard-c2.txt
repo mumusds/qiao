@@ -1,0 +1,22 @@
+qiao 端点安装向导。直接回车接受方括号里的默认值；每答一项都保存在 /var/tmp/qiao-regress/install/tmp.OdeB340ND2/cw/install-progress.json（不含秘密），中断后再运行从断点继续。
+
+上次的向导没有走完（已回答 8 项）。
+从断点继续？选 n 从头开始 [Y/n]：
+引导信息：已保存（网络 net-8f6801efc22d1417，组网网段 10.77.0.0/24，网关 https://192.0.2.1:8443）
+入网申请：已提交（编号 enr-f3d891a8540e39cecfa616fc），这次去领取身份。
+解锁秘密文件：/var/tmp/qiao-regress/install/tmp.OdeB340ND2/cw.unlock（上次的回答）
+操作界面：cli（上次的回答）
+加进操作组的账户：不设（上次的回答）
+
+即将执行，等价于：
+  qiao-install client --dir /var/tmp/qiao-regress/install/tmp.OdeB340ND2/cw --ui cli --unlock-file /var/tmp/qiao-regress/install/tmp.OdeB340ND2/cw.unlock
+对本机的影响：
+  - 状态目录 /var/tmp/qiao-regress/install/tmp.OdeB340ND2/cw（0700）：本机密钥（用解锁秘密加密）、引导信息、身份与授权库；已有的密钥与身份不变
+  - qiaod 运行时新增隧道接口 qiao0 与一条 10.77.0.0/24 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变
+确认执行？输入 yes 执行，其他回答退出：yes
+
+本机已入网（已注册待激活）。
+  名称：向导机
+  组网地址：10.77.0.4
+  设备编号：dev-3399a94c7fc413d8224d5bbe
+对本机的影响：qiaod 运行时新增隧道接口 qiao0 与一条 10.77.0.0/24 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变。

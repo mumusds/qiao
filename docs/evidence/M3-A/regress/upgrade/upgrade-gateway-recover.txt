@@ -1,0 +1,12 @@
+发现上次没有完成的升级（v0.9.0 → v1.0.0-rc.1，2026-12-11T16:15:39Z 开始，进行到 switched）
+新版本没有在正常运行，先回到 v0.9.0……
+升级前的版本 v0.9.0 在当前状态上没通过健康检查（健康检查 20s 内没有通过：qiao-gateway.service 没有在运行），可能是新版本改过的状态它用不了：用快照换回状态目录再试……
+已回到 v0.9.0，状态目录已从快照 /var/lib/qiao/installed/snapshots/qiao-gateway-v0.9.0-1797005739752023416 恢复：快照之后本机的变化（2026-12-11T16:15:39Z 开始升级以来）已丢失，请核对本机的授权与拒绝。
+发行：v1.0.0-rc.1（序号 2，提交 b8988041db5101c63baa44eb0edc0c4b6d7bf0f7）
+签名：发布根第 1 版的发布密钥，1 把里至少 1 把
+清单到期：2027-12-11T16:15:27Z；最低安全版本：v0.9.0
+发布根指纹（本机保存）：
+  SHA256:94fecd60fd3d1970207437fd7eb8eafd3ac756013d271593a5c0b4edda4bc979
+自检通过：qiao-gateway v1.0.0-rc.1
+已升级：qiao-gateway v0.9.0 → v1.0.0-rc.1；旧版本留在 /opt/qiao/qiao-gateway/releases，状态快照在 /var/lib/qiao/installed/snapshots/qiao-gateway-v0.9.0-1797005767977886768
+服务 qiao-gateway.service 从停止到健康检查通过用了 2.7s

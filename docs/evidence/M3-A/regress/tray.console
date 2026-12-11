@@ -1,0 +1,53 @@
+  程序：候选包 v1.0.0-rc.3（b8988041db51），发布根 SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad
+== 0 搭建：建网、网关、三台设备、状态签名器
+== 1 安装器选择操作界面（qiao-install --ui）
+  通过  --ui 的值不合法：拒绝（退出码 2），不做任何事
+  通过  --mode tray 而解释器不可用：报错，不留下半套文件
+  通过  --mode auto 而没有 GTK 4：跳过托盘并说明原因，只用 qiaoctl（无头机）
+  通过  有 GTK 4（/usr/bin/python3.12）：托盘装入暂存根
+  通过  装了启动器、用户服务单元（对图形会话启用）与应用菜单项；安装时没有图形会话也不影响以后的会话
+  通过  不安装测试代码；装下的文件别人不可写
+== 2 托盘与 qiaoctl 读的是同一份状态（OPS-03、CL-03）
+  通过  B 的托盘：图标为“有待处理”，入口一行“待本机处理”，唯一的操作是“查看并处理”
+  通过  与 qiaoctl in 显示的阶段文字相同（同一接口、同一字段）
+  通过  A 的托盘：出口一行注明在等对端；底部状态各带来源
+  通过  托盘文字里没有“离线”
+== 3 锁屏时的气泡不含细节（T21、OPS-04）
+  通过  解锁时：气泡写明谁申请访问哪个端口，点击进入详情
+  通过  锁屏时：只有“有待处理的组网事件”，没有对方名称、地址、端口与申请编号
+  通过  两种气泡都不提供放行操作
+== 4 卡片上的身份与真实身份一致（UX-02）
+  通过  卡片：来源是 A 的完整身份指纹与组网地址，目的是本机；范围 SSH · tcp/22；可选时长不超过中央上限 8 小时
+== 5 权限由 qiaod 判定，托盘绕不过去（CL-03、T24）
+  通过  业务账户启动托盘：被拒（退出码 5），看不到任何申请
+  通过  只读账户：能看，界面标明只读
+  通过  只读账户经托盘的接口批准、拒绝：qiaod 返回无权限，状态不变
+  通过  超过中央上限的时长：界面不给选，也不会发出
+== 6 批准的就是卡片上那一份（T22）
+  通过  拿旧修订的卡片批准：qiaod 拒绝（申请已变化），没有放行
+  通过  A 把申请改成 tcp/9000：卡片显示新的范围与新的修订
+  通过  操作组账户按当前卡片批准 1 小时：A 收到回执，显示已允许
+  通过  数据面随即放行：A 连上 B 的 tcp/9000
+  通过  批准后：B 的图标回到“已连接”，这一行来源是“本机已生效”；A 的同一行来源是“对端签名”
+== 7 立即阻断与服务未运行
+  通过  操作组账户经托盘的接口立即阻断
+  通过  阻断后 A 立刻连不上
+  通过  A 的绿勾随之消失
+  通过  B 的 qiaod 停止：托盘显示未连接并说明此时不放行任何访问，不显示旧数据
+== 8 终端排版（只在终端上启用）
+  通过  在终端上：两栏带表头、对齐、上色
+  通过  在终端上：卡片带边线，双方指纹整行显示不截断
+  通过  经管道输出：没有颜色，格式与以前相同（脚本可继续解析）
+  通过  设置 NO_COLOR 时终端上也不上色
+== 9 界面冒烟（虚拟显示）
+  通过  在虚拟显示里建出管理窗、批准卡片、申请窗口并截图；经会话总线读回托盘图标与菜单（示例数据，截图在 tray/）
+  记录  虚拟显示不等于真实桌面：托盘宿主、气泡、锁屏判断、随会话启动待内网真机验证
+== 10 泄漏检查
+  通过  托盘输出、终端输出与日志里没有私钥或解锁秘密
+  通过  托盘输出不含任何对端的真实地址
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 11982 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 12270 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 12162 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 12381 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" 9000

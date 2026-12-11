@@ -1,0 +1,70 @@
+  程序：候选包 v1.0.0-rc.3（b8988041db51），发布根 SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad
+== 0 搭建：建网、网关、设备（A、B 证书 6 分钟，C 2 分钟）、状态签名器、网站
+  设备：A=10.77.0.2 B=10.77.0.3 C=10.77.0.4
+== 1 续证前：各处提示证书将到期
+  通过  A 的本机状态：证书将到期（剩余不足 7 分钟）
+  通过  qiaoctl doctor 提示将到期并给出续证命令
+  通过  网站设备页在 A、B 的证书到期一列标“即将到期”
+  通过  网站总览页出横幅并给出续证命令（qiao-admin renew --due 7m）
+  通过  qiao-admin devices 列出证书到期时间
+  通过  A→B 的 SSH 长会话在持续输出
+  通过  B→A 的 TCP 长连接在持续往返
+== 2 批量续证
+  通过  qiao-admin renew --due 先列出将续的设备，A、B 续证成功
+  通过  已过期的 C 被拒：admin: 设备证书已过期，不能续证；过期的身份须重新入网（T24）
+== 3 换证
+  通过  A、B 领到新证书并换上（续证后 3 秒内）
+  通过  对端看到新的证书指纹（B 看 A：3d6ab40c8bbddd07…，A 看 B：9a28055167db4314…）
+  通过  身份指纹不变（A SHA256:1f66-e07e…）
+  通过  设备编号与组网地址不变
+  通过  A 的到期提示消失（新证书 30 分钟，阈值 7 分钟）
+  通过  qiao-admin devices --history 记下续证前的一版
+  通过  网站设备页：A、B 不再标“即将到期”；证书已过期的 C 网关不再列出
+  通过  网站总览页的续证横幅消失
+  通过  网站操作记录有两条续证，操作者为签发端（qiao-admin）
+== 4 连接不中断
+  通过  B→A 的 TCP 长连接从未重连（单次往返超时 0.5 秒；已往返 1234 次）
+  通过  SSH 长会话一直在线，输出最长间隔 113 毫秒（保活每秒一次，3 次无应答即断）
+  记录  等对端的重叠窗口（--cert-overlap 40s）结束，之后只认新证书
+  通过  重叠窗口结束后 SSH 长会话照常输出（会话用的是新证书）
+  通过  重叠窗口结束后 TCP 长连接照常往返，仍是同一条连接
+  通过  新建 SSH 连接成功
+== 4a 旧证书冒用 A（OPS-04 身份不符提醒）
+  通过  续证与重叠窗口全程，B 没有记身份不符事件
+  通过  S 上的节点出示 A 续证前的证书连 B：B 拆除会话，记一条身份不符事件（10.77.0.2 出示的隧道证书不是登记的那张（可能已被替换或撤销），会话已拆除，不放行）
+  通过  事件里没有冒用者的底层地址与证书指纹
+  通过  再试 6 次：同一设备、同一原因仍是一条
+  通过  qiaoctl events 显示“身份不符”（renew-events-b.txt）
+  通过  冒用者停下后 A 以登记的新证书连着，9 秒后事件标记为已恢复（--alert-after 10s 内不再出现不符），全程仍是一条
+  通过  之后 A→B 新建 SSH 连接成功
+== 5 撤销与名称回收
+  通过  管理端撤销 C
+  通过  被撤销的设备不能续证：admin: 设备已撤销，不能续证或改名
+  通过  签名器推送撤销后，网关把 C 的登记标为 revoked
+  通过  撤销送达网关后，名字 node-c 可以给新设备用
+  通过  新设备是新的编号与地址（10.77.0.5，旧 10.77.0.4；地址不回收）
+== 6 改名
+  通过  B 的待批准卡片：来自 node-a
+  通过  不能改成别人在用的名字：qiao-admin：admin: 这个名称已被另一台活跃设备使用（dev-86b490016f19f849d2fafaf7）
+  通过  qiao-admin rename：A 改名为 研发-笔记本
+  通过  A 本机与 B 都显示新名
+  通过  待批准卡片重新展示为来自 研发-笔记本
+  通过  按旧卡片给出的 --expect 批准被拒：qiaoctl：这条申请与 --expect 给出的修订或摘要不符（当前修订 1）：请重新查看后再操作
+  通过  按新卡片重新确认后批准生效
+  通过  qiao-admin devices --history 记下旧名 node-a
+  通过  网站操作记录：设备改名 node-a → 研发-笔记本
+  通过  网站设备页显示新名
+== 7 秘密
+  通过  服务日志与输出里没有解锁秘密
+  通过  日志与输出里没有私钥
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 27898 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 27985 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 27986 Killed                  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" > "$W/sink.out" 2>&1
+test/integration/lib/lab.sh: line 39: 28029 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 28117 Killed                  ip netns exec "$B" /usr/sbin/sshd -D -e -p 22 -o "ListenAddress=${VIP[b]}" -h "$W/ssh/host" -o "AuthorizedKeysFile=$W/ssh/authorized_keys" -o PidFile=none -o UsePAM=no -o StrictModes=no -o PasswordAuthentication=no 2>> "$W/sshd.log"
+test/integration/lib/lab.sh: line 39: 28118 Killed                  ip netns exec "$A" python3 "$LIB/flow.py" serve "${VIP[a]}" 9100 "$W/flow.log"
+test/integration/lib/lab.sh: line 39: 28119 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" 9000
+test/integration/lib/lab.sh: line 39: 27938 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 28298 Killed                  ip netns exec "$B" python3 "$LIB/flow.py" pump "${VIP[a]}" 9100 0.05 "$W/pump.state"

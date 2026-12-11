@@ -1,0 +1,5 @@
+kex: algorithm: sntrup761x25519-sha512@openssh.com
+kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+Server host key: ssh-ed25519 SHA256:KRe1dIMwh4LuomaC02XzS+TUVimKCEIeyiZgGln2C/8
+Host '10.77.0.3' is known and matches the ED25519 host key.
+Authenticated to 10.77.0.3 ([10.77.0.3]:22) using "publickey".

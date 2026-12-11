@@ -1,0 +1,43 @@
+  程序：候选包 v1.0.0-rc.3（b8988041db51），发布根 SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad
+== 0 搭建：建网、网关、三台设备、状态签名器、网站；不发布策略（默认规则）
+  通过  管理员、只读审计员登录
+  通过  还没有任何授权时，授权页写明“还没有设备上报”
+== 1 申请、批准、生效
+  通过  A 申请 B 的 tcp/9000：授权页出现这一条，状态“等待批准”
+  通过  B 批准后 A→B tcp/9000 连通
+  通过  授权页状态变为“生效中”
+  通过  两端都已上报且说法一致：不显示差异说明
+  通过  期限显示“直到撤回”（默认永久）
+  通过  审计页列出两端上报的六条经过，标明“设备上报”，并写明没有连接记录
+  通过  日志完整时不显示缺口提示
+== 2 撤回
+  通过  B 撤回：授权页状态变为“已撤回”
+  通过  撤回后 A→B 不通
+== 3 网关不可达期间的事件：留在本机，恢复后补传
+  通过  网关停止期间 A 仍能向 B 申请（两端直连）
+  通过  A 的本机队列里有 1 批尚未传到网关
+  通过  网关恢复后，期间的申请出现在授权页
+  通过  补传完成后 A 的未传批数回到 0
+  通过  补传之后链完整，没有缺口提示
+== 4 网关丢了一批：页面明示
+  通过  从网关库里删掉 A 的第 1 批（共 3 批）：审计页显示“缺少日志，第 1 批没有收到”
+  通过  授权页同时提示有设备的日志不完整
+== 5 网站只读
+  通过  只读审计员能看授权页
+  通过  授权页没有任何批准、撤回入口
+  通过  页面写明网站不能批准、修改或撤回授权
+  通过  未登录访问授权页被带到登录页
+  通过  授权页与审计页不含脚本
+  通过  没有设备凭据的上传被拒（401）
+== 6 秘密与真实地址
+  通过  服务日志与页面里没有解锁秘密
+  通过  授权页与审计页不含任何设备的真实地址
+  通过  网关保存的事件只有授权元数据（协议、端口、设备编号、时间）
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 14735 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 14843 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 14844 Killed                  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" > "$W/sink.out" 2>&1
+test/integration/lib/lab.sh: line 39: 14965 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" 9000
+test/integration/lib/lab.sh: line 39: 14771 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 14807 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null

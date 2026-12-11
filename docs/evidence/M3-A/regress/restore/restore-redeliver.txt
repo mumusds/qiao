@@ -1,0 +1,2 @@
+✓ dev-fb9de6a28bfb9292fb1e324f  node-d：补登
+→ 用 qiao-gateway checkpoint-check 对照最新的独立检查点。
