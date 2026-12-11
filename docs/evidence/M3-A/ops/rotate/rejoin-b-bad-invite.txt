@@ -1,0 +1,2 @@
+旧世代的状态（身份、密钥、授权、审计记录）已移到 /tmp/tmp.WPoen8CvhJ/b/archive/gen-1-20261211T114616Z；本机将用全新的密钥按新设备入网，原有授权不继承。
+qiao-install：网关返回 invite_invalid：enroll: 邀请码无效、已使用或已过期

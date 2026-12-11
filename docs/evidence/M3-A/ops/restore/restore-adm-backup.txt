@@ -1,0 +1,6 @@
+加密备份已写入 /tmp/tmp.4SoZTfNQee/adm.bak
+  时间      2026-12-11 11:46:56
+  网络      net-a0505cdf56e5f669（第 1 代）
+  状态序号  1
+  文件      default-policy freshness.key gateway.json issuer.key policy.key trust.json admin.db
+三份角色密钥在备份里仍是封存的；恢复需要同一份秘密，请与备份分开保存。

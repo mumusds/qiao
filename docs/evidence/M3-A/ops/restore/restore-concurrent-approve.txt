@@ -1,0 +1,2 @@
+{"device_id":"dev-d6988b4261eb3ced08b4bc02","enrollment_id":"enr-bb7056205667bff42a0b3966"}
+qiao-admin：网关上没有编号为 enr-bb7056205667bff42a0b3966 的待批申请

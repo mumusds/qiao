@@ -1,0 +1,8 @@
+网络标识：net-dbbd204a0d1d1aa1（不变）
+组网网段：10.77.0.0/24（不变）
+信任世代：第 1 世代 → 第 2 世代
+新信任根文件：/tmp/tmp.WPoen8CvhJ/s2/trust.json
+新信任根指纹：SHA256:e7ed-a17f-0f6e-11de-88d3-b5ca-2313-1db1-f595-70de-d3a9-39d7-44c1-c3db-1811-ee9b
+旧目录 /tmp/tmp.WPoen8CvhJ/s 没有改动；旧的状态签名器须已停止。
+下一步：网关 qiao-install gateway --rotate，各设备 qiao-install client --rejoin，再逐台批准、发布策略、重新申请授权（docs/dev/13-信任世代轮换.md）。
+新指纹要经另一条途径（当面、电话）交给网关与每台设备的安装者核对。
