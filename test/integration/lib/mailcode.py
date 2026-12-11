@@ -7,7 +7,7 @@
   all   打印发给该地址的全部正文，每封之间隔一行“----”
   count 打印发给该地址的邮件数
 """
-import base64, email, glob, os, re, sys
+import email, glob, os, re, sys
 
 def main():
     d, to = sys.argv[1], sys.argv[2].lower()

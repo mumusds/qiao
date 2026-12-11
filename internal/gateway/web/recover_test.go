@@ -85,7 +85,7 @@ func TestAccountRecoveryPages(t *testing.T) {
 	if code, _, loc := n.post("/login/recover", "/v1/auth/recover", url.Values{"code": {codes[0]}}); code != 303 || loc != "/login/recover?e=1" {
 		t.Fatalf("换绑前的旧恢复码: %d %s", code, loc)
 	}
-	_, page, _ = u.post("/account/op/codes", "/account/op/codes/start", nil)
+	u.post("/account/op/codes", "/account/op/codes/start", nil)
 	s.advance(31 * time.Second)
 	_, page, _ = u.post("/account/op/codes", "/account/op/codes/confirm", url.Values{"code": {s.box.code(t, "a@x.test")}, "totp": {totp(newSecret, s.clock())}})
 	fresh := rcodeRE.FindAllStringSubmatch(page, -1)

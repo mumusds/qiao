@@ -287,7 +287,8 @@ func WriteLatest(dir string, f *File) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := tmp.Write(data); err == nil {
+	_, err = tmp.Write(data)
+	if err == nil {
 		err = tmp.Sync()
 	}
 	if cerr := tmp.Close(); err == nil {

@@ -41,10 +41,10 @@ func TestDirectoryAndNames(t *testing.T) {
 	resp.Names = [][]byte{
 		f.name(f.issuer, "dev-b", "推理机", 1),
 		f.name(f.issuer, "dev-c", "旧名字", 1),
-		f.name(f.issuer, "dev-c", "开发笔记本", 2),  // 版本更高的生效
-		f.name(bogusKey, "dev-b", "冒名", 9),     // 不是签发密钥签的
-		f.name(f.issuer, "dev-gone", "不在册", 1), // 不可见的设备
-		f.name(f.issuer, "dev-c", "带‮控制符", 3),  // 签了名也不显示含双向控制符的名称
+		f.name(f.issuer, "dev-c", "开发笔记本", 2),      // 版本更高的生效
+		f.name(bogusKey, "dev-b", "冒名", 9),         // 不是签发密钥签的
+		f.name(f.issuer, "dev-gone", "不在册", 1),     // 不可见的设备
+		f.name(f.issuer, "dev-c", "带\u202e控制符", 3), // 签了名也不显示含双向控制符的名称
 	}
 	resp.Presence = []control.Presence{{DeviceID: "dev-b", LastSync: f.now.Unix() - 5}, {DeviceID: "dev-c", LastSync: f.now.Unix() - 500}, {DeviceID: "dev-gone", LastSync: 1}}
 	if err := Accept(f.dir, f.en, resp, f.now); err != nil {

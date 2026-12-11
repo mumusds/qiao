@@ -1,0 +1,14 @@
+     89 UP031 Use format specifiers instead of percent format
+     17 EXE001 Shebang is present but file is not executable
+     11 SIM115 Use a context manager for opening files
+     10 C402 Unnecessary generator (rewrite as a dict comprehension)
+      8 RUF100 [*] Unused `noqa` directive (non-enabled: `E402`)
+      5 UP041 [*] Replace aliased errors with `TimeoutError`
+      2 RUF059 Unpacked variable `r` is never used
+      2 RUF012 Mutable default value for class attribute
+      2 BLE001 Do not catch blind exception: `Exception`
+      1 RUF046 Value being cast to `int` is already an integer
+      1 RUF007 Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
+      1 PLR1730 [*] Replace `if` statement with `st.max_lag_ms = max(st.max_lag_ms, d)`
+      1 I001 [*] Import block is un-sorted or un-formatted
+      1 F401 [*] `base64` imported but unused

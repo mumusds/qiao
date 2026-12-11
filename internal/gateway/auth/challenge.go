@@ -33,17 +33,16 @@ type Challenge struct {
 }
 
 type chRow struct {
-	id         string
-	accountID  int64
-	emailMAC   []byte
-	codeMAC    []byte
-	expires    int64
-	attempts   int
-	sends      int
-	lastSent   int64
-	consumed   int
-	created    int64
-	browserKey []byte
+	id        string
+	accountID int64
+	emailMAC  []byte
+	codeMAC   []byte
+	expires   int64
+	attempts  int
+	sends     int
+	lastSent  int64
+	consumed  int
+	created   int64
 }
 
 func (s *Service) currentChallenge(tx *sql.Tx, browser []byte, purpose string) (*chRow, error) {

@@ -17,7 +17,7 @@
 
 ## 快速开始
 
-需要 Ubuntu 24.04 x86-64、Go（工具链会按 `go.mod` 自动获取 1.27.4）、make。
+需要 Ubuntu 24.04 x86-64、Go（工具链会按 `go.mod` 自动获取 1.27.5）、make。
 
 ```bash
 make check-env

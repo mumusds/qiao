@@ -28,9 +28,9 @@ func TestNormalizeName(t *testing.T) {
 		strings.Repeat("机", 33):      ErrNameTooLong,
 		"a\x00b":                     ErrNameChars,
 		"a\nb":                       ErrNameChars,
-		"evil‮gnp.exe":               ErrNameChars, // 从右到左覆盖
-		"a⁦b⁩":                       ErrNameChars, // 双向隔离
-		"zero​width":                 ErrNameChars, // 零宽空格
+		"evil\u202egnp.exe":          ErrNameChars, // 从右到左覆盖
+		"a\u2066b\u2069":             ErrNameChars, // 双向隔离
+		"zero\u200bwidth":            ErrNameChars, // 零宽空格
 		"bom" + string(rune(0xFEFF)): ErrNameChars,
 		"\xff\xfe":                   ErrNameChars,
 	}

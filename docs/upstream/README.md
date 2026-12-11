@@ -15,7 +15,7 @@ REUSE-01 的交付物，由任务卡 M0-A 建立（2026-12-08）。此后每次�
 | 提交 | `fb4ef139cbb4af67d142c72083fb735f56460e50` | 源码（Go 模块代理的 Origin.Hash） |
 | 模块摘要 | `h1:MNiemg4HtLIwYuAvLFjHy7cVvRK4SMcvHFH/Jtg4p3I=` | 源码（`go.sum`） |
 | 许可证 | MIT，`LICENSE` 在模块根 | 源码 |
-| 最低 Go | 1.27.3；本仓库用 1.27.4 | 运行 |
+| 最低 Go | 1.27.3；本仓库用 1.27.5 | 运行 |
 | Noise 库 | `github.com/flynn/noise` v1.1.0 | 源码 |
 | 引入方式 | **裁剪提取源码**到 `third_party/nebula/`（[ADR 0009](../adr/0009-裁剪提取Nebula而非整体嵌入.md)，M0-D 完成）；`go.mod` 不依赖上游模块。删除清单、补丁与校验见 [`third_party/nebula/CHANGES.md`](../../third_party/nebula/CHANGES.md) | — |
 | 上游公告负责人 | 发行者指定（SC-05） | — |

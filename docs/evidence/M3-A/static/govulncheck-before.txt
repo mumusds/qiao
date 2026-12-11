@@ -1,0 +1,274 @@
+Fetching vulnerabilities from the database...
+
+Checking the code against the vulnerabilities...
+
+The package pattern matched the following 83 root packages:
+  github.com/mumusds/qiao/internal/core
+  github.com/mumusds/qiao/internal/checkpoint
+  github.com/mumusds/qiao/internal/freshness
+  github.com/mumusds/qiao/third_party/nebula/cert/p256
+  github.com/mumusds/qiao/third_party/nebula/cert
+  github.com/mumusds/qiao/internal/tunnel/nebcert
+  github.com/mumusds/qiao/internal/identity
+  github.com/mumusds/qiao/internal/keystore
+  github.com/mumusds/qiao/internal/preflight
+  github.com/mumusds/qiao/internal/recovery
+  github.com/mumusds/qiao/internal/store
+  github.com/mumusds/qiao/internal/admin
+  github.com/mumusds/qiao/internal/cli
+  github.com/mumusds/qiao/internal/control
+  github.com/mumusds/qiao/internal/release
+  github.com/mumusds/qiao/internal/version
+  github.com/mumusds/qiao/cmd/qiao-admin
+  github.com/mumusds/qiao/internal/ratelimit
+  github.com/mumusds/qiao/internal/gateway/auth
+  github.com/mumusds/qiao/internal/gateway/mail
+  github.com/mumusds/qiao/internal/gateway/conf
+  github.com/mumusds/qiao/internal/gateway/enroll
+  github.com/mumusds/qiao/internal/gateway/setup
+  github.com/mumusds/qiao/internal/gateway/sync
+  github.com/mumusds/qiao/web
+  github.com/mumusds/qiao/internal/gateway/web
+  github.com/mumusds/qiao/third_party/nebula/config
+  github.com/mumusds/qiao/third_party/nebula/util
+  github.com/mumusds/qiao/third_party/nebula/cpupick
+  github.com/mumusds/qiao/third_party/nebula/overlay/checksum
+  github.com/mumusds/qiao/third_party/nebula/iputil
+  github.com/mumusds/qiao/third_party/nebula/logging
+  github.com/mumusds/qiao/third_party/nebula/firewall
+  github.com/mumusds/qiao/third_party/nebula/header
+  github.com/mumusds/qiao/third_party/nebula/handshake
+  github.com/mumusds/qiao/third_party/nebula/metrics
+  github.com/mumusds/qiao/third_party/nebula/nicfinder
+  github.com/mumusds/qiao/third_party/nebula/noiseutil
+  github.com/mumusds/qiao/third_party/nebula/overlay/tio/virtio
+  github.com/mumusds/qiao/third_party/nebula/overlay/tio
+  github.com/mumusds/qiao/third_party/nebula/routing
+  github.com/mumusds/qiao/third_party/nebula/udp
+  github.com/mumusds/qiao/third_party/nebula/overlay
+  github.com/mumusds/qiao/third_party/nebula/overlay/batch
+  github.com/mumusds/qiao/third_party/nebula/ratelimit
+  github.com/mumusds/qiao/third_party/nebula
+  github.com/mumusds/qiao/internal/tunnel
+  github.com/mumusds/qiao/cmd/qiao-gateway
+  github.com/mumusds/qiao/deploy
+  github.com/mumusds/qiao/desktop
+  github.com/mumusds/qiao/internal/desktopui
+  github.com/mumusds/qiao/internal/grants
+  github.com/mumusds/qiao/internal/endpoint
+  github.com/mumusds/qiao/internal/hostnet
+  github.com/mumusds/qiao/internal/ipc
+  github.com/mumusds/qiao/cmd/qiao-install
+  github.com/mumusds/qiao/internal/diag
+  github.com/mumusds/qiao/internal/peerctl
+  github.com/mumusds/qiao/internal/doctor
+  github.com/mumusds/qiao/cmd/qiaoctl
+  github.com/mumusds/qiao/cmd/qiaod
+  github.com/mumusds/qiao/internal/audit
+  github.com/mumusds/qiao/internal/discovery
+  github.com/mumusds/qiao/internal/gateway/relay
+  github.com/mumusds/qiao/internal/policy
+  github.com/mumusds/qiao/internal/relay
+  github.com/mumusds/qiao/scripts/release/relkit
+  github.com/mumusds/qiao/test/integration/m1a
+  github.com/mumusds/qiao/test/integration/m1b
+  github.com/mumusds/qiao/test/tools/delayq
+  github.com/mumusds/qiao/test/tools/guardctl
+  github.com/mumusds/qiao/test/tools/rogue
+  github.com/mumusds/qiao/test/tools/smtpsend
+  github.com/mumusds/qiao/test/tools/smtpsink/sink
+  github.com/mumusds/qiao/test/tools/smtpsink
+  github.com/mumusds/qiao/test/tools/totpgen
+  github.com/mumusds/qiao/test/tools/tunhold
+  github.com/mumusds/qiao/test/tools/tunneld
+  github.com/mumusds/qiao/third_party/nebula/cert_test
+  github.com/mumusds/qiao/third_party/nebula/e2e
+  github.com/mumusds/qiao/third_party/nebula/e2e/router
+  github.com/mumusds/qiao/third_party/nebula/overlay/overlaytest
+  github.com/mumusds/qiao/third_party/nebula/test
+Govulncheck scanned the following 26 modules and the go1.27.4 standard library:
+  github.com/mumusds/qiao
+  dario.cat/mergo@v1.0.2
+  filippo.io/bigmod@v0.1.0
+  github.com/DefinedNet/netlink@v1.3.2-dn.1
+  github.com/dustin/go-humanize@v1.1.0
+  github.com/flynn/noise@v1.1.0
+  github.com/fxamacker/cbor/v2@v2.10.0
+  github.com/gaissmai/bart@v0.30.0
+  github.com/gogo/protobuf@v1.3.2
+  github.com/google/uuid@v1.6.0
+  github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec
+  github.com/stretchr/testify@v1.12.1
+  github.com/vishvananda/netns@v0.0.5
+  github.com/x448/float16@v0.8.4
+  go.yaml.in/yaml/v3@v3.0.5
+  golang.org/x/crypto@v0.58.0
+  golang.org/x/net@v0.61.0
+  golang.org/x/sys@v0.49.0
+  golang.org/x/text@v0.44.0
+  google.golang.org/protobuf@v1.36.12
+  gvisor.dev/gvisor@v0.0.0-20261014193016-04d31b385980
+  modernc.org/libc@v1.80.1
+  modernc.org/mathutil@v1.7.1
+  modernc.org/memory@v1.12.1
+  modernc.org/sqlite@v1.64.0
+  rsc.io/qr@v0.2.0
+
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-7052
+    Excessive CPU usage in ReverseProxy when forwarding many trailers in
+    net/http/httputil
+  More info: https://pkg.go.dev/vuln/GO-2026-7052
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.61.0
+    Fixed in: golang.org/x/net@v0.64.0
+
+  Standard library
+    Found in: net/http/internal/http2@go1.27.4
+    Fixed in: net/http/internal/http2@go1.27.5
+    Example traces found:
+      #1: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.NetHTTPClientConn.Close
+      #2: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.NetHTTPClientConn.Close
+      #3: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.NetHTTPClientConn.RoundTrip
+      #4: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.NetHTTPClientConn.RoundTrip
+      #5: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls http2.Server.GracefulShutdown
+      #6: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls http2.Server.GracefulShutdown
+      #7: internal/ipc/server.go:130:18: ipc.Server.Serve calls http.Server.Serve, which eventually calls http2.Server.ServeConn
+      #8: internal/ipc/server.go:130:18: ipc.Server.Serve calls http.Server.Serve, which eventually calls http2.Server.ServeConn
+      #9: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.AddConn
+      #10: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.AddConn
+      #11: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.CloseIdleConnections
+      #12: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.CloseIdleConnections
+      #13: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.NewClientConn
+      #14: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.NewClientConn
+      #15: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.Transport.RoundTrip
+      #16: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.Transport.RoundTrip
+      #17: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which eventually calls http2.bufferedWriterTimeoutWriter.Write
+      #18: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which eventually calls http2.bufferedWriterTimeoutWriter.Write
+      #19: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which eventually calls http2.chunkWriter.Write
+      #20: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which eventually calls http2.chunkWriter.Write
+      #21: internal/ipc/client.go:160:2: ipc.Client.AuditExport calls http2.gzipReader.Close
+      #22: internal/ipc/client.go:160:2: ipc.Client.AuditExport calls http2.gzipReader.Close
+      #23: internal/ipc/client.go:162:24: ipc.Client.AuditExport calls io.ReadAll, which calls http2.gzipReader.Read
+      #24: internal/ipc/client.go:162:24: ipc.Client.AuditExport calls io.ReadAll, which calls http2.gzipReader.Read
+      #25: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.requestBody.Close
+      #26: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.requestBody.Close
+      #27: internal/ipc/server.go:344:18: ipc.startWriter.Write calls http2.responseWriter.Write
+      #28: internal/ipc/server.go:344:18: ipc.startWriter.Write calls http2.responseWriter.Write
+      #29: internal/ipc/server.go:342:18: ipc.startWriter.Write calls http2.responseWriter.WriteHeader
+      #30: internal/ipc/server.go:342:18: ipc.startWriter.Write calls http2.responseWriter.WriteHeader
+      #31: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which calls http2.responseWriter.WriteString
+      #32: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which calls http2.responseWriter.WriteString
+      #33: config.C.get calls strings.splitSeq, which eventually calls http2.responseWriterState.declareTrailer
+      #34: config.C.get calls strings.splitSeq, which eventually calls http2.responseWriterState.declareTrailer
+      #35: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which eventually calls http2.stickyErrWriter.Write
+      #36: internal/grants/audit_view.go:230:29: grants.WriteAuditExport calls io.WriteString, which eventually calls http2.stickyErrWriter.Write
+      #37: internal/ipc/client.go:160:2: ipc.Client.AuditExport calls http2.transportResponseBody.Close
+      #38: internal/ipc/client.go:160:2: ipc.Client.AuditExport calls http2.transportResponseBody.Close
+      #39: internal/ipc/client.go:162:24: ipc.Client.AuditExport calls io.ReadAll, which calls http2.transportResponseBody.Read
+      #40: internal/ipc/client.go:162:24: ipc.Client.AuditExport calls io.ReadAll, which calls http2.transportResponseBody.Read
+
+Vulnerability #2: GO-2026-7051
+    Excessive CPU consumption in IDNA processing in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-7051
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.61.0
+    Fixed in: golang.org/x/net@v0.64.0
+
+  Standard library
+    Found in: net/http@go1.27.4
+    Fixed in: net/http@go1.27.5
+    Example traces found:
+      #1: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which calls http.Client.CloseIdleConnections
+      #2: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which calls http.Client.CloseIdleConnections
+      #3: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do
+      #4: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do
+      #5: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.NetHTTPClientConn.RoundTrip
+      #6: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.NetHTTPClientConn.RoundTrip
+      #7: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.AddConn
+      #8: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which eventually calls http2.Transport.AddConn
+      #9: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.Transport.RoundTrip
+      #10: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls http2.Transport.RoundTrip
+      #11: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls httpcommon.EncodeHeaders
+      #12: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do, which eventually calls httpcommon.EncodeHeaders
+
+Vulnerability #3: GO-2026-7049
+    HTTPS proxy HTTP/2 connection pooled under target authority in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-7049
+  Standard library
+    Found in: net/http@go1.27.4
+    Fixed in: net/http@go1.27.5
+    Example traces found:
+      #1: third_party/nebula/interface.go:740:11: nebula.Interface.Close calls testing.Cleanup, which calls http.Client.CloseIdleConnections
+      #2: internal/ipc/client.go:156:22: ipc.Client.AuditExport calls http.Client.Do
+
+Vulnerability #4: GO-2026-7038
+    Excessive memory consumption from unused JSON errors in decoding in
+    encoding/json
+  More info: https://pkg.go.dev/vuln/GO-2026-7038
+  Standard library
+    Found in: encoding/json@go1.27.4
+    Fixed in: encoding/json@go1.27.5
+    Example traces found:
+      #1: internal/grants/audit_view.go:349:20: grants.VerifyAuditExport calls json.Decoder.Decode
+      #2: internal/grants/audit_view.go:349:20: grants.VerifyAuditExport calls json.Decoder.Decode
+      #3: third_party/nebula/pki.go:339:21: nebula.CertState.MarshalJSON calls json.Marshal, which calls json.Marshal
+      #4: third_party/nebula/pki.go:339:21: nebula.CertState.MarshalJSON calls json.Marshal, which calls json.Marshal
+      #5: cmd/qiaoctl/main.go:89:37: qiaoctl.main calls json.Encoder.Encode, which calls json.MarshalEncode
+      #6: cmd/qiaoctl/main.go:89:37: qiaoctl.main calls json.Encoder.Encode, which calls json.MarshalEncode
+      #7: internal/endpoint/endpoint.go:301:26: endpoint.LoadState calls json.Unmarshal, which calls json.Unmarshal
+      #8: internal/endpoint/endpoint.go:301:26: endpoint.LoadState calls json.Unmarshal
+      #9: internal/endpoint/endpoint.go:301:26: endpoint.LoadState calls json.Unmarshal
+      #10: internal/endpoint/endpoint.go:301:26: endpoint.LoadState calls json.Unmarshal, which calls json.Unmarshal
+
+Vulnerability #5: GO-2026-7037
+    Excessive allocations in media type parsing in net/http, net/http/httputil,
+    and mime/multipart
+  More info: https://pkg.go.dev/vuln/GO-2026-7037
+  Standard library
+    Found in: net/http@go1.27.4
+    Fixed in: net/http@go1.27.5
+    Example traces found:
+      #1: internal/gateway/web/server.go:226:23: web.Server.post calls http.Request.ParseForm
+
+=== Package Results ===
+
+Vulnerability #1: GO-2026-7039
+    Small field names can pin large Content-Disposition headers in memory in
+    mime/multipart
+  More info: https://pkg.go.dev/vuln/GO-2026-7039
+  Standard library
+    Found in: mime/multipart@go1.27.4
+    Fixed in: mime/multipart@go1.27.5
+
+=== Module Results ===
+
+Vulnerability #1: GO-2026-6866
+    Check all ancestor namespace transitions when rendering raw text in html in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-6866
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.61.0
+    Fixed in: golang.org/x/net@v0.62.0
+
+Vulnerability #2: GO-2026-6860
+    Avoid quadratic complexity when coalescing text nodes in html in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-6860
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.61.0
+    Fixed in: golang.org/x/net@v0.62.0
+
+Vulnerability #3: GO-2026-5932
+    The golang.org/x/crypto/openpgp package is unmaintained, unsafe by design,
+    and has known security issues
+  More info: https://pkg.go.dev/vuln/GO-2026-5932
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.58.0
+    Fixed in: golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2
+
+Your code is affected by 5 vulnerabilities from the Go standard library.
+This scan also found 1 vulnerability in packages you import and 3
+vulnerabilities in modules you require, but your code doesn't appear to call
+these vulnerabilities.

@@ -150,7 +150,7 @@ func TestRejectText(t *testing.T) {
 	if got := rejectText(3, "签发时间在将来（请检查设备时钟）"); got != "第 3 批：签发时间在将来（请检查设备时钟）" {
 		t.Fatalf("%q", got)
 	}
-	if got := rejectText(1, "a\x1b[2J‮b\nc"); strings.ContainsAny(got, "\x1b‮\n") || !strings.HasSuffix(got, "a[2Jbc") {
+	if got := rejectText(1, "a\x1b[2J\u202eb\nc"); strings.ContainsAny(got, "\x1b\u202e\n") || !strings.HasSuffix(got, "a[2Jbc") {
 		t.Fatalf("控制符：%q", got)
 	}
 	if got := rejectText(1, strings.Repeat("长", 500)); !strings.HasSuffix(got, "…") || len([]rune(got)) > 100 {

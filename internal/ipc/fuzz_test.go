@@ -81,7 +81,7 @@ var fuzzRoutes = []struct {
 func FuzzLocalRequest(f *testing.F) {
 	f.Add(uint8(0), uint8(2), false, []byte(`{"kind":"approve","id":"req-1","seconds":3600,"expect_revision":2,"expect_digest":"ab"}`), "")
 	f.Add(uint8(0), uint8(1), false, []byte(`{"kind":"withdraw","id":"req-1"}`), "")
-	f.Add(uint8(0), uint8(2), false, []byte(`{"kind":"request","peer":"dev-b","proto":"tcp","port":22,"seconds":0,"note":"维护‮"}`), "")
+	f.Add(uint8(0), uint8(2), false, []byte(`{"kind":"request","peer":"dev-b","proto":"tcp","port":22,"seconds":0,"note":"维护\u202e"}`), "")
 	f.Add(uint8(0), uint8(2), true, []byte(`{"kind":"deny","id":"req-1"}`), "")
 	f.Add(uint8(0), uint8(2), false, []byte(`{"kind":"deny","id":"req-1","extra":1}`), "")
 	f.Add(uint8(0), uint8(2), false, []byte(`{"kind":"shorten","id":"req-1","seconds":3600}{"kind":"x"}`), "")

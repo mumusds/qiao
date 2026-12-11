@@ -40,7 +40,7 @@ import (
 const (
 	subsysQueue = 3 // NFNL_SUBSYS_QUEUE
 
-	msgPacket       = subsysQueue<<8 | 0 // NFQNL_MSG_PACKET
+	msgPacket       = subsysQueue << 8   // NFQNL_MSG_PACKET（消息号 0）
 	msgConfig       = subsysQueue<<8 | 2 // NFQNL_MSG_CONFIG
 	msgVerdictBatch = subsysQueue<<8 | 3 // NFQNL_MSG_VERDICT_BATCH
 
@@ -91,10 +91,8 @@ func main() {
 		<-sig
 		os.Exit(0)
 	}()
-	if err := q.receive(ch, *delay); err != nil {
-		fmt.Fprintln(os.Stderr, "delayq:", err)
-		os.Exit(1)
-	}
+	fmt.Fprintln(os.Stderr, "delayq:", q.receive(ch, *delay)) // receive 只在出错时返回
+	os.Exit(1)
 }
 
 type nfq struct {

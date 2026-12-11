@@ -43,6 +43,25 @@
   - 经 Go 模块代理，上游最新发行版仍是 v1.12.0。
   - 主线快照 `v1.12.1-0.20261207185051-de4321eabc69` 的变更日志“Unreleased”一节只有移除 boringcrypto 构建一项，没有新的安全条目。
 
+## Go 工具链与依赖公告
+
+Go 标准库与依赖模块的公告用 govulncheck 核对。它按**调用路径**判断，只报代码真会调到的漏洞。
+
+- **怎样跑**：开发机上执行下面两步。govulncheck 是开发工具，不进 `go.mod`，也不进发行包；它会联系 `vuln.go.dev` 取公告库，产品本身不联系。
+  ```bash
+  GOTOOLCHAIN=$(awk '$1=="toolchain"{print $2}' go.mod) go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+  govulncheck -show verbose ./...
+  ```
+  `go install` 要用 `go.mod` 指定的工具链，PATH 里的 `go` 也要是这个版本，否则会把标准库当成旧版本检查而报错。
+- **报出问题时**：
+  - 标准库的问题：升 `go.mod` 的 `toolchain` 行，同时更新 `scripts/release/toolchain.sum`（摘要取自 `sum.golang.org` 与本机模块缓存，两处要一致）；
+  - 依赖模块的问题：`go get 模块@修复版本`，`go mod tidy`；
+  - 然后按“紧急发布”发版。
+- **最近一次核对**：2026-12-11（M3-A 第十一批）。
+  - go1.27.4 有六项标准库公告：net/http 四项、encoding/json、mime/multipart。升到 go1.27.5。
+  - x/net、x/crypto 有模块级公告，代码调不到，仍升到 v0.65.0、v0.61.0。
+  - 复扫结果：没有漏洞。
+
 ## 紧急发布
 
 紧急发布不跳过任何一步：
