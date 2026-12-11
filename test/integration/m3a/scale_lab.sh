@@ -109,7 +109,6 @@ PY
 }
 
 say "== 0 搭建：网关、签名器、$SCALE_N 台端点；中央策略 $(( 2 * SCALE_N )) 条"
-say "  程序：$QIAO_BUILT"
 note "参数：每台 TCP $SCALE_TCP 条、UDP $SCALE_UDP 条流（合计 $(( SCALE_N * (SCALE_TCP + SCALE_UDP) )) 条），每流每秒 $SCALE_RATE 条；突发每流 $SCALE_BURST 条、每 $BURST_EVERY 分钟一次；空闲预热 $IDLE_WARM + 测量 $IDLE_MEASURE 分钟，业务 $FLOW_MIN 分钟；同步 $SYNC_INTERVAL、路径探测 $PROBE_INTERVAL；授权时长 $GRANT_FOR"
 note "主机：$(nproc) 核，内存 $(free -m | awk '/^Mem:/{print $2}') MiB，内核 $(uname -r)；所有命名空间共用这台机器的 CPU 与内存"
 for i in "${!NODES[@]}"; do ns_up "${NODES[$i]}" "192.0.2.$((101 + i))"; done

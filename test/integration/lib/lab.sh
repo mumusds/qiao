@@ -43,6 +43,7 @@ say() { echo "$*" | tee -a "$LOG"; }
 ok() { say "  通过  $*"; }
 bad() { say "  未通过 $*"; FAILS=$((FAILS + 1)); }
 note() { say "  记录  $*"; }
+say "  程序：$QIAO_BUILT"   # 程序的来源（源码编译或签名的候选包），写在每份实验输出的开头
 in_ns() { local ns="$1"; shift; ip netns exec "$ns" "$@"; }
 rc() { set +e; "$@" >"$W/last.out" 2>&1; local r=$?; set -e; echo $r; }
 jget() { python3 -c 'import json,sys;d=json.load(sys.stdin)
