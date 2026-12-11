@@ -94,7 +94,7 @@ SSH=(in_ns "$A" ssh -i "$W/ssh/id" -o StrictHostKeyChecking=no -o UserKnownHosts
   -o ServerAliveInterval=2 -o ServerAliveCountMax=15 -o LogLevel=ERROR "root@${VIP[b]}")
 for _ in $(seq 30); do [ "$("${SSH[@]}" 'echo qiao-ssh-ok' 2>/dev/null)" = qiao-ssh-ok ] && break; sleep 0.5; done
 # 长会话：B 每 0.1 秒输出一行，A 一侧给每行记下收到的时刻；间隔按收到的时刻算（B 侧的时刻在断开期间照样前进，不能用）
-( "${SSH[@]}" 'while true; do date +%s%3N; sleep 0.1; done' 2>/dev/null | python3 -u -c 'import sys,time
+( "${SSH[@]}" 'while date +%s%3N; do sleep 0.1; done' 2>/dev/null | python3 -u -c 'import sys,time
 for l in sys.stdin: print(int(time.time()*1000), l.strip(), flush=True)' >"$W/ssh.stream" ) & SSHLONG=$!; PIDS+=($SSHLONG)
 sleep 2
 [ "$(wc -l <"$W/ssh.stream")" -gt 5 ] && ok "A→B 的 SSH 长会话在持续输出（保活每 2 秒一次，15 次无应答即断）" || bad "SSH 长会话没有输出"

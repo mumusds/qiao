@@ -90,7 +90,7 @@ grep -q "qiao-admin renew --due 7m" "$W/page.html" && ok "网站总览页出横�
 
 IDSSH="$(grant a b 22)" || bad "A→B tcp/22 授权失败"
 IDF="$(grant b a 9100)" || bad "B→A tcp/9100 授权失败"
-( "${SSH[@]}" 'while true; do date +%s%3N; sleep 0.1; done' >"$W/ssh.stream" 2>/dev/null || true ) & SSHLONG=$!; PIDS+=($SSHLONG)
+( "${SSH[@]}" 'while date +%s%3N; do sleep 0.1; done' >"$W/ssh.stream" 2>/dev/null || true ) & SSHLONG=$!; PIDS+=($SSHLONG)
 ip netns exec "$B" python3 "$LIB/flow.py" pump "${VIP[a]}" 9100 0.05 "$W/pump.state" & PIDS+=($!)
 for _ in $(seq 50); do [ -s "$W/ssh.stream" ] && [ -s "$W/pump.state" ] && break; sleep 0.2; done
 sleep 1

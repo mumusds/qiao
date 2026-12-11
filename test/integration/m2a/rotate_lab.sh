@@ -85,7 +85,7 @@ say "  设备：A=${VIP[a]} B=${VIP[b]} C=${VIP[c]}"
 
 say "== 1 换机前：A→B tcp/22"
 IDA="$(grant a b 22)" && ssh_ok a && ok "A→B tcp/22 已批准，A 经 SSH 登录 B" || bad "A→B SSH 不通"
-( ssh_from a 'while true; do date +%s%3N; sleep 0.1; done' >"$W/ssh.stream" 2>/dev/null || true ) & SSHLONG=$!; PIDS+=($SSHLONG)
+( ssh_from a 'while date +%s%3N; do sleep 0.1; done' >"$W/ssh.stream" 2>/dev/null || true ) & SSHLONG=$!; PIDS+=($SSHLONG)
 for _ in $(seq 50); do [ "$(wc -l <"$W/ssh.stream" 2>/dev/null || echo 0)" -gt 5 ] && break; sleep 0.2; done
 [ "$(wc -l <"$W/ssh.stream")" -gt 5 ] && ok "A→B 的 SSH 长会话在持续输出" || bad "SSH 长会话没有输出"
 FPA="$(self a fingerprint)"
