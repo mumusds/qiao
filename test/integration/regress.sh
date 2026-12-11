@@ -17,7 +17,8 @@
 # 程序来源：引用 lib/lab.sh 或 lib/bin.sh 的脚本用候选包里的程序；M0 的三个组件实验（relay_ciphertext、smtp_lab、
 # tun_leak）测的是上游与测试工具，从源码编译；release、upgrade、egress 自己做发行构建（它们测的就是构建、签名、
 # 安装与升级本身）；interrupt 把 qiaod 换成故障注入构建。这些都写在各自输出的开头。
-# 每个脚本的临时目录放在 REGRESS_TMP（默认 /var/tmp/qiao-regress）下，跑完即删；托盘与 Agent 账户要读得到，目录设为 0755。
+# 每个脚本的临时目录放在 REGRESS_TMP（默认 /var/tmp/qiao-regress）下，跑完即删。它顶替 /tmp，权限也与 /tmp 相同（1777）：
+# 托盘与 Agent 账户要读得到，firstuse 以普通账户起托盘时 xvfb-run 还要在里面建自己的临时目录。
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 [ "$(id -u)" = 0 ] || { echo "需要 root" >&2; exit 1; }
@@ -68,7 +69,7 @@ mkdir -p "$TMPROOT"; chmod 755 "$TMPROOT"
 FAILED=()
 for n in "${ORDER[@]}"; do
   s="${SCRIPT[$n]}"
-  t="$TMPROOT/$n"; rm -rf "$t"; mkdir -p "$t"; chmod 755 "$t"
+  t="$TMPROOT/$n"; rm -rf "$t"; mkdir -p "$t"; chmod 1777 "$t"
   rm -rf "${OUT:?}/$n"
   echo "== $n（$s）开始 $(date -u '+%H:%M:%S')"
   t0="$(date -u +%s)"; a="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
