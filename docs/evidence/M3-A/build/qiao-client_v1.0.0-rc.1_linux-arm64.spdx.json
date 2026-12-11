@@ -1,0 +1,1000 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "qiao-client_v1.0.0-rc.1_linux-arm64",
+  "documentNamespace": "https://github.com/mumusds/qiao/spdx/qiao-client_v1.0.0-rc.1_linux-arm64-041b3e5976782021",
+  "creationInfo": {
+    "created": "2026-12-11T08:06:23Z",
+    "creators": [
+      "Tool: qiao-relkit"
+    ],
+    "comment": "生成时间取提交时间（SOURCE_DATE_EPOCH），以便重建结果逐字节相同。包文件 qiao-client_v1.0.0-rc.1_linux-arm64.tar.gz 的 SHA-256：041b3e597678202187e0d3785771aa6906aa4489afb56086e647080549fc3596"
+  },
+  "documentDescribes": [
+    "SPDXRef-Package-qiao-client"
+  ],
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-qiao-client",
+      "name": "qiao-client",
+      "versionInfo": "v1.0.0-rc.1",
+      "supplier": "Organization: qiao Authors",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": true,
+      "packageVerificationCode": {
+        "packageVerificationCodeValue": "4d8b1856fbeb883e53aa6ffe9c87bdbcf00a09b5"
+      },
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "Copyright 2026 The qiao Authors",
+      "primaryPackagePurpose": "APPLICATION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/mumusds/qiao@v1.0.0-rc.1"
+        }
+      ],
+      "comment": "linux-arm64，提交 6e011eff76c55cce7834dedea730073c57e747d7。网站与托盘资源是本项目自有的，内嵌在程序里，不另列。",
+      "hasFiles": [
+        "SPDXRef-File-LICENSE",
+        "SPDXRef-File-NOTICE",
+        "SPDXRef-File-THIRD-PARTY-LICENSES",
+        "SPDXRef-File-bin-qiao-install",
+        "SPDXRef-File-bin-qiaoctl",
+        "SPDXRef-File-bin-qiaod",
+        "SPDXRef-File-systemd-qiaod.service"
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go",
+      "name": "go",
+      "versionInfo": "go1.27.4",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/stdlib@go1.27.4"
+        }
+      ],
+      "comment": "Go 工具链与标准库，静态链接"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-nebula",
+      "name": "github.com/slackhq/nebula",
+      "versionInfo": "v1.12.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/slackhq/nebula@v1.12.0"
+        }
+      ],
+      "comment": "按 ADR 0009 裁剪提取在 third_party/nebula（属于本仓库主模块）。补丁、登记的上游回移（ADR 0024）与原子化补丁（ADR 0025）的 SHA-256：atomic/inside-firewall.patch 5b0d14a8ac70ba298436e6e76aecbb6d7750a4c5f016c33730650a5bc6d5e338；atomic/outside-firewall.patch 912319e5c630aa6f25483cbdb7de9e44d4a7592c3f8fc5a11baaca79003e0cd2；backport/relay_manager-copyrelays.patch 9a5b5b25522391aab1d643ccbc2b6e8423909747b7c106dee58f899e9b590d1d；qiao.patch e6a3ea11550ae0b2605b2ad944ecd252866d30404d11a8f9f656115d219f6d8b。改动清单见 third_party/nebula/CHANGES.md，与上游的关系由 make upstream-check 核对。"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-dario.cat-mergo",
+      "name": "dario.cat/mergo",
+      "versionInfo": "v1.0.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/dario.cat/mergo@v1.0.2"
+        }
+      ],
+      "comment": "go.sum h1:85+piFYR1tMbRrLcDwR18y4UKJ3aH1Tbzi24VRW1TK8="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-filippo.io-bigmod",
+      "name": "filippo.io/bigmod",
+      "versionInfo": "v0.1.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/filippo.io/bigmod@v0.1.0"
+        }
+      ],
+      "comment": "go.sum h1:UNzDk7y9ADKST+axd9skUpBQeW7fG2KrTZyOE4uGQy8="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-DefinedNet-netlink",
+      "name": "github.com/DefinedNet/netlink",
+      "versionInfo": "v1.3.2-dn.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/DefinedNet/netlink@v1.3.2-dn.1"
+        }
+      ],
+      "comment": "go.sum h1:Md2PsUE1Xuy1Zxs/Bm6356n1kt5bq2HspXlPJ6pEspg="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-dustin-go-humanize",
+      "name": "github.com/dustin/go-humanize",
+      "versionInfo": "v1.1.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/dustin/go-humanize@v1.1.0"
+        }
+      ],
+      "comment": "go.sum h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-flynn-noise",
+      "name": "github.com/flynn/noise",
+      "versionInfo": "v1.1.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/flynn/noise@v1.1.0"
+        }
+      ],
+      "comment": "go.sum h1:KjPQoQCEFdZDiP03phOvGi11+SVVhBG2wOWAorLsstg="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-fxamacker-cbor-v2",
+      "name": "github.com/fxamacker/cbor/v2",
+      "versionInfo": "v2.10.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/fxamacker/cbor/v2@v2.10.0"
+        }
+      ],
+      "comment": "go.sum h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-gaissmai-bart",
+      "name": "github.com/gaissmai/bart",
+      "versionInfo": "v0.30.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/gaissmai/bart@v0.30.0"
+        }
+      ],
+      "comment": "go.sum h1:K1oTSQ6Nf76bhrgxeTqzZa4hE0M9x4xDfL6n6UG67Sc="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-gogo-protobuf",
+      "name": "github.com/gogo/protobuf",
+      "versionInfo": "v1.3.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/gogo/protobuf@v1.3.2"
+        }
+      ],
+      "comment": "go.sum h1:Ov1cvc58UF3b5XjBnZv7+opcTcQFZebYjWzi34vdm4Q="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-google-uuid",
+      "name": "github.com/google/uuid",
+      "versionInfo": "v1.6.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/google/uuid@v1.6.0"
+        }
+      ],
+      "comment": "go.sum h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-remyoudompheng-bigfft",
+      "name": "github.com/remyoudompheng/bigfft",
+      "versionInfo": "v0.0.0-20230129092748-24d4a6f8daec",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec"
+        }
+      ],
+      "comment": "go.sum h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-vishvananda-netns",
+      "name": "github.com/vishvananda/netns",
+      "versionInfo": "v0.0.5",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/vishvananda/netns@v0.0.5"
+        }
+      ],
+      "comment": "go.sum h1:DfiHV+j8bA32MFM7bfEunvT8IAqQ/NzSJHtcmW5zdEY="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-github.com-x448-float16",
+      "name": "github.com/x448/float16",
+      "versionInfo": "v0.8.4",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/github.com/x448/float16@v0.8.4"
+        }
+      ],
+      "comment": "go.sum h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go.yaml.in-yaml-v3",
+      "name": "go.yaml.in/yaml/v3",
+      "versionInfo": "v3.0.5",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT AND Apache-2.0",
+      "licenseDeclared": "MIT AND Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/go.yaml.in/yaml/v3@v3.0.5"
+        }
+      ],
+      "comment": "go.sum h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-golang.org-x-crypto",
+      "name": "golang.org/x/crypto",
+      "versionInfo": "v0.58.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/golang.org/x/crypto@v0.58.0"
+        }
+      ],
+      "comment": "go.sum h1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-golang.org-x-net",
+      "name": "golang.org/x/net",
+      "versionInfo": "v0.61.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/golang.org/x/net@v0.61.0"
+        }
+      ],
+      "comment": "go.sum h1:RR+6j/BTBCrggOLugxa+66R8FvoN6MHlzDlZIbN9YFw="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-golang.org-x-sys",
+      "name": "golang.org/x/sys",
+      "versionInfo": "v0.49.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/golang.org/x/sys@v0.49.0"
+        }
+      ],
+      "comment": "go.sum h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-golang.org-x-text",
+      "name": "golang.org/x/text",
+      "versionInfo": "v0.44.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/golang.org/x/text@v0.44.0"
+        }
+      ],
+      "comment": "go.sum h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-google.golang.org-protobuf",
+      "name": "google.golang.org/protobuf",
+      "versionInfo": "v1.36.12",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/google.golang.org/protobuf@v1.36.12"
+        }
+      ],
+      "comment": "go.sum h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-modernc.org-libc",
+      "name": "modernc.org/libc",
+      "versionInfo": "v1.80.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause AND MIT",
+      "licenseDeclared": "BSD-3-Clause AND MIT",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/modernc.org/libc@v1.80.1"
+        }
+      ],
+      "comment": "go.sum h1:ejn7HtTV3GknNKbklqWQ1nvUrfX8mTxs1D+xp/JQwy4="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-modernc.org-mathutil",
+      "name": "modernc.org/mathutil",
+      "versionInfo": "v1.7.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/modernc.org/mathutil@v1.7.1"
+        }
+      ],
+      "comment": "go.sum h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-modernc.org-memory",
+      "name": "modernc.org/memory",
+      "versionInfo": "v1.12.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/modernc.org/memory@v1.12.1"
+        }
+      ],
+      "comment": "go.sum h1:nFMiWrpStgZczNl6XI9GnIk/rWhYIyHGUaR04pGbp9g="
+    },
+    {
+      "SPDXID": "SPDXRef-Package-modernc.org-sqlite",
+      "name": "modernc.org/sqlite",
+      "versionInfo": "v1.64.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause AND LicenseRef-SQLite-public-domain",
+      "licenseDeclared": "BSD-3-Clause AND LicenseRef-SQLite-public-domain",
+      "copyrightText": "NOASSERTION",
+      "primaryPackagePurpose": "LIBRARY",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:golang/modernc.org/sqlite@v1.64.0"
+        }
+      ],
+      "comment": "go.sum h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=；内含由 C 转译的 SQLite 3.54.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-runtime-python3",
+      "name": "python3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "comment": "托盘（ADR 0006）运行时由系统提供，不随包分发；没有图形桌面的主机不需要"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-runtime-PyGObject",
+      "name": "PyGObject",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "comment": "同上（python3-gi）"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-runtime-GTK-4",
+      "name": "GTK 4",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "comment": "同上（gir1.2-gtk-4.0）"
+    }
+  ],
+  "files": [
+    {
+      "SPDXID": "SPDXRef-File-LICENSE",
+      "fileName": "./LICENSE",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "2b8b815229aa8a61e483fb4ba0588b8b6c491890"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-NOTICE",
+      "fileName": "./NOTICE",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "4e4c71679b02f8d6ef117380e4937da7fee55f13"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "87801b1e141bc865d8bc4bc3cbc687214459de1036202aa26b2a61a73c2ace0a"
+        }
+      ],
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-THIRD-PARTY-LICENSES",
+      "fileName": "./THIRD_PARTY_LICENSES",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "70204bcdef0fcc80bcaafeb2eca60da973d4cbb7"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ad0821a2641c6bb69c31afeab49eb8bc4a8e359e73e2403afddb2d61589aed77"
+        }
+      ],
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-bin-qiao-install",
+      "fileName": "./bin/qiao-install",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "3f8387d08df00c3fd98c9270f01ca563dda7749b"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "06a1a8292665a7c523c74aa4a0f78167ecc27316a81ae66a34f41da2a67b2447"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-bin-qiaoctl",
+      "fileName": "./bin/qiaoctl",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "9384cf234e13272ed00047ae3b93de9462b4324d"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "bf987da1a20d8cfbf5bfa672272abf81d2198517a92925b47c5b8088b742ea96"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-bin-qiaod",
+      "fileName": "./bin/qiaod",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "3a4e9cfac5498722a9b2d8db9b4728160175d347"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "49c33d39e9551899d614afc7fd3d6f7bee88c96463b45b552aecaacc8634311e"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-systemd-qiaod.service",
+      "fileName": "./systemd/qiaod.service",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "28c59eff41d2135ccb183992aa882afad1966a8a"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "40dae95002247f27701ed8676297661e6c92f30c1e3003561211e533b218ac3e"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "NOASSERTION"
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-qiao-client"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-LICENSE"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-NOTICE"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-THIRD-PARTY-LICENSES"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-bin-qiao-install"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-bin-qiaoctl"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-bin-qiaod"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-systemd-qiaod.service"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-go"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-dario.cat-mergo"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-filippo.io-bigmod"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-DefinedNet-netlink"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-dustin-go-humanize"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-flynn-noise"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-fxamacker-cbor-v2"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-gaissmai-bart"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-gogo-protobuf"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-google-uuid"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-remyoudompheng-bigfft"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-vishvananda-netns"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-x448-float16"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-go.yaml.in-yaml-v3"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-crypto"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-net"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-sys"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-text"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-google.golang.org-protobuf"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-libc"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-mathutil"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-memory"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-sqlite"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaod",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-nebula"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-go"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-filippo.io-bigmod"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-dustin-go-humanize"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-fxamacker-cbor-v2"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-google-uuid"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-remyoudompheng-bigfft"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-x448-float16"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-crypto"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-sys"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-text"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-google.golang.org-protobuf"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-libc"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-mathutil"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-memory"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-sqlite"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiaoctl",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-nebula"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-go"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-filippo.io-bigmod"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-dustin-go-humanize"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-fxamacker-cbor-v2"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-google-uuid"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-remyoudompheng-bigfft"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-github.com-x448-float16"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-go.yaml.in-yaml-v3"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-crypto"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-sys"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-golang.org-x-text"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-google.golang.org-protobuf"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-libc"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-mathutil"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-memory"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-modernc.org-sqlite"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-bin-qiao-install",
+      "relationshipType": "STATIC_LINK",
+      "relatedSpdxElement": "SPDXRef-Package-nebula"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-runtime-python3"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-runtime-PyGObject"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qiao-client",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-runtime-GTK-4"
+    }
+  ],
+  "hasExtractedLicensingInfos": [
+    {
+      "licenseId": "LicenseRef-SQLite-public-domain",
+      "extractedText": "SQLite Is Public Domain. All of the code and documentation in SQLite has been dedicated to the public domain by the authors. 全文见 THIRD_PARTY_LICENSES 中 modernc.org/sqlite 一节的 LICENSE-SQLITE。",
+      "name": "SQLite public domain dedication"
+    }
+  ]
+}

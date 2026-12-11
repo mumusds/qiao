@@ -1,0 +1,33 @@
+== 独立重建比较：v1.0.0-rc.1，提交 6e011eff76c55cce7834dedea730073c57e747d7
+主机：Linux 6.18.44-fc-v1523，x86_64；2026-12-11T08:07:48Z
+-- 甲：路径 /tmp/qiao-rebuild.HSyVEI/a/src，账户 root，TZ=（未设），umask 0022，联网
+   甲完成：14 个分发文件
+-- 乙：路径 /tmp/qiao-rebuild.HSyVEI/b/重建 乙/src，账户 nobody，TZ=Asia/Shanghai，umask 077，断网（unshare --net，只有回环），模块与工具链只取自离线材料
+   乙完成：14 个分发文件
+-- 比较（SHA-256）
+   相同  未签名二进制/linux-amd64/qiao-admin  09158fe1284e7b3fa78bd6cd97c4e56d767b90b7986864a695dce883e454d857
+   相同  未签名二进制/linux-amd64/qiao-gateway  1db6cd28ef8c9985153511a1cd36a75fe3bd64c91a4bc1aeeaadd378fcec58d0
+   相同  未签名二进制/linux-amd64/qiao-install  17581c4bd2e66ca1344e0b9888554875e5b47c57d138368bb9c3a3c85623d4c3
+   相同  未签名二进制/linux-amd64/qiaoctl  0a31e898408887793c58101c532af7e0e943b5d002a6726f7d92a311617c9261
+   相同  未签名二进制/linux-amd64/qiaod  9266111600e5051e778634434d1049b18c303009f163f38e14ce5055779a7f9e
+   相同  未签名二进制/linux-arm64/qiao-admin  fcd8559887b03e17663f32e78cad961a338447bdc34f8e5254025c283e3604bb
+   相同  未签名二进制/linux-arm64/qiao-gateway  82c2747b1961d73fb168bfe1c2d32c5599cca26519e7c4ccb075954b34d4b6ea
+   相同  未签名二进制/linux-arm64/qiao-install  06a1a8292665a7c523c74aa4a0f78167ecc27316a81ae66a34f41da2a67b2447
+   相同  未签名二进制/linux-arm64/qiaoctl  bf987da1a20d8cfbf5bfa672272abf81d2198517a92925b47c5b8088b742ea96
+   相同  未签名二进制/linux-arm64/qiaod  49c33d39e9551899d614afc7fd3d6f7bee88c96463b45b552aecaacc8634311e
+   相同  分发文件/BUILD-INFO.json  294f62da69d1def07abf5f2c183a9cbc5c4b6f4de058177809639bd6d5abf0c0
+   相同  分发文件/SHA256SUMS  0535ec44900e052a21ad16aa7221beb8c4cf9fcf33a61c5d9972a383314f6ef4
+   相同  分发文件/qiao-admin_v1.0.0-rc.1_linux-amd64.spdx.json  2a910436d82f9dc2a3e2b244de02e958363e79550f76901d36f338d2f6a86c2c
+   相同  分发文件/qiao-admin_v1.0.0-rc.1_linux-amd64.tar.gz  7cdfdeb80fb5144fe2fa7d6bd56de5eecd036431bf1a4d0d62dc2f447ee79543
+   相同  分发文件/qiao-admin_v1.0.0-rc.1_linux-arm64.spdx.json  d45e21d8d48ecf4412269099e03a45815454e4458a873dffc10db59c8b1c9c07
+   相同  分发文件/qiao-admin_v1.0.0-rc.1_linux-arm64.tar.gz  d16e12c7bc770ac18e61eb7c9d45366f441c3d378fb419541d126014eaa11d8c
+   相同  分发文件/qiao-client_v1.0.0-rc.1_linux-amd64.spdx.json  c9472fcd1281c83e62395193780402bf7fff119a839c64b83f7c1e045e67eafd
+   相同  分发文件/qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz  9134692411ec8dbc11544a039dcf5fee4b2f1128d4c52536607234cdabe7b00a
+   相同  分发文件/qiao-client_v1.0.0-rc.1_linux-arm64.spdx.json  f518d35874f8fadc3eb58d8b56df4852a8b982637505d66b53c8aa860cab6de8
+   相同  分发文件/qiao-client_v1.0.0-rc.1_linux-arm64.tar.gz  041b3e597678202187e0d3785771aa6906aa4489afb56086e647080549fc3596
+   相同  分发文件/qiao-deps_v1.0.0-rc.1.tar.gz  1c00a9ff33741e5ff6487060bea5919dac571ceca7ead72cb1f68f924656365a
+   相同  分发文件/qiao-gateway_v1.0.0-rc.1_linux-amd64.spdx.json  45d804059876555643a77894bece1d34bdf469fa400ab32a53e46c02dbf3f187
+   相同  分发文件/qiao-gateway_v1.0.0-rc.1_linux-amd64.tar.gz  b028dfc24c3ed71a4d2598b4c333e28435c62549c664eabb228f22036c4e24c2
+   相同  分发文件/qiao-gateway_v1.0.0-rc.1_linux-arm64.spdx.json  aa60be8eceec8e25b04ce9eab9e67fb20a3f05bac998b5f404ea576a4c8ee3a9
+   相同  分发文件/qiao-gateway_v1.0.0-rc.1_linux-arm64.tar.gz  12c7c0b1ac819bad5176e45eb63962fe824dc780bc9657d4c7544846bc3b609c
+结果：全部相同

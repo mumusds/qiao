@@ -1,0 +1,305 @@
+{
+  "version": "v1.0.0-rc.1",
+  "commit": "6e011eff76c55cce7834dedea730073c57e747d7",
+  "source_date_epoch": 1796976383,
+  "toolchain": "go1.27.4",
+  "note": "binaries 是未签名、未打包的程序摘要，settings 取自程序内嵌的构建信息（go version -m）；inputs 是参与构建的仓库文件摘要。构建主机为 linux-amd64（离线材料里的工具链模块是这个平台的），两个目标平台都由它交叉编译，CGO_ENABLED=0，静态链接。",
+  "binaries": [
+    {
+      "path": "linux-amd64/qiao-admin",
+      "sha256": "09158fe1284e7b3fa78bd6cd97c4e56d767b90b7986864a695dce883e454d857",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOAMD64": "v1",
+        "GOARCH": "amd64",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula/cert",
+        "nebula/cert/p256"
+      ]
+    },
+    {
+      "path": "linux-amd64/qiao-gateway",
+      "sha256": "1db6cd28ef8c9985153511a1cd36a75fe3bd64c91a4bc1aeeaadd378fcec58d0",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOAMD64": "v1",
+        "GOARCH": "amd64",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula",
+        "nebula/cert",
+        "nebula/cert/p256",
+        "nebula/config",
+        "nebula/cpupick",
+        "nebula/firewall",
+        "nebula/handshake",
+        "nebula/header",
+        "nebula/iputil",
+        "nebula/logging",
+        "nebula/metrics",
+        "nebula/nicfinder",
+        "nebula/noiseutil",
+        "nebula/overlay",
+        "nebula/overlay/batch",
+        "nebula/overlay/checksum",
+        "nebula/overlay/tio",
+        "nebula/overlay/tio/virtio",
+        "nebula/ratelimit",
+        "nebula/routing",
+        "nebula/udp",
+        "nebula/util"
+      ]
+    },
+    {
+      "path": "linux-amd64/qiao-install",
+      "sha256": "17581c4bd2e66ca1344e0b9888554875e5b47c57d138368bb9c3a3c85623d4c3",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOAMD64": "v1",
+        "GOARCH": "amd64",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula/cert",
+        "nebula/cert/p256"
+      ]
+    },
+    {
+      "path": "linux-amd64/qiaoctl",
+      "sha256": "0a31e898408887793c58101c532af7e0e943b5d002a6726f7d92a311617c9261",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOAMD64": "v1",
+        "GOARCH": "amd64",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula/cert",
+        "nebula/cert/p256"
+      ]
+    },
+    {
+      "path": "linux-amd64/qiaod",
+      "sha256": "9266111600e5051e778634434d1049b18c303009f163f38e14ce5055779a7f9e",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOAMD64": "v1",
+        "GOARCH": "amd64",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula",
+        "nebula/cert",
+        "nebula/cert/p256",
+        "nebula/config",
+        "nebula/cpupick",
+        "nebula/firewall",
+        "nebula/handshake",
+        "nebula/header",
+        "nebula/iputil",
+        "nebula/logging",
+        "nebula/metrics",
+        "nebula/nicfinder",
+        "nebula/noiseutil",
+        "nebula/overlay",
+        "nebula/overlay/batch",
+        "nebula/overlay/checksum",
+        "nebula/overlay/tio",
+        "nebula/overlay/tio/virtio",
+        "nebula/ratelimit",
+        "nebula/routing",
+        "nebula/udp",
+        "nebula/util"
+      ]
+    },
+    {
+      "path": "linux-arm64/qiao-admin",
+      "sha256": "fcd8559887b03e17663f32e78cad961a338447bdc34f8e5254025c283e3604bb",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOARCH": "arm64",
+        "GOARM64": "v8.0",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula/cert",
+        "nebula/cert/p256"
+      ]
+    },
+    {
+      "path": "linux-arm64/qiao-gateway",
+      "sha256": "82c2747b1961d73fb168bfe1c2d32c5599cca26519e7c4ccb075954b34d4b6ea",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOARCH": "arm64",
+        "GOARM64": "v8.0",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula",
+        "nebula/cert",
+        "nebula/cert/p256",
+        "nebula/config",
+        "nebula/cpupick",
+        "nebula/firewall",
+        "nebula/handshake",
+        "nebula/header",
+        "nebula/iputil",
+        "nebula/logging",
+        "nebula/metrics",
+        "nebula/nicfinder",
+        "nebula/noiseutil",
+        "nebula/overlay",
+        "nebula/overlay/batch",
+        "nebula/overlay/checksum",
+        "nebula/overlay/tio",
+        "nebula/overlay/tio/virtio",
+        "nebula/ratelimit",
+        "nebula/routing",
+        "nebula/udp",
+        "nebula/util"
+      ]
+    },
+    {
+      "path": "linux-arm64/qiao-install",
+      "sha256": "06a1a8292665a7c523c74aa4a0f78167ecc27316a81ae66a34f41da2a67b2447",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOARCH": "arm64",
+        "GOARM64": "v8.0",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula/cert",
+        "nebula/cert/p256"
+      ]
+    },
+    {
+      "path": "linux-arm64/qiaoctl",
+      "sha256": "bf987da1a20d8cfbf5bfa672272abf81d2198517a92925b47c5b8088b742ea96",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOARCH": "arm64",
+        "GOARM64": "v8.0",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula/cert",
+        "nebula/cert/p256"
+      ]
+    },
+    {
+      "path": "linux-arm64/qiaod",
+      "sha256": "49c33d39e9551899d614afc7fd3d6f7bee88c96463b45b552aecaacc8634311e",
+      "settings": {
+        "-buildmode": "exe",
+        "-compiler": "gc",
+        "-trimpath": "true",
+        "CGO_ENABLED": "0",
+        "GOARCH": "arm64",
+        "GOARM64": "v8.0",
+        "GOOS": "linux",
+        "vcs": "git",
+        "vcs.modified": "false",
+        "vcs.revision": "6e011eff76c55cce7834dedea730073c57e747d7",
+        "vcs.time": "2026-12-11T08:06:23Z"
+      },
+      "upstream_packages": [
+        "nebula",
+        "nebula/cert",
+        "nebula/cert/p256",
+        "nebula/config",
+        "nebula/cpupick",
+        "nebula/firewall",
+        "nebula/handshake",
+        "nebula/header",
+        "nebula/iputil",
+        "nebula/logging",
+        "nebula/metrics",
+        "nebula/nicfinder",
+        "nebula/noiseutil",
+        "nebula/overlay",
+        "nebula/overlay/batch",
+        "nebula/overlay/checksum",
+        "nebula/overlay/tio",
+        "nebula/overlay/tio/virtio",
+        "nebula/ratelimit",
+        "nebula/routing",
+        "nebula/udp",
+        "nebula/util"
+      ]
+    }
+  ],
+  "inputs": {
+    "go.mod": "ba0b0a2e55e358975a8ccc47a4961c964fc1ec1c0ade3d80d170d0c10b3e1d3d",
+    "go.sum": "88b37eff5c45954e4d3879c24a64255a6db3d88486bf11a828e2f25c0317124d",
+    "scripts/release/build.sh": "7e0ef9c5a0cd945ebeefe76f837fca27c64ac8c70bcfaf978eb46b2f8f649b67",
+    "scripts/release/toolchain.sum": "3aa30501391dd03ad0ba98a0be410b3703090eef2948fa8bcf6b0850441c7e21"
+  }
+}
