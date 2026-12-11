@@ -275,7 +275,7 @@ docker run -d -q --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/dock
 for _ in $(seq 50); do reach a "$BIP" 9100 && break; sleep 0.2; done
 reach a "$BIP" 9100 && ok "容器照样发布到 B 的 9100：A 直接连 B 的底层地址 $BIP:9100 连得上" || bad "从底层连不上容器发布的端口"
 in_ns "$B" ss -ltnpH >"$OUT/listen-noproxy.txt"
-holder="$(grep ':9100 ' "$OUT/listen-noproxy.txt" | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | tr '\n' ' ')"
+holder="$(grep ':9100 ' "$OUT/listen-noproxy.txt" | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | paste -sd' ')"
 ! pgrep -f 'docker-proxy.*-host-port 9100' >/dev/null && ok "没有 docker-proxy；9100 的监听：${holder:-没有}（listen-noproxy.txt）" || bad "关掉用户态代理后仍有 docker-proxy"
 r="$(rc ctl b doctor --mesh-only 9100 --json)"; cp "$W/last.out" "$OUT/doctor-container-noproxy.json"
 python3 - "$OUT/doctor-container-noproxy.json" <<'PY' && [ "$r" = 1 ] && ok "声明 9100 仅组网可达：qiaoctl doctor 不通过（$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-container-noproxy.json" | trunc 90)）" || bad "doctor 没有指出容器发布入口（退出码 $r）"
