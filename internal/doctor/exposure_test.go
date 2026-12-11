@@ -66,7 +66,7 @@ func TestExposureFindings(t *testing.T) {
 }
 
 func TestProbeMeshOnly(t *testing.T) {
-	// 9100 只有地址转换、没有监听（关掉用户态代理的容器发布）：只有试连看得出来。
+	// 9100 只有地址转换、没有监听（手写的端口转发、不占住宿主端口的容器发布）：只有试连看得出来。
 	open := map[netip.AddrPort]bool{netip.MustParseAddrPort("192.0.2.20:9100"): true, netip.MustParseAddrPort("[2001:db8::20]:9100"): true}
 	var mu sync.Mutex
 	var tried []string

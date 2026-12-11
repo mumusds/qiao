@@ -138,9 +138,10 @@ func probeAddrs(tun string, overlay netip.Prefix) []netip.Addr {
 }
 
 // probeMeshOnly 从本机去连每个“仅组网可达”端口在其他接口地址上的入口，连得上的就是旁路（T14）。
-// 监听清单看不出经地址转换（DNAT）发布的端口：容器发布在关掉用户态代理（userland-proxy=false）时只有转换规则，
-// 没有监听进程，读这些规则又要特权。这里不读规则，直接试连：Docker 对发往本机地址的连接在 OUTPUT 上做同样的转换，
-// 所以本机试连与别的主机来连走到同一个容器。只连本机自己的地址，包经回环，不出物理口，不是外连（dev/15）。
+// 监听清单看不出只经地址转换（DNAT）发布的端口：手写的端口转发、不占住宿主端口的容器运行时只有转换规则，
+// 没有监听进程，读这些规则又要特权（实验网里的 Docker 29 关掉用户态代理时仍由 dockerd 占住宿主端口，监听清单看得到）。
+// 这里不读规则，直接试连：按 Docker 的写法，发往本机地址的连接在 OUTPUT 上也做同样的转换，所以本机试连与别的主机
+// 来连走到同一个容器；只对外来连接做的转换，本机试连看不到。只连本机自己的地址，包经回环，不出物理口，不是外连（dev/15）。
 // 本机防火墙只挡外来连接时，这里仍会连上：结论偏严，诊断里写明是本机自测，请从别的主机核对。
 func probeMeshOnly(ctx context.Context, addrs []netip.Addr, ports []uint16, dial func(ctx context.Context, ap netip.AddrPort) bool) []string {
 	var (

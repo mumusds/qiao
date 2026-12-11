@@ -14,8 +14,10 @@
 #     A 的 root 用自己生成的根另签一张同编号、同地址、同公钥的证书，B 不与它建隧道
 #   3 容器发布入口（T14）：B 的命名空间里跑真实的 dockerd，容器把 80 发布到宿主 9100；
 #     A 不经组网直接连 B 的底层地址:9100 连得上；声明 9100 仅组网可达时 qiaoctl doctor 不通过并指出容器发布端口
-#   4 同上，但 dockerd 关掉用户态端口代理（userland-proxy=false）：宿主上没有监听进程，也没有 docker-proxy，
-#     只有地址转换规则；A 照样连得上。doctor 从本机试连声明的端口，不通过并写明经哪个地址连得上
+#   4 同上，但 dockerd 关掉用户态端口代理（userland-proxy=false）：没有 docker-proxy，A 照样连得上；记下宿主上谁占着 9100
+#     （本机的 Docker 29 由 dockerd 自己占住），doctor 不通过。再造一个只有地址转换、没有任何监听的发布：照 Docker 的
+#     写法加两条 DNAT（外来的与本机发出的），把 9101 转给容器的 80。A 连得上，监听清单里没有 9101；doctor 从本机试连
+#     声明的端口，不通过并写明经哪个地址连得上
 #
 # 用法：test/integration/m3a/adversary_lab.sh [证据输出目录]
 set -euo pipefail
@@ -33,6 +35,7 @@ docker_cleanup() {
   [ -n "${DPID:-}" ] && kill "$DPID" 2>/dev/null && wait "$DPID" 2>/dev/null || true   # dockerd 收到 TERM 会先停掉自己管的 containerd
   in_ns "$G" nft delete table ip lab_mitm 2>/dev/null || true
   in_ns "$B" nft delete table ip lab_hold 2>/dev/null || true
+  in_ns "$B" nft delete table ip lab_dnat 2>/dev/null || true
   for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
   in_ns "$B" iptables -P FORWARD ACCEPT 2>/dev/null || true
   in_ns "$B" ip link del docker0 2>/dev/null || true
@@ -263,7 +266,7 @@ assert c["status"] == "fail" and "TCP 9100 监听在所有接口" in c["detail"]
 PY
 docker rm -f web >/dev/null
 
-say "== 4 容器发布入口，关掉用户态代理（T14）：只有地址转换，没有监听"
+say "== 4 容器发布入口，关掉用户态代理（T14）；只有地址转换、没有监听的发布"
 kill "$DPID" 2>/dev/null || true; wait "$DPID" 2>/dev/null || true; DPID=""
 start_dockerd "$W/dockerd2.log" --userland-proxy=false
 for _ in $(seq 150); do docker info >/dev/null 2>&1 && break; sleep 0.2; done
@@ -271,15 +274,37 @@ docker info >/dev/null 2>&1 && note "dockerd 换成 --userland-proxy=false 重�
 docker run -d -q --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/docker-run.err" || bad "容器起不来：$(tail -2 "$W/docker-run.err")"
 for _ in $(seq 50); do reach a "$BIP" 9100 && break; sleep 0.2; done
 reach a "$BIP" 9100 && ok "容器照样发布到 B 的 9100：A 直接连 B 的底层地址 $BIP:9100 连得上" || bad "从底层连不上容器发布的端口"
-in_ns "$B" ss -ltnH >"$OUT/listen-noproxy.txt"
-! grep -q ':9100 ' "$OUT/listen-noproxy.txt" && ! pgrep -f 'docker-proxy.*-host-port 9100' >/dev/null \
-  && ok "B 上没有任何进程监听 9100，也没有 docker-proxy（listen-noproxy.txt）：发布只靠地址转换，读监听清单看不出来" || bad "B 上仍有 9100 的监听或 docker-proxy"
+in_ns "$B" ss -ltnpH >"$OUT/listen-noproxy.txt"
+holder="$(grep ':9100 ' "$OUT/listen-noproxy.txt" | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | tr '\n' ' ')"
+! pgrep -f 'docker-proxy.*-host-port 9100' >/dev/null && ok "没有 docker-proxy；9100 的监听：${holder:-没有}（listen-noproxy.txt）" || bad "关掉用户态代理后仍有 docker-proxy"
 r="$(rc ctl b doctor --mesh-only 9100 --json)"; cp "$W/last.out" "$OUT/doctor-container-noproxy.json"
-python3 - "$OUT/doctor-container-noproxy.json" "$BIP" <<'PY' && [ "$r" = 1 ] && ok "声明 9100 仅组网可达：qiaoctl doctor 不通过，写明 TCP 9100 经 $BIP 连得上（本机自测）" || bad "doctor 没有指出只靠地址转换的容器发布入口（退出码 $r）：$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-container-noproxy.json" 2>/dev/null | trunc 120)"
+python3 - "$OUT/doctor-container-noproxy.json" <<'PY' && [ "$r" = 1 ] && ok "声明 9100 仅组网可达：qiaoctl doctor 不通过（$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-container-noproxy.json" | trunc 90)）" || bad "doctor 没有指出容器发布入口（退出码 $r）"
 import json, sys
 c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
-assert c["status"] == "fail" and f"TCP 9100 经 {sys.argv[2]} 连得上（本机自测）" in c["detail"], c
+assert c["status"] == "fail" and "9100" in c["detail"], c
 PY
+# 只有地址转换、没有任何监听：照 Docker 不占宿主端口时的写法，外来的（prerouting）与本机发出的（output）各一条 DNAT，
+# 只转发往本机地址的连接。手写的端口转发、不占宿主端口的容器运行时都是这样；读监听清单看不出来。
+CIP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' web)"
+in_ns "$B" nft -f - <<NFT
+table ip lab_dnat {
+  chain pre { type nat hook prerouting priority -100; fib daddr type local tcp dport 9101 dnat to $CIP:80; }
+  chain out { type nat hook output priority -100; ip daddr != 127.0.0.0/8 fib daddr type local tcp dport 9101 dnat to $CIP:80; }
+}
+NFT
+for _ in $(seq 50); do reach a "$BIP" 9101 && break; sleep 0.2; done
+in_ns "$B" ss -ltnpH >"$OUT/listen-nat-only.txt"
+reach a "$BIP" 9101 && ! grep -q ':9101 ' "$OUT/listen-nat-only.txt" \
+  && ok "只有地址转换：B 上没有任何进程监听 9101（listen-nat-only.txt），A 直接连 B 的底层地址 $BIP:9101 连得上（转给容器 $CIP 的 80）" \
+  || bad "只有地址转换的发布没造出来：A→$BIP:9101 $(reach a "$BIP" 9101 && echo 通 || echo 不通)，监听 $(grep -c ':9101 ' "$OUT/listen-nat-only.txt" || true) 个"
+r="$(rc ctl b doctor --mesh-only 9101 --json)"; cp "$W/last.out" "$OUT/doctor-nat-only.json"
+python3 - "$OUT/doctor-nat-only.json" "$BIP" <<'PY' && [ "$r" = 1 ] && ok "声明 9101 仅组网可达：qiaoctl doctor 不通过，写明 TCP 9101 经 $BIP 连得上（本机自测）" || bad "doctor 没有指出只靠地址转换的发布入口（退出码 $r）：$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-nat-only.json" 2>/dev/null | trunc 120)"
+import json, sys
+c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
+assert c["status"] == "fail" and f"TCP 9101 经 {sys.argv[2]} 连得上（本机自测）" in c["detail"], c
+PY
+note "本机自测只看得到对本机发出的连接也生效的转换（Docker 的写法就是这样）；只对外来连接生效的转换，本机试连连不上，须从别的主机核对（dev/16 T14）"
+in_ns "$B" nft delete table ip lab_dnat
 docker rm -f web >/dev/null
 
 say ""
