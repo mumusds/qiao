@@ -85,6 +85,9 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `interface.go`（M2-B 第 3 批） | `rxContext.relayBatch` 的类型换成 `*qiaoRelayBatch`，`newRxContext` 用它包住上游原来的发送批；`flushSendBatch` 的参数改为只含 `Len`、`Flush` 的小接口 `qiaoSendBatch`；结构体加字段 `qiaoRelayLimit`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadRelayLimit` | 中继按节点限速（GW-02；补充与勘误 C9；ADR 0010）。配置里没有 `qiao.relay_rate_bytes` 时速率为 0，包装类型直接转交，行为与上游相同 |
 | `qiao_relaylimit.go`（新） | `qiaoRelayBatch.Commit`：受保护的 `outside.go` 转发中继包时调用，此时外层头已用发送方会话验过；按头里的中继索引查出发送方节点，查它的字节令牌桶，超额就不排进发送批（丢弃）并按节点计数；查不到发送方时不转发。`qiaoRelayLimit`：每节点一个桶，桶深 100 毫秒，1 分钟无流量的项清掉。`Control.QiaoRelayDrops` 取出并清零各节点的丢弃计数 | 同上。只少转发，不改认证、解密、重新加密与中继的建立；`outside.go` 一字不改 |
 | `qiao_relaylimit_test.go`（新） | 令牌桶：未配置不限、桶深、按节点分开、按时间补充、补充不超过桶深、计数取出即清零、清理空闲项、配置键读取；用上游自带的中继转发测试路径核对超额的包没有发出、计数记在发送方 | 回归 |
+| `lighthouse.go`（M3-A 第八批） | 结构体加一个字段 `qiaoRelayAllow`；`reload` 末尾读 `qiao.relay_allow`；`handleHostQueryReply` 写入中继前经 `qiaoFilterRelays` 过滤 | 端点只向自有网关请求中继（规格“直连探测与出站审计”；发布阻断项 14）。上游里去连 B 时用的中继是 B 自己报告、经灯塔应答传来的，被攻破的成员可以把别的成员报成中继。配置里没有 `qiao.relay_allow` 时行为与上游相同 |
+| `qiao_relayallow.go`（新） | `qiaoReloadRelayAllow`：读名单，写错的项丢掉（名单只会变小）；`qiaoFilterRelays`：只留名单里的地址，丢掉的记一条警告 | 同上。只少用中继，不改握手、认证与中继的建立；受保护的 `handshake_manager.go`、`relay_manager.go` 一字不改 |
+| `qiao_relayallow_test.go`（新） | 灯塔应答里有名单外的中继：有名单时不进 `RemoteList`，没有名单时与上游相同；写错的项；去掉配置键后恢复。去掉过滤这一行时本测试失败 | 回归 |
 
 验证：`make upstream-check`（32 个受保护文件除第 7a 节的回移与第 7b 节的原子化补丁外与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
 

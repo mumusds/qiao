@@ -623,17 +623,31 @@ diff -ruN a/lighthouse.go b/lighthouse.go
  	"github.com/mumusds/qiao/third_party/nebula/cert"
  	"github.com/mumusds/qiao/third_party/nebula/config"
  	"github.com/mumusds/qiao/third_party/nebula/header"
-@@ -92,6 +92,9 @@
+@@ -92,6 +92,11 @@
  
  	metrics *MessageMetrics
  	l       *slog.Logger
 +
 +	// qiao: 见 qiao_lhfilter.go
 +	qiaoQueryFilter atomic.Pointer[LighthouseQueryFilter]
++	// qiao: 见 qiao_relayallow.go
++	qiaoRelayAllow atomic.Pointer[[]netip.Addr]
  }
  
  // NewLightHouseFromConfig will build a Lighthouse struct from the values provided in the config object
-@@ -1233,6 +1236,11 @@
+@@ -407,6 +412,11 @@
+ 		}
+ 	}
+ 
++	// qiao: 见 qiao_relayallow.go
++	if initial || c.HasChanged("qiao.relay_allow") {
++		lh.qiaoReloadRelayAllow(c)
++	}
++
+ 	return nil
+ }
+ 
+@@ -1233,6 +1243,11 @@
  		return
  	}
  
@@ -645,6 +659,16 @@ diff -ruN a/lighthouse.go b/lighthouse.go
  	found, ln, err := lhh.lh.queryAndPrepMessage(queryVpnAddr, func(c *cache) (int, error) {
  		n = lhh.resetMeta()
  		n.Type = NebulaMeta_HostQueryReply
+@@ -1386,7 +1401,8 @@
+ 		}
+ 		return
+ 	}
+-	relays := n.Details.GetRelays()
++	// qiao: 只留 qiao.relay_allow 里的中继（见 qiao_relayallow.go）
++	relays := lhh.lh.qiaoFilterRelays(certVpnAddr, n.Details.GetRelays())
+ 
+ 	lhh.lh.Lock()
+ 	am := lhh.lh.unlockedGetRemoteList([]netip.Addr{certVpnAddr})
 diff -ruN a/main.go b/main.go
 --- a/main.go
 +++ b/main.go

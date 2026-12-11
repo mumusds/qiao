@@ -50,56 +50,12 @@ source test/integration/lib/web.sh
 OLD_V=v0.9.0
 NEW_V=v1.0.0-rc.1
 OLD_COMMIT="${OLD_COMMIT:-43bac46160c2b2e92070c8e9b9cf1f863c9233be}"
-ARCH="linux-$(go env GOARCH)"
-OTHER_ARCH=linux-arm64; [ "$ARCH" = linux-arm64 ] && OTHER_ARCH=linux-amd64
-declare -A R NSH=([g]="$G" [s]="$S" [a]="$A" [b]="$B") COMP=([g]=qiao-gateway [s]=qiao-admin [a]=qiao-client [b]=qiao-client)
-for h in g s a b; do R[$h]="$W/root-$h"; done
-IB() { echo "${R[$1]}/usr/local/bin/$2"; }                      # 主机 程序 → 装好的程序（经 current 链到当前版本）
-sctl() { "$W/svc/systemctl-$1" "${@:2}"; }                      # 主机 动作 单元：经桩操作服务
-pidof_unit() { cat "$W/svc/$1.$2.pid" 2>/dev/null || true; }    # 主机 单元 → 桩记下的进程号
-ctl() { local n="$1"; shift; local cmd="$1"; shift; in_ns "${NSH[$n]}" "$(IB "$n" qiaoctl)" "$cmd" --dir "$W/$n" --socket "$SOCKS/$n.sock" "$@"; }
-problem() { ctl "$1" rules --json | jget proof_problem; }
-wait_proof() { # 节点：等到有有效的状态证明（本机接口答不上来不算）
-  local v
-  for _ in $(seq 150); do
-    v="$(ctl "$1" rules --json 2>/dev/null | jget proof_valid_until 2>/dev/null || true)"
-    [ -n "$v" ] && [ "$v" != 0 ] && [ -z "$(problem "$1" 2>/dev/null || echo x)" ] && return 0; sleep 0.2
-  done; return 1
-}
+source test/integration/m3a/hosts.sh
 schema() { python3 -c 'import sqlite3,sys;print(sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True).execute("select max(version) from schema_migrations").fetchone()[0])' "$1"; }
-seqof() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["sequence"])' "$1/release.json"; }
-hw() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["state"]["sequence"])' "${R[$1]}/var/lib/qiao/installed/trust.json"; }  # 主机 → 本机高水位
-cur() { readlink "${R[$1]}/opt/qiao/${COMP[$1]}/current"; }
-gw_up() { for _ in $(seq 100); do in_ns "$S" bash -c "exec 3<>/dev/tcp/$GIP/8443" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
-calls() { cat "$W/svc/$1.calls" 2>/dev/null | cut -d' ' -f2- || true; }   # 主机 → 桩收到的调用（不带时刻）
-mark() { : >"$W/svc/$1.calls"; }                                         # 清空调用记录
 cnt() { grep -oF -- "$1" "$W/page.html" | wc -l; }                          # 刚取的页面里某段文字出现几次
 VERSTR="程序 <span class=\"mono nowrap\">$NEW_V</span>"
 
-svc_cleanup() { for f in "$W"/svc/*.pid; do [ -f "$f" ] && kill_tree "$(cat "$f")"; done 2>/dev/null || true; }
-trap 'svc_cleanup; lab_cleanup' EXIT
-
 say "== 0 构建与签名"
-build() { # 版本 提交 输出目录 [old：给旧提交配上当前的打包脚本]
-  local v="$1" c="$2" out="$3" src="$W/src-$1"
-  git clone -q "$REPO" "$src"
-  git -C "$src" checkout -q "$c"
-  if [ "${4:-}" = old ]; then
-    git -C "$REPO" archive HEAD scripts/release | tar -x -C "$src"
-    # 旧版本的客户端还没有开机保护单元
-    python3 - "$src/scripts/release/relkit/main.go" <<'EOF'
-import sys
-p = sys.argv[1]; s = open(p).read()
-old = 'units: []string{"qiaod.service", "qiao-guard.service"}'
-assert s.count(old) == 1
-open(p, "w").write(s.replace(old, 'units: []string{"qiaod.service"}').replace("（qiaod 与 qiao-guard.service）", "（qiaod）"))
-EOF
-    git -C "$src" add -A
-    git -C "$src" -c user.name=lab -c user.email=lab@lab.invalid commit -qm "实验：给第 4C 批之后的提交配上发行构建脚本"
-  fi
-  (cd "$src" && RELEASE_VERSION="$v" RELEASE_OUT="$out" scripts/release/build.sh) >"$W/build-$v.log" 2>&1 || { tail -20 "$W/build-$v.log"; bad "构建 $v 失败"; exit 1; }
-}
-reuse() { cp -a "$1" "$2"; rm -rf "$2/roots" "$2"/release.json* "$2/allowed_signers"; }
 if [ -n "${OLD_DIST:-}" ]; then reuse "$OLD_DIST" "$W/dist-old"; note "旧版本用给出的构建输出"; else build "$OLD_V" "$OLD_COMMIT" "$W/dist-old" old; note "旧版本 $OLD_V 构建自 ${OLD_COMMIT:0:12}（配当前的打包脚本，客户端包不含 qiao-guard.service）"; fi
 if [ -n "${NEW_DIST:-}" ]; then reuse "$NEW_DIST" "$W/dist-new"; note "候选版用给出的构建输出"; else build "$NEW_V" "$(git rev-parse HEAD)" "$W/dist-new"; note "候选版 $NEW_V 构建自 HEAD $(git rev-parse --short=12 HEAD)"; fi
 for d in old new; do
@@ -107,19 +63,10 @@ for d in old new; do
   c="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"][:12])' "$W/dist-$d/BUILD-INFO.json")"
   note "dist-$d：$v，提交 $c"
 done
-head -c 32 /dev/urandom | base64 >"$W/pub.unlock"; chmod 600 "$W/pub.unlock"
-PUB="$W/publisher"; PA=("$BIN/qiao-admin" release)
-"${PA[@]}" init --dir "$PUB" --unlock-file "$W/pub.unlock" >"$W/pubinit.out"
-RFP="$(grep -o 'SHA256:[0-9a-f]\{64\}' "$W/pubinit.out" | head -1)"
-sign() { rm -rf "$2"; cp -a "$1" "$2"; "${PA[@]}" sign --dir "$PUB" --unlock-file "$W/pub.unlock" "$2" >>"$W/sign.out" 2>&1; }
+publisher_init
 sign "$W/dist-old" "$W/d1"; sign "$W/dist-new" "$W/d2"; sign "$W/dist-old" "$W/d3"
 [ "$(seqof "$W/d1") $(seqof "$W/d2") $(seqof "$W/d3")" = "1 2 3" ] && ok "发布者签出三份清单：序号 1 $OLD_V、序号 2 $NEW_V、序号 3 $OLD_V（合法回退）；发布根指纹 ${RFP:0:23}…" || bad "签名：$(tail -3 "$W/sign.out")"
-# 升级用的 qiao-install：从候选版的网关包里取出，取之前用 sha256sum 对照清单（清单的签名由 qiao-install 自己再核）
-PKG="qiao-gateway_${NEW_V}_${ARCH}.tar.gz"
-WANT="$(python3 -c 'import json,sys;print([f["sha256"] for f in json.load(open(sys.argv[1]))["files"] if f["name"]==sys.argv[2]][0])' "$W/d2/release.json" "$PKG")"
-[ "$(sha256sum "$W/d2/$PKG" | cut -d' ' -f1)" = "$WANT" ] || { bad "$PKG 与清单不符"; exit 1; }
-mkdir -p "$W/inst"; tar -xzf "$W/d2/$PKG" -C "$W/inst"
-NI="$W/inst/${PKG%.tar.gz}/bin/qiao-install"
+take_installer "$W/d2" "$NEW_V" || { bad "qiao-gateway_${NEW_V}_${ARCH}.tar.gz 与清单不符"; exit 1; }
 "$NI" version | grep -q " $NEW_V " && ok "取出候选版的 qiao-install（$("$NI" version)）" || bad "qiao-install 版本不对：$("$NI" version)"
 
 say "== 1 用 $OLD_V 搭网"
@@ -129,92 +76,10 @@ for h in g s a b; do
 done
 [ "$(cur g) $(cur s) $(cur a) $(cur b)" = "releases/$OLD_V releases/$OLD_V releases/$OLD_V releases/$OLD_V" ] && ok "四台主机从序号 1 的清单装上 $OLD_V（首次安装核对发布根指纹）" || bad "安装：$(cur g) $(cur s) $(cur a) $(cur b)"
 "$(IB a qiaod)" version | grep -q " $OLD_V " && ok "装好的程序报出 $OLD_V（$("$(IB a qiaod)" version | cut -d' ' -f1-2)）" || bad "装好的 qiaod 版本不对"
+make_shims
 
-# systemctl 桩：每台主机一份
-mkdir -p "$W/svc"
-mkshim() { # 主机 命名空间 状态目录 隧道监听地址 本机组件的状态目录名（client、gateway、admin）
-  cat >"$W/svc/systemctl-$1" <<EOF
-#!/bin/bash
-# 实验网的 systemctl 桩（主机 $1）
-H=$1; NS=$2; ROOT=${R[$1]}; SD=$3; LISTEN=$4; OWN=$5; W=$W; SOCKS=$SOCKS; GIP=$GIP
-EOF
-  cat >>"$W/svc/systemctl-$1" <<'EOF'
-echo "$(date +%s%3N) $*" >>"$W/svc/$H.calls"
-act="${1:-}"; unit="${2:-}"; pidf="$W/svc/$H.$unit.pid"
-# 进程被杀后可能成为僵尸（容器的 1 号进程不回收），kill -0 仍然成功；systemd 知道主进程已退出，这里按状态 Z 判为不在运行
-alive() { [ -s "$pidf" ] || return 1; local p; p="$(cat "$pidf")"; kill -0 "$p" 2>/dev/null && [ "$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null)" != Z ]; }
-# 本机组件的状态目录换成实验网目录；别的组件的状态目录在这台主机上不存在（例如签名器单元的“不在网关主机上”条件）
-mapp() { sed -E -e "s#/usr/local/bin/#$ROOT/usr/local/bin/#g" -e "s#/var/lib/qiao/$OWN([/ ]|\$)#$SD\1#g" -e "s#/var/lib/qiao/(client|gateway|admin)#$W/svc/absent-$H/\1#g" -e "s#%d/unlock#$W/unlock#g" -e "s#/usr/sbin/nft#nft#g"; }
-case "$act" in
-daemon-reload|enable|disable) exit 0 ;;
-is-active) if alive; then echo active; exit 0; fi; echo inactive; exit 3 ;;
-show) pidf="$W/svc/$H.${@: -1}.pid"; if alive; then cat "$pidf"; else echo 0; fi; exit 0 ;;   # 只支持 show -p MainPID --value 单元
-stop)
-  if alive; then
-    p="$(cat "$pidf")"; kill -TERM "$p" 2>/dev/null
-    for _ in $(seq 150); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
-    kill -KILL "$p" 2>/dev/null
-  fi
-  rm -f "$pidf"; exit 0 ;;
-start)
-  uf="$ROOT/etc/systemd/system/$unit"
-  [ -f "$uf" ] || { echo "Unit $unit not found." >&2; exit 5; }
-  while read -r c; do   # ConditionPathExists 不满足时 systemd 跳过单元，start 照样返回成功
-    c="$(echo "$c" | mapp)"
-    if [ "${c#!}" != "$c" ]; then [ -e "${c#!}" ] && exit 0; else [ -e "$c" ] || exit 0; fi
-  done < <(sed -n 's/^ConditionPathExists=//p' "$uf")
-  cmd="$(sed -n 's/^ExecStart=//p' "$uf" | mapp)"
-  extra=""
-  case "$unit" in
-  qiaod.service) extra="--listen $LISTEN --sync-interval 3s --probe-interval 1s --socket $SOCKS/$H.sock" ;;
-  qiao-signer.service) extra="--bootstrap $W/g/bootstrap.json --interval 3s" ;;
-  qiao-gateway.service) "$ROOT/usr/local/bin/qiao-gateway" serve -h 2>&1 | grep -q -- -install-root && extra="--install-root $ROOT" ;;
-  esac
-  if grep -q '^Type=oneshot' "$uf"; then ip netns exec "$NS" $cmd $extra >>"$W/svc/$H.$unit.log" 2>&1; exit $?; fi
-  alive && exit 0
-  rm -f "$pidf"
-  setsid bash -c "echo \$\$ >'$pidf'; exec ip netns exec '$NS' $cmd $extra" >>"$W/svc/$H.$unit.log" 2>&1 </dev/null &
-  for _ in $(seq 100); do [ -s "$pidf" ] && break; sleep 0.02; done
-  # 实验：新程序起来之后杀掉调用者（qiao-install），模拟切换途中被 SIGKILL（T13）。
-  # 标记 “tcp 地址 端口”：等新程序开始监听；“sleep 秒数”：等这么久（调用者在等本命令返回，等多久都不会越过这一步）
-  if [ -f "$W/svc/$H.kill-after-start" ]; then
-    read -r how x y <"$W/svc/$H.kill-after-start"; rm -f "$W/svc/$H.kill-after-start"
-    case "$how" in
-    tcp) for _ in $(seq 150); do ip netns exec "$NS" bash -c "exec 3<>/dev/tcp/$x/$y" 2>/dev/null && break; sleep 0.1; done ;;
-    sleep) sleep "$x" ;;
-    esac
-    kill -KILL "$PPID"
-  fi
-  exit 0 ;;
-*) echo "桩不支持：$*" >&2; exit 1 ;;
-esac
-EOF
-  chmod +x "$W/svc/systemctl-$1"
-}
-mkshim g "$G" "$W/g" "$GIP:4242" gateway; mkshim s "$S" "$W/s" - admin; mkshim a "$A" "$W/a" "$AIP:4242" client; mkshim b "$B" "$W/b" "$BIP:4242" client
-
-printf 'unlock-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/unlock"; chmod 600 "$W/unlock"
-ADM=(in_ns "$S" "$(IB s qiao-admin)")
-"${ADM[@]}" init "${AF[@]}" >"$W/init.out"
-FP="$(sed -n 's/^信任根指纹：//p' "$W/init.out")"
-GWI=(in_ns "$G" "$(IB g qiao-install)" gateway --dir "$W/g" --unlock-file "$W/unlock")
-GW=(in_ns "$G" "$(IB g qiao-gateway)")
-"${GWI[@]}" --trust "$W/s/trust.json" --trust-fingerprint "$FP" --listen "$GIP:8443" --public-url "https://$GIP:8443" --tunnel-listen "$GIP:4242" >"$W/gwi.out"
-"${ADM[@]}" gateway-cert "${AF[@]}" --pub "$W/g/gateway-tunnel.pub" --out "$W/gw.crt" >"$W/gwcert.out"
-"${GWI[@]}" --tunnel-cert "$W/gw.crt" >"$W/gwi2.out"
-web_setup
+gateway_setup
 sctl g start qiao-gateway.service; gw_up || bad "网关没有起来：$(tail -3 "$W/svc/g.qiao-gateway.service.log")"
-enroll_h() { # 节点：用装好的 qiao-install 入网
-  local n="$1" d="$W/$1"
-  "${GW[@]}" invite --dir "$W/g" --out "$d.invite" >/dev/null
-  local inst=(in_ns "${NSH[$n]}" "$(IB "$n" qiao-install)" client --dir "$d" --unlock-file "$W/unlock")
-  [ "$(rc "${inst[@]}" --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP" --invite-file "$d.invite" --name "node-$n")" = 3 ] || { bad "$n 提交申请：$(tail -2 "$W/last.out")"; return; }
-  local st; st="$(ctl "$n" status --json || true)"
-  "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$st" | jget enrollment_id)" --fingerprint "$(echo "$st" | jget fingerprint)" >/dev/null
-  [ "$(rc "${inst[@]}")" = 0 ] || bad "$n 领取身份：$(tail -2 "$W/last.out")"
-  st="$(ctl "$n" status --json)"
-  DEV[$n]="$(echo "$st" | jget device_id)"; VIP[$n]="$(echo "$st" | jget virtual_ip)"
-}
 enroll_h a; enroll_h b
 sctl s start qiao-signer.service; sctl a start qiaod.service; sctl b start qiaod.service
 wait_proof a && wait_proof b && ok "旧版本的网关、签名器、A、B 经桩按单元文件启动，A、B 拿到状态证明" || bad "A、B 没有拿到状态证明"

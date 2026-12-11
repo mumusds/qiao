@@ -95,6 +95,8 @@ type LightHouse struct {
 
 	// qiao: 见 qiao_lhfilter.go
 	qiaoQueryFilter atomic.Pointer[LighthouseQueryFilter]
+	// qiao: 见 qiao_relayallow.go
+	qiaoRelayAllow atomic.Pointer[[]netip.Addr]
 }
 
 // NewLightHouseFromConfig will build a Lighthouse struct from the values provided in the config object
@@ -408,6 +410,11 @@ func (lh *LightHouse) reload(c *config.C, initial bool, r *config.Reload) error 
 		if !initial && !slices.Equal(before, lh.GetRelaysForMe()) {
 			lh.TriggerUpdate()
 		}
+	}
+
+	// qiao: 见 qiao_relayallow.go
+	if initial || c.HasChanged("qiao.relay_allow") {
+		lh.qiaoReloadRelayAllow(c)
 	}
 
 	return nil
@@ -1394,7 +1401,8 @@ func (lhh *LightHouseHandler) handleHostQueryReply(n *NebulaMeta, fromVpnAddrs [
 		}
 		return
 	}
-	relays := n.Details.GetRelays()
+	// qiao: 只留 qiao.relay_allow 里的中继（见 qiao_relayallow.go）
+	relays := lhh.lh.qiaoFilterRelays(certVpnAddr, n.Details.GetRelays())
 
 	lhh.lh.Lock()
 	am := lhh.lh.unlockedGetRemoteList([]netip.Addr{certVpnAddr})

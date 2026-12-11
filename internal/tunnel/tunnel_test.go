@@ -279,7 +279,7 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 	if strings.Count(a, `"cidr":"10.77.0.3/32"`) != 1 {
 		t.Errorf("重复或不合规的规则没有被去掉: %s", a)
 	}
-	for _, want := range []string{`"relays":["10.77.0.1"]`, `"hosts":["10.77.0.1"]`, `"inbound_action":"drop"`, `"outbound_action":"drop"`, `"cipher":"aes"`,
+	for _, want := range []string{`"relays":["10.77.0.1"]`, `"relay_allow":["10.77.0.1"]`, `"hosts":["10.77.0.1"]`, `"inbound_action":"drop"`, `"outbound_action":"drop"`, `"cipher":"aes"`,
 		`"promote_cooldown":"30s"`, `"promote_interval":"5s"`, `"promote_interval_max":"20s"`} {
 		if !strings.Contains(a, want) {
 			t.Errorf("缺少 %s", want)
@@ -293,6 +293,9 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 	}
 	if strings.Contains(gw, "promote_") || strings.Contains(a, "drop_inactive") {
 		t.Error("回切冷却只给端点，空闲回收只给网关")
+	}
+	if strings.Contains(gw, "relay_allow") {
+		t.Error("中继名单只给端点：网关自己不经中继连别人")
 	}
 	// 超出范围的值被拒绝，不静默截断。
 	for _, bad := range []Tuning{{AliveInterval: 1500 * time.Millisecond}, {PendingDeletion: 500 * time.Millisecond}, {PromoteCooldown: time.Millisecond},

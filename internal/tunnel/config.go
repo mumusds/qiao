@@ -173,10 +173,13 @@ func render(in renderInput) (string, error) {
 		// 候选地址只从自己的网关拿；网关按许可关系过滤（GW-02）。
 		cfg["lighthouse"] = map[string]any{"am_lighthouse": false, "hosts": []string{gw}, "interval": 30}
 		// 中继只有自己的网关这一个，没有手动开关，也没有别的中继可回退（发布阻断项“回退到非自有中继”）。
+		// relays 是本机向网关报告的“经谁可以找到我”；去连别人时用的是对方报告、经网关应答传来的中继，
+		// relay_allow 把它也限定为自己的网关（third_party/nebula/qiao_relayallow.go）。
 		cfg["relay"] = map[string]any{"am_relay": false, "use_relays": true, "relays": []string{gw}}
 		cfg["punchy"] = map[string]any{"punch": true, "respond": true}
 		// 回切冷却与直连探测频率上限（NET-01；third_party/nebula/qiao_promote.go）。
 		cfg["qiao"] = map[string]any{
+			"relay_allow":          []string{gw},
 			"promote_cooldown":     t.PromoteCooldown.String(),
 			"promote_interval":     t.PromoteInterval.String(),
 			"promote_interval_max": t.PromoteIntervalMax.String(),
