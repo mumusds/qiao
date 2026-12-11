@@ -183,6 +183,9 @@ func (a *Admin) signStateStep(ctx context.Context, tx *sql.Tx, desired *[]core.R
 	if !same || bump > 0 {
 		memVer += step
 		signed, err := core.Sign(a.policy, core.MembershipSnapshot{StateHeader: hdr(memVer, parentOf(memRaw)), Members: members})
+		if errors.Is(err, core.ErrTooLarge) {
+			return nil, 0, fmt.Errorf("%w（%d 台在网设备）", ErrMembershipFull, len(members))
+		}
 		if err != nil {
 			return nil, 0, err
 		}
@@ -207,6 +210,9 @@ func (a *Admin) signStateStep(ctx context.Context, tx *sql.Tx, desired *[]core.R
 	if !same || bump > 0 {
 		revVer += step
 		signed, err := core.Sign(a.policy, core.RevocationState{StateHeader: hdr(revVer, parentOf(revRaw)), RevokedCertFingerprints: revFPs, RevokedDeviceIDs: revIDs})
+		if errors.Is(err, core.ErrTooLarge) {
+			return nil, 0, fmt.Errorf("%w（已撤销 %d 台）", ErrRevocationFull, len(revIDs))
+		}
 		if err != nil {
 			return nil, 0, err
 		}
@@ -350,6 +356,44 @@ func currentState(ctx context.Context, db *store.DB) (*State, error) {
 
 // CurrentState 返回当前的三份对象；尚未签过时各项为 nil。
 func (a *Admin) CurrentState(ctx context.Context) (*State, error) { return currentState(ctx, a.db) }
+
+// 成员快照与撤销状态都是单个签名对象，受 core.MaxObjectSize（64 KiB）限制：
+// 成员快照每台在网设备一条，约 973 台到顶；撤销状态记着本信任世代撤销过的全部设备，只增不减，
+// 约 680 台到顶，之后不能再撤销，只能做信任世代轮换（dev/13）。条目大小固定，见 M3-A 第十二批交接。
+var (
+	ErrMembershipFull = errors.New("admin: 成员快照已到签名对象上限（64 KiB），不能再增加在网设备")
+	ErrRevocationFull = errors.New("admin: 撤销状态已到签名对象上限（64 KiB），本信任世代不能再撤销设备；须做信任世代轮换（docs/dev/13）")
+)
+
+// Usage 是成员快照与撤销状态两份签名对象的大小（字节）与条目数，用来在到顶之前提醒管理员。
+type Usage struct {
+	MembershipBytes, Members int
+	RevocationBytes, Revoked int
+}
+
+// Usage 读出当前两份对象的大小与条目数；还没签过的一项为零。
+func (a *Admin) Usage(ctx context.Context) (Usage, error) {
+	st, err := currentState(ctx, a.db)
+	if err != nil {
+		return Usage{}, err
+	}
+	var u Usage
+	if st.Membership != nil {
+		var m core.MembershipSnapshot
+		if err := core.Verify(st.Membership, a.Trust.NetworkID, a.Trust.Resolver(), &m); err != nil {
+			return Usage{}, fmt.Errorf("admin: 本地保存的成员快照验证失败: %w", err)
+		}
+		u.MembershipBytes, u.Members = len(st.Membership), len(m.Members)
+	}
+	if st.Revocation != nil {
+		var r core.RevocationState
+		if err := core.Verify(st.Revocation, a.Trust.NetworkID, a.Trust.Resolver(), &r); err != nil {
+			return Usage{}, fmt.Errorf("admin: 本地保存的撤销状态验证失败: %w", err)
+		}
+		u.RevocationBytes, u.Revoked = len(st.Revocation), len(r.RevokedDeviceIDs)
+	}
+	return u, nil
+}
 
 // ---------- 状态签名器 ----------
 

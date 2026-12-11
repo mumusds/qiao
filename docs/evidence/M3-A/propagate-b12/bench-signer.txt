@@ -1,0 +1,10 @@
+goos: linux
+goarch: amd64
+pkg: github.com/mumusds/qiao/internal/admin
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkSignerStateKey/devices=50-4         	   19005	     62443 ns/op	   22503 B/op	      86 allocs/op
+BenchmarkSignerStateKey/devices=900-4        	    6190	    185030 ns/op	  155164 B/op	      88 allocs/op
+BenchmarkSignerIssue/devices=50-4            	     188	   6676472 ns/op	  495040 B/op	    4386 allocs/op
+BenchmarkSignerIssue/devices=900-4           	      10	 104092479 ns/op	 5568855 B/op	   56412 allocs/op
+PASS
+ok  	github.com/mumusds/qiao/internal/admin	51.272s

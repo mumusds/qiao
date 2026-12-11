@@ -27,13 +27,16 @@ var (
 )
 
 type fixture struct {
-	t   *testing.T
+	t   testing.TB
 	dir string // 管理端状态目录（状态签名器从这里打开）
 	adm *admin.Admin
 	now time.Time
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureOn(t, overlay) }
+
+// newFixtureOn 在给定的组网网段上初始化管理端（基准测试要比 /24 多的设备）。
+func newFixtureOn(t testing.TB, overlay netip.Prefix) *fixture {
 	t.Helper()
 	f := &fixture{t: t, now: time.Now().Truncate(time.Second)}
 	clock := func() time.Time { return f.now }

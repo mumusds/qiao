@@ -4,7 +4,8 @@
 # 候选包用 test/integration/lib/candidate.sh 生成；不给 QIAO_DIST 时从当前源码编译（只用于调试脚本，结果不作证据）。
 # 需要 root 与 make lab-up（用其中的 G、S 与网桥）；另建 PROP_O 个观察端 qiao-o01…（底层 192.0.2.101 起）与
 # PROP_V 个被撤销端 qiao-v01…（底层 192.0.2.151 起），结束时删掉。
-# 服务参数全取产品默认：同步 15 秒、路径探测 5 秒；签名器登记簿有变化时 2 秒内另签（dev/10）。
+# 服务参数全取产品默认：同步 15 秒、路径探测 5 秒；签名器按默认间隔查看登记簿，有变化即另签（dev/10）。
+# SIGNER_ARGS="--poll 2s" 可复现第十二批之前的查看间隔，用于改前改后对比。
 #
 # NFR-03 原文：“在线撤销传播 P95 ≤5 秒……持续流和新连接至少测 100 次……中央设备撤销从权威状态源受理到端点执行计。
 # 使用各端独立日志核对”。做法：
@@ -21,7 +22,9 @@
 #   0 搭建：网关、签名器、全部端点入网并起服务；发布中央策略，等全部设备签名确认已生效
 #   1 授权与心跳流
 #   2 逐台撤销，记各观察端的执行时刻
-#   3 汇总：P50、P95、最大；P95 ≤5 秒为通过
+#   3 汇总：P50、P95、最大；P95 ≤5 秒为通过。另按签名器日志（“已为新的权威状态签发证明”的时刻与 took_ms）
+#     把每个样本拆成四段：撤销命令、命令返回到签名器开始这一轮、这一轮（签发、写最新提交记录、交给网关）、
+#     网关收下到观察端执行（状态提示、同步、验签、装规则）
 #   4 秘密
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -113,12 +116,13 @@ m="$(alive 2000 $(pairs_of "${VIC[@]}"))"
 [ "$m" = 0 ] && ok "$(( PROP_O * PROP_V )) 条心跳连接都在送达（每 50 毫秒一行）" || bad "心跳没有送达的有 $m 对"
 
 say "== 2 逐台撤销：从发出撤销命令起，到每台观察端自己的日志写下“规则已更新”"
-CSV="$OUT/propagate.csv"; echo "victim,observer,revoke_start_ms,revoke_return_ms,exec_ms,propagate_ms,last_rx_after_exec_ms" >"$CSV"
+CSV="$OUT/propagate.csv"; echo "victim,observer,revoke_start_ms,revoke_return_ms,exec_ms,propagate_ms,last_rx_after_exec_ms,signed_ms,sign_took_ms" >"$CSV"
 FLOWBAD=0; NEWBAD=0; MISS=0
 for k in "${!VIC[@]}"; do v="${VIC[$k]}"
   sleep "$(python3 -c "import random; print(round(random.uniform(0, $PROP_GAP), 2))")"
   m="$(alive 2000 $(pairs_of "$v"))"; [ "$m" = 0 ] || note "$v 撤销之前有 $m 台观察端 2 秒内没收到它的心跳"
   declare -A LN=(); for o in "${OBS[@]}"; do LN[$o]="$(wc -l <"$W/$o.qiaod.log")"; done
+  SL="$(wc -l <"$W/signer.log")"
   t0=$(ms)
   "${ADM[@]}" revoke "${AF[@]}" --device "${DEV[$v]}" >/dev/null || bad "撤销 $v 失败"
   t1=$(ms)
@@ -150,11 +154,27 @@ for o in want:
 PY
 )"
   sleep 1   # 让观察端写出执行之后的心跳记录（每 0.1 秒一次）
+  # 撤销之后签名器第一次为新状态签发：完成时刻（日志行的时刻）与这一轮的用时
+  sg="$(python3 - "$W/signer.log" "$SL" "$t0" <<'PY'
+import datetime, re, sys
+path, skip, t0 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+for i, line in enumerate(open(path, errors="replace")):
+    if i < skip or "msg=已为新的权威状态签发证明" not in line:
+        continue
+    ts = line.split(" ", 1)[0].removeprefix("time=")
+    t = int(datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+    m = re.search(r"took_ms=(\d+)", line)
+    if t >= t0 and m:
+        print(t, m.group(1)); break
+else:
+    print(",")
+PY
+)"; read -r sd st <<<"${sg/,/ }"
   while read -r o te; do
-    if [ "$te" = 0 ]; then MISS=$((MISS + 1)); bad "$o 在 $PROP_WAIT 秒内没有执行对 $v 的撤销"; echo "$v,$o,$t0,$t1,,," >>"$CSV"; continue; fi
+    if [ "$te" = 0 ]; then MISS=$((MISS + 1)); bad "$o 在 $PROP_WAIT 秒内没有执行对 $v 的撤销"; echo "$v,$o,$t0,$t1,,,,${sd:-},${st:-}" >>"$CSV"; continue; fi
     lr="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], 0))' "$W/beat/$o.json" "${VIP[$v]}")"
     after=$(( lr - te )); [ "$after" -le "$PROP_TOL" ] || { FLOWBAD=$((FLOWBAD + 1)); note "$o 执行之后 ${after}ms 仍收到 $v 的数据"; }
-    echo "$v,$o,$t0,$t1,$te,$(( te - t0 )),$after" >>"$CSV"
+    echo "$v,$o,$t0,$t1,$te,$(( te - t0 )),$after,${sd:-},${st:-}" >>"$CSV"
   done <<<"$res"
   cp=(); : >"$W/newconn"
   for o in "${OBS[@]}"; do
@@ -180,6 +200,23 @@ sys.exit(0 if len(v) >= 100 and q(0.95) <= 5000 else 2)
 PY
 )" && rr=0 || rr=$?
 note "$r（明细 propagate.csv）"
+python3 - "$CSV" <<'PY' | while read -r line; do note "$line"; done
+import csv, math, sys
+rows = [r for r in csv.DictReader(open(sys.argv[1])) if r["propagate_ms"] and r["signed_ms"] and r["sign_took_ms"]]
+if not rows:
+    print("分段：签名器日志里没有找到本轮签发的时刻"); sys.exit(0)
+def seg(f):
+    v = sorted(f(r) for r in rows)
+    q = lambda p: v[max(0, math.ceil(p * len(v)) - 1)]
+    return f"P50 {q(0.5)}、P95 {q(0.95)}、最大 {v[-1]}"
+i = lambda r, k: int(r[k])
+print(f"分段（毫秒，{len(rows)} 个样本，就近取秩）：")
+print("  从撤销命令返回（登记簿已提交，约等于规格的“受理”）到观察端执行：" + seg(lambda r: i(r, "exec_ms") - i(r, "revoke_return_ms")))
+print("  撤销命令：" + seg(lambda r: i(r, "revoke_return_ms") - i(r, "revoke_start_ms")))
+print("  命令返回到签名器开始这一轮：" + seg(lambda r: i(r, "signed_ms") - i(r, "sign_took_ms") - i(r, "revoke_return_ms")))
+print("  签名器这一轮（签发、写最新提交记录、交给网关）：" + seg(lambda r: i(r, "sign_took_ms")))
+print("  网关收下到观察端执行：" + seg(lambda r: i(r, "exec_ms") - i(r, "signed_ms")))
+PY
 [ "$rr" = 0 ] && ok "在线撤销传播 P95 ≤5 秒，样本 ≥100 个" || bad "在线撤销传播未达 NFR-03：$r"
 for o in "${OBS[@]}"; do grep -c 'msg=规则已更新' "$W/$o.qiaod.log" | sed "s/^/$o 规则已更新 /"; done >"$OUT/rule-updates.txt"
 grep -h 'level=WARN\|level=ERROR' "$W"/o*.qiaod.log 2>/dev/null | sed 's/^time=[^ ]* //' | sort | uniq -c | sort -rn | head -20 >"$OUT/observer-warnings.txt" || true

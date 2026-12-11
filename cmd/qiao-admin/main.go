@@ -214,6 +214,7 @@ func main() {
 	case "signer":
 		life := fs.Duration("lifetime", freshness.DefaultMaxProofLifetime, "每份证明的寿命（POL-05；不超过 15 分钟）")
 		every := fs.Duration("interval", 0, "签发间隔；0 表示寿命的三分之一")
+		poll := fs.Duration("poll", defaultSignerPoll, "查看登记簿的间隔：状态变了（新策略、撤销）就立刻签发，不等签发间隔（NFR-03）")
 		once := fs.Bool("once", false, "签发并推送一次后退出")
 		cpDir := fs.String("checkpoint-dir", "", "独立检查点与最新提交记录（latest.json）的存放目录，宜在另一块盘或另一台设备上；默认是管理端目录下的 checkpoints")
 		cpEvery := fs.Duration("checkpoint-every", checkpoint.DefaultEvery, "写检查点的周期（AUD-03：每日至少一次）；0 表示不写")
@@ -222,7 +223,7 @@ func main() {
 		if *cpDir == "" {
 			*cpDir = filepath.Join(*c.dir, "checkpoints")
 		}
-		err = cmdSigner(ctx, c, *life, *every, *once, checkpointOpts{*cpDir, *cpEvery, *cpKeep})
+		err = cmdSigner(ctx, c, *life, *every, *poll, *once, checkpointOpts{*cpDir, *cpEvery, *cpKeep})
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
@@ -295,7 +296,37 @@ func withAdmin(ctx context.Context, c common, fn func(*admin.Admin) error) error
 		return err
 	}
 	defer a.Close()
-	return fn(a)
+	if err := fn(a); err != nil {
+		return err
+	}
+	if u, err := a.Usage(ctx); err == nil {
+		for _, w := range usageWarnings(u) {
+			fmt.Fprintln(os.Stderr, w)
+		}
+	}
+	return nil
+}
+
+// usageWarnings 在成员快照或撤销状态用到签名对象上限（64 KiB）的八成时提醒管理员，按现有条目大小估算还剩多少。
+func usageWarnings(u admin.Usage) []string {
+	var out []string
+	if pct, more, near := headroom(u.MembershipBytes, u.Members); near {
+		out = append(out, fmt.Sprintf("注意：成员快照已用 %d%%（%d 台在网设备），按现在的条目大小还能再加约 %d 台。到上限后不能再批准新设备。", pct, u.Members, more))
+	}
+	if pct, more, near := headroom(u.RevocationBytes, u.Revoked); near {
+		out = append(out, fmt.Sprintf("注意：撤销状态已用 %d%%（本信任世代已撤销 %d 台），还能再撤销约 %d 台。到上限后不能再撤销，须做信任世代轮换（docs/dev/13），请提前安排。", pct, u.Revoked, more))
+	}
+	return out
+}
+
+// headroom 返回已用百分比、按平均条目大小估算的剩余条数，以及是否已过八成。
+func headroom(size, n int) (pct, more int, near bool) {
+	if size <= 0 || n <= 0 {
+		return 0, 0, false
+	}
+	pct = size * 100 / core.MaxObjectSize
+	more = max(0, core.MaxObjectSize-size) * n / size
+	return pct, more, size*5 >= core.MaxObjectSize*4
 }
 
 // 网关地址与 TLS 公钥指纹取自引导文件。引导文件里的信任根必须就是本管理端的信任根。
@@ -450,7 +481,16 @@ type checkpointOpts struct {
 	keep  int
 }
 
-func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bool, cp checkpointOpts) error {
+// defaultSignerPoll 是签名器查看登记簿的默认间隔。中央撤销从受理到端点执行 P95 ≤5 秒（NFR-03），
+// 这一段是其中等签名器发现变化的部分；查看只读三份对象算摘要，开销见 M3-A 第十二批交接。
+// signerRetry 是一轮没有成功（网关不可达、库写不进、读不到登记簿）之后再试的间隔：每一轮都提交新序号、
+// 重写最新提交记录，不随查看间隔加快。
+const (
+	defaultSignerPoll = 250 * time.Millisecond
+	signerRetry       = 2 * time.Second
+)
+
+func cmdSigner(ctx context.Context, c common, life, every, pollEvery time.Duration, once bool, cp checkpointOpts) error {
 	if cp.every < 0 || cp.keep <= 0 {
 		return errors.New("--checkpoint-every 不能为负，--checkpoint-keep 须大于 0")
 	}
@@ -462,6 +502,9 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 	}
 	if every >= life {
 		return errors.New("--interval 须小于 --lifetime，否则证明会在续签之前到期")
+	}
+	if pollEvery <= 0 || pollEvery > every {
+		return errors.New("--poll 须大于 0、不大于 --interval")
 	}
 	// 签名器不得与网关同机：网关被控时不应同时拿到签发新鲜度证明的能力（部署参数“状态签名器承载点”）。
 	if _, err := os.Stat(filepath.Join(cli.DefaultGatewayDir, "gateway.json")); err == nil {
@@ -499,7 +542,10 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	lastCP := checkpoint.Latest(cp.dir)
 	var latestSeq uint64
+	var roundSeq uint64         // 最近一轮成功送达的证明序号
+	var roundTook time.Duration // 最近一轮从开始签发到网关收下的用时
 	round := func() error {
+		start := time.Now()
 		b, err := sg.Issue(ctx, life)
 		if err != nil {
 			return fmt.Errorf("未签发：%w", err)
@@ -566,6 +612,7 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 			lastCP = time.Unix(f.CreatedAt, 0)
 			log.Info("已写独立检查点", "file", p, "chains", len(res.AuditHeads))
 		}
+		roundSeq, roundTook = p.Sequence, time.Since(start)
 		return nil
 	}
 	if once {
@@ -573,51 +620,65 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 	}
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	log.Info("状态签名器已启动", "network", sg.Trust.NetworkID, "lifetime", life.String(), "interval", every.String())
-	// 按周期续签；另外每两秒看一眼登记簿，状态变了（新策略、撤销）就立刻签发，不等周期。
-	poll := time.NewTicker(2 * time.Second)
+	log.Info("状态签名器已启动", "network", sg.Trust.NetworkID, "lifetime", life.String(), "interval", every.String(), "poll", pollEvery.String())
+	// 按周期续签；另外每隔 pollEvery 看一眼登记簿，状态变了（新策略、撤销）就立刻签发，不等周期。
+	// 一轮没成功时，signerRetry 之内不再试，状态又变了也一样。
+	poll := time.NewTicker(pollEvery)
 	defer poll.Stop()
-	var lastKey string
-	var lastOK time.Time
+	sched := signerSchedule{every: every, retry: signerRetry}
 	storageSick := false // 已记过“库写不进”：每两秒重试，只在开始与恢复时各记一行
-	for {
+	// step 看一眼登记簿，需要时签发一轮。只在应当停止签发时返回错误。
+	step := func() error {
+		if sched.waiting(time.Now()) {
+			return nil
+		}
 		key, kerr := sg.StateKey(ctx)
 		if kerr != nil {
 			log.Warn("读不到登记簿：不签发", "error", kerr)
-		} else if key != lastKey || time.Since(lastOK) >= every {
-			if err := round(); err != nil {
-				if errors.Is(err, errDiverged) || errors.Is(err, admin.ErrRecovering) || errors.Is(err, admin.ErrSignerStale) {
-					// 网关见过更新的或不同的状态：本机的权威状态可能是从旧备份恢复的。再签只会造出分叉，
-					// 置恢复模式（批准、撤销、发布同时停下），停下等人核对。
-					log.Error("停止签发", "error", err)
-					return err
-				}
-				switch {
-				case ctx.Err() != nil:
-				case store.IsStorage(err):
-					// 登记簿写不进（磁盘满、只读、读写出错）：提交序号落不了盘就不签，每两秒重试，恢复后自动继续。
-					// 状态没变时续签不用写库（写入的内容与库里相同），所以只在状态变了而落不了盘时才到这里。
-					if !storageSick {
-						log.Error("签名器的库写不进：停止签发新证明，设备将在最近一份证明的截止时间停止业务；腾出空间或修复磁盘后自动继续", "error", err)
-						storageSick = true
-					}
-				default:
-					log.Warn("本轮证明没有送达", "error", err)
-				}
-				lastOK = time.Now().Add(-every + 2*time.Second) // 失败后下一次轮询就重试
-				if errors.Is(err, admin.ErrNoState) {
-					lastKey = key
-				}
-			} else {
-				if storageSick {
-					log.Info("签名器的库已恢复：继续签发")
-					storageSick = false
-				}
-				if key != lastKey {
-					log.Info("已为新的权威状态签发证明")
-				}
-				lastKey, lastOK = key, time.Now()
+			sched.failed(time.Now())
+			return nil
+		}
+		if !sched.due(time.Now(), key) {
+			return nil
+		}
+		if err := round(); err != nil {
+			if errors.Is(err, errDiverged) || errors.Is(err, admin.ErrRecovering) || errors.Is(err, admin.ErrSignerStale) {
+				// 网关见过更新的或不同的状态：本机的权威状态可能是从旧备份恢复的。再签只会造出分叉，
+				// 置恢复模式（批准、撤销、发布同时停下），停下等人核对。
+				log.Error("停止签发", "error", err)
+				return err
 			}
+			switch {
+			case ctx.Err() != nil:
+			case store.IsStorage(err):
+				// 登记簿写不进（磁盘满、只读、读写出错）：提交序号落不了盘就不签，每两秒重试，恢复后自动继续。
+				// 状态没变时续签不用写库（写入的内容与库里相同），所以只在状态变了而落不了盘时才到这里。
+				if !storageSick {
+					log.Error("签名器的库写不进：停止签发新证明，设备将在最近一份证明的截止时间停止业务；腾出空间或修复磁盘后自动继续", "error", err)
+					storageSick = true
+				}
+			default:
+				log.Warn("本轮证明没有送达", "error", err)
+			}
+			sched.failed(time.Now())
+			if errors.Is(err, admin.ErrNoState) {
+				sched.lastKey = key
+			}
+			return nil
+		}
+		if storageSick {
+			log.Info("签名器的库已恢复：继续签发")
+			storageSick = false
+		}
+		if key != sched.lastKey {
+			log.Info("已为新的权威状态签发证明", "sequence", roundSeq, "took_ms", roundTook.Milliseconds())
+		}
+		sched.done(time.Now(), key)
+		return nil
+	}
+	for {
+		if err := step(); err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -627,3 +688,21 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 		}
 	}
 }
+
+// signerSchedule 决定签名器这一次查看登记簿时要不要签发一轮：状态变了（摘要不同）或到了续签间隔就签；
+// 一轮没成功之后 retry 之内不签。没成功时 lastOK 不变，所以到了重试时刻状态没变也会再签。
+type signerSchedule struct {
+	every, retry    time.Duration
+	lastKey         string // 最近一轮成功签发时登记簿的摘要
+	lastOK, retryAt time.Time
+}
+
+func (s *signerSchedule) waiting(now time.Time) bool { return now.Before(s.retryAt) }
+
+func (s *signerSchedule) due(now time.Time, key string) bool {
+	return key != s.lastKey || now.Sub(s.lastOK) >= s.every
+}
+
+func (s *signerSchedule) done(now time.Time, key string) { s.lastKey, s.lastOK = key, now }
+
+func (s *signerSchedule) failed(now time.Time) { s.retryAt = now.Add(s.retry) }

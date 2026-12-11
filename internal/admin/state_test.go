@@ -132,6 +132,24 @@ func TestCurrentStateEmptyBeforeAnything(t *testing.T) {
 	}
 }
 
+// TestUsage：两份对象的大小与条目数照当前登记簿算，撤销只增不减（第十二批：容量提醒）。
+func TestUsage(t *testing.T) {
+	f := newFixture(t)
+	if u, err := f.adm.Usage(ctx); err != nil || u != (admin.Usage{}) {
+		t.Fatalf("还没签过：%+v %v", u, err)
+	}
+	a := f.approve("甲", "10.77.0.2")
+	f.approve("乙", "10.77.0.3")
+	if err := f.adm.Revoke(ctx, a.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	u, err := f.adm.Usage(ctx)
+	st := f.state()
+	if err != nil || u.Members != 1 || u.Revoked != 1 || u.MembershipBytes != len(st.raw.Membership) || u.RevocationBytes != len(st.raw.Revocation) {
+		t.Fatalf("用量 %+v %v", u, err)
+	}
+}
+
 // 每次签发与撤销都在同一事务里重签成员快照、撤销状态，以及绑定成员版本的策略（POL-07）。
 func TestStateResignedOnApproveAndRevoke(t *testing.T) {
 	f := newFixture(t)

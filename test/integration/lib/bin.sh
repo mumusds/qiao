@@ -18,5 +18,5 @@ if [ -n "${QIAO_DIST:-}" ]; then
   QIAO_BUILT="候选包 $_v（$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"][:12])' "$QIAO_DIST/release.json")），发布根 $QIAO_RELEASE_FP"
 else
   for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
-  QIAO_BUILT="当前源码编译（$(git rev-parse --short=12 HEAD 2>/dev/null || echo 未知提交)）"
+  QIAO_BUILT="当前源码编译（$(git rev-parse --short=12 HEAD 2>/dev/null || echo 未知提交)$([ -z "$(git status --porcelain --untracked-files=no -- cmd internal third_party go.mod go.sum 2>/dev/null)" ] || echo '，含未提交的改动')）"
 fi
