@@ -183,3 +183,32 @@ func TestTunnelKeyRoundTrip(t *testing.T) {
 		t.Error("格式化输出了隧道私钥")
 	}
 }
+
+// Erase 覆盖后删除普通文件；不跟随符号链接、不碰目录；不存在不算错（CL-06）。
+func TestErase(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "auth.key")
+	os.WriteFile(p, bytes.Repeat([]byte("k"), 5000), 0o600)
+	if err := Erase(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Error("擦除后文件还在")
+	}
+	if err := Erase(p); err != nil {
+		t.Errorf("不存在的文件：%v", err)
+	}
+	target := filepath.Join(dir, "other")
+	os.WriteFile(target, []byte("keep"), 0o600)
+	link := filepath.Join(dir, "link.key")
+	os.Symlink(target, link)
+	if err := Erase(link); err == nil {
+		t.Error("符号链接应当拒绝")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep" {
+		t.Error("链接指向的文件被改了")
+	}
+	if err := Erase(dir); err == nil {
+		t.Error("目录应当拒绝")
+	}
+}

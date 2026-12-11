@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/fxamacker/cbor/v2"
 	"golang.org/x/crypto/argon2"
@@ -299,6 +300,44 @@ func ReadSecretFile(path string) ([]byte, error) {
 		return nil, ErrEmptySecret
 	}
 	return b, nil
+}
+
+// Erase 尽力擦除一个密钥文件（退网，CL-06）：用零覆盖原有长度、落盘，再删除。日志式或写时复制的文件系统、
+// 固态盘不保证覆盖到原来的物理块；文件本身是用解锁秘密加密的，擦除只是多一道。不跟随符号链接；不存在不算错。
+func Erase(path string) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("keystore: %s 不是普通文件，不擦除", path)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	zero := make([]byte, 4096)
+	for left := fi.Size(); left > 0; {
+		n := int64(len(zero))
+		if left < n {
+			n = left
+		}
+		if _, err := f.Write(zero[:n]); err != nil {
+			f.Close()
+			return err
+		}
+		left -= n
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 func cborUnmarshal(b []byte, v any) error { return cbor.Unmarshal(b, v) }

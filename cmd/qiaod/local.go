@@ -19,6 +19,7 @@ import (
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/ipc"
 	"github.com/mumusds/qiao/internal/tunnel"
+	"github.com/mumusds/qiao/internal/version"
 )
 
 // 本文件是本机受限接口背后的实现（ipc.Backend）。接口的处理协程不直接碰任何状态：
@@ -70,6 +71,7 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 	if selfName == "" {
 		selfName = d.en.State.Name
 	}
+	st.Version = version.Version
 	st.Self = ipc.Self{DeviceID: d.en.Binding.DeviceID, Name: selfName, IP: d.en.Binding.VirtualIP,
 		Fingerprint: core.KeyFingerprint(d.en.Binding.AuthPublicKey), CertFingerprint: d.en.Binding.CertFingerprint,
 		CertNotAfter: d.en.Binding.NotAfter, CertWarn: time.Unix(d.en.Binding.NotAfter, 0).Sub(now) <= d.o.certWarn}

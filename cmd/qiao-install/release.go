@@ -64,8 +64,8 @@ func (r *releaseFlags) trust(dir string) (*release.Trust, bool, error) {
 }
 
 func (r *releaseFlags) lock() error {
-	d := filepath.Join(*r.root, release.TrustDir)
-	if err := os.MkdirAll(d, 0o700); err != nil {
+	d, err := release.EnsureLockDir(*r.root)
+	if err != nil {
 		return err
 	}
 	return cli.LockDir(d)
@@ -136,6 +136,12 @@ func installRelease(args []string) (int, error) {
 	if err := r.lock(); err != nil {
 		return cli.ExitFailed, err
 	}
+	if j, err := release.LoadJournal(*r.root, *component); err != nil || j != nil {
+		if err == nil {
+			err = fmt.Errorf("%s 有一次没有完成的升级（%s → %s）：先运行 qiao-install upgrade，它会先回退", *component, j.From, j.To)
+		}
+		return cli.ExitFailed, err
+	}
 	t, first, err := r.trust(dir)
 	if err != nil {
 		return cli.ExitFailed, err
@@ -169,7 +175,7 @@ func installRelease(args []string) (int, error) {
 	}
 	next := map[string]string{
 		"qiao-gateway": "qiao-install gateway（登记信任根、建库、输出引导文件）",
-		"qiao-client":  "qiao-install client（入网）",
+		"qiao-client":  "qiao-install client（入网），再 systemctl enable --now qiao-guard.service qiaod.service（qiao-guard 在开机时、网络上线之前装入出站保护）",
 		"qiao-admin":   "qiao-admin init（在离线的可信管理端建网），或 qiao-admin signer 的服务单元",
 	}[res.Component]
 	fmt.Printf("→ 接下来：systemctl daemon-reload，然后 %s。已在运行的服务要重启才用上新程序。\n", next)

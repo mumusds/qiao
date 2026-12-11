@@ -1,0 +1,44 @@
+{{define "maintenance"}}{{template "head" .}}
+<main>
+<h1>维护</h1>
+<p class="sub">程序版本、发行信任、备份与恢复，以及离线升级的步骤。升级与备份都在主机上做，网站只显示与说明。</p>
+<div class="card">
+<h2>网关程序</h2>
+<dl class="legend kv">
+<dt class="word">版本</dt><dd class="mono">{{.Version}}</dd>
+<dt class="word">源码提交</dt><dd class="mono">{{.Commit}}</dd>
+<dt class="word">规格基线</dt><dd>{{.Spec}}</dd>
+</dl>
+</div>
+<div class="card">
+<h2>发行信任 <span class="src">安装器记录</span></h2>
+{{if .Release}}<dl class="legend kv">
+<dt class="word">发布根指纹</dt><dd class="mono">{{.Release.Fingerprint}}</dd>
+<dt class="word">发布根</dt><dd>第 {{.Release.RootVersion}} 版，{{.Release.RootExpires}} 到期</dd>
+<dt class="word">已装的发行清单</dt><dd>序号 {{.Release.Sequence}}，最低安全版本 {{.Release.MinSecure}}</dd>
+</dl>
+<p class="mute">发布根指纹是首次安装时经独立途径核对过的第 1 版发布根的指纹。以后只有这条根链签署、清单序号不低于这里的发行才装得上。核对新发行时，以发布者经独立途径公布的指纹为准，不要只对照本页。</p>
+{{else if .ReleaseErr}}<div class="note warn">读不出本机的发布信任：{{.ReleaseErr}}</div>
+{{else}}<p class="mute">这台网关不是用发行包装的，没有发行信任可显示。</p>{{end}}
+</div>
+<div class="card">
+<h2>离线升级</h2>
+<ol>
+<li>把发行目录（<code>release.json</code>、<code>roots/</code> 与各组件包）拷到要升级的主机上。先升级网关，再逐台升级设备，最后升级签发端。</li>
+<li>网关主机上以 root 运行 <code>qiao-install upgrade --component qiao-gateway 发行目录</code>。它依次核对签名与本机高水位、解开、自检新程序、停服务并给状态目录做快照、切换、启动、等健康检查；任何一步不过，就切回原版本；原版本用不了新版本改过的状态时，才用快照换回。中途被打断的，再运行同一条命令：新版本已在正常运行就继续完成，否则回退。</li>
+<li>各台设备上运行 <code>qiao-install upgrade --component qiao-client 发行目录</code>。升级期间出站保护不撤：组网流量会中断，但不会从物理网卡发出。<a href="/devices">设备</a>页在线状态下面的程序版本是各设备同步时报上来的，没有签名，只供参考。</li>
+<li>签发端运行 <code>qiao-install upgrade --component qiao-admin 发行目录</code>。</li>
+</ol>
+<p class="mute">谁批准：发行由发布者用发布密钥签署，主机管理员决定何时在主机上装。回退到旧版本同样要发布者为它签一份序号更高的清单，且不低于最低安全版本。升级不需要输入任何秘密；状态目录的快照里有加密保存的密钥，放在主机的 <code>/var/lib/qiao/installed/snapshots</code>，只有 root 可读，每个组件默认留最近 3 份（<code>--keep-snapshots</code>）。</p>
+</div>
+<div class="card">
+<h2>备份与恢复 <span class="src">网关记录</span></h2>
+<dl class="legend kv">
+<dt class="word">最近一次备份</dt><dd>{{if .Backup}}{{ts .Backup.MadeAt}}，状态序号 {{.Backup.StateSeq}}，读回核验 {{if .Backup.Verified}}<span class="chip ok">通过</span>{{else}}<span class="chip bad">没通过</span> {{.Backup.Detail}}{{end}}{{else}}这台网关还没有用 <code>qiao-gateway backup</code> 做过备份{{end}}</dd>
+<dt class="word">最近一次恢复</dt><dd>{{if .Rec.RestoredAt}}{{ts .Rec.RestoredAt}} 从 {{ts .Rec.BackupAt}} 的备份恢复，{{if .Rec.Active}}仍在恢复模式{{else}}{{ts .Rec.EndedAt}} 解除恢复模式{{end}}{{else}}这台网关没有从备份恢复过{{end}}</dd>
+</dl>
+<p class="mute">涉及的秘密：备份用备份秘密（默认就是网关的解锁秘密）加密，恢复要同一份秘密，请与备份分开保存；备份里没有任何端点的私钥，也没有本机自动解锁秘密。读回核验只说明这份文件解得开、库是完整的；恢复演练要在另一台干净主机上用 <code>qiao-gateway restore</code> 做，那台主机上的结果本页看不到，请记进运维记录。</p>
+</div>
+{{if .Admin}}<p class="mute">管理员、受限操作者与只读审计员的账号在<a href="/accounts">账号管理</a>。</p>{{end}}
+</main>
+{{template "foot" .}}{{end}}

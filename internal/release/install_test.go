@@ -230,3 +230,34 @@ func TestFirstTrustNeedsVersion1(t *testing.T) {
 		t.Fatal("首次安装从第 2 版根起步应拒绝")
 	}
 }
+
+// 本机信任可供别的账户读（网关维护页显示发布根指纹）；锁目录与快照只有 root 能进。
+// 早先建成 0700 的信任目录会被放宽到 0755，锁目录不受影响。
+func TestTrustDirModes(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, TrustDir), 0o700)
+	v := signedDir(t, "v1.0.0", 1, goodTar(t, "qiao-client_v1.0.0_linux-amd64", "1"))
+	if err := (&Trust{Fingerprint: "SHA256:x"}).Accept(v).Save(root); err != nil {
+		t.Fatal(err)
+	}
+	l, err := EnsureLockDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Snapshot(root, t.TempDir(), "qiao-client", "v1.0.0", now); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]os.FileMode{
+		filepath.Join(root, TrustDir):            0o755,
+		filepath.Join(root, TrustDir, TrustFile): 0o644,
+		l:                                        0o700,
+		filepath.Join(root, SnapshotsDir):        0o700,
+	} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Errorf("%s：%v", p, err)
+		} else if fi.Mode().Perm() != want {
+			t.Errorf("%s：%v，应为 %v", p, fi.Mode().Perm(), want)
+		}
+	}
+}

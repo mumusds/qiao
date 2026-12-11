@@ -93,3 +93,43 @@ func TestApplyAndVerifyAgainstKernel(t *testing.T) {
 		t.Errorf("移除后读回: %v", err)
 	}
 }
+
+// PersistGuard 写出与 ApplyGuard 相同的规则，0644，不留临时文件；内容没变时不重写；不合规的配置不写（L140）。
+func TestPersistGuard(t *testing.T) {
+	dir := t.TempDir()
+	p := dir + "/" + GuardFileName
+	if err := PersistGuard(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := RenderGuard(cfg)
+	b, err := os.ReadFile(p)
+	if err != nil || string(b) != want {
+		t.Fatalf("写出的规则与 RenderGuard 不同：%v", err)
+	}
+	fi, _ := os.Stat(p)
+	if fi.Mode().Perm() != 0o644 {
+		t.Errorf("权限 %v", fi.Mode().Perm())
+	}
+	if es, _ := os.ReadDir(dir); len(es) != 1 {
+		t.Errorf("目录里有 %d 项，留下了临时文件", len(es))
+	}
+	if err := PersistGuard(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if fi2, _ := os.Stat(p); !os.SameFile(fi, fi2) {
+		t.Error("内容没变也重写了")
+	}
+	other := GuardConfig{TunName: "qiao0", Overlay: netip.MustParsePrefix("10.88.0.0/24")}
+	if err := PersistGuard(p, other); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "10.88.0.0/24") {
+		t.Error("网段变了没有重写")
+	}
+	if err := PersistGuard(p, GuardConfig{TunName: "bad name", Overlay: cfg.Overlay}); !errors.Is(err, ErrBadIfName) {
+		t.Errorf("不合规的接口名：%v", err)
+	}
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "10.88.0.0/24") {
+		t.Error("不合规的配置改了文件")
+	}
+}

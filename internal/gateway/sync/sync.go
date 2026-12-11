@@ -88,7 +88,7 @@ create table state_views(
   proof     blob not null,
   policy    blob not null
 ) strict;
-`})
+`}, store.Migration{Version: 12, SQL: migrationLeave}, store.Migration{Version: 13, SQL: migrationBackup})
 
 var (
 	ErrStale = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -889,6 +889,14 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			return internal(err)
 		}
 	})
+	// 只读：已申请退网、还没有撤销的设备（CL-06）。
+	adminCall(control.PathAdminLeaves, control.ActionLeaves, func(r *http.Request, _ []byte) (any, int, string) {
+		items, err := s.Leaves(r.Context())
+		if err != nil {
+			return internal(err)
+		}
+		return control.LeavesResponse{Items: items}, http.StatusOK, ""
+	})
 	// 只读：签发端从备份恢复后取证据。网关在恢复模式中也照给：每一份都是签名对象，签发端逐份验签、取序号最高的。
 	adminCall(control.PathAdminStateExport, control.ActionStateExport, func(r *http.Request, _ []byte) (any, int, string) {
 		f, err := s.ExportState(r.Context())
@@ -945,6 +953,24 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			internalErr(w, "保存审计批次失败", err)
 		}
 	})
+	mux.HandleFunc("POST "+control.PathLeave, func(w http.ResponseWriter, r *http.Request) {
+		var req control.LeaveRequest
+		if !read(w, r, &req) {
+			return
+		}
+		dev, err := s.Leave(r.Context(), req.Auth)
+		switch {
+		case err == nil:
+			l.Info("设备申请退网，待签发端撤销", "device", dev)
+			s.event(r, "device.leave", dev, "ok", "设备申请退网，待签发端撤销")
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte("{}"))
+		case errors.Is(err, ErrDeviceAuth):
+			fail(w, http.StatusUnauthorized, control.CodeDeviceAuth, err.Error())
+		default:
+			internalErr(w, "记录退网申请失败", err)
+		}
+	})
 	mux.HandleFunc("POST "+control.PathSync, func(w http.ResponseWriter, r *http.Request) {
 		var req control.SyncRequest
 		if !read(w, r, &req) {
@@ -954,6 +980,11 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		if err == nil && req.Ack != nil {
 			if aerr := s.RecordAck(r.Context(), dev, req.Ack); aerr != nil && !errors.Is(aerr, ErrAckRevoked) {
 				l.Warn("设备的策略确认无效，已忽略", "device", dev)
+			}
+		}
+		if err == nil {
+			if verr := s.RecordVersion(r.Context(), dev, req.Version); verr != nil {
+				l.Warn("记录设备上报的版本失败", "device", dev, "error", verr)
 			}
 		}
 		if err != nil {

@@ -41,12 +41,19 @@ import (
 
 const program = "qiao-install"
 
-const usage = `用法：qiao-install <verify|install|gateway|client|ui> [选项]
+const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gateway|client|ui> [选项]
 
   verify   核对一个发行目录：发布根链、清单签名、到期、回退、每个文件的大小与 SHA-256；只读
   install  核对后从发行目录安装一个组件（--component qiao-gateway|qiao-client|qiao-admin）：
              装到 /opt/qiao/<组件>/releases/<版本>，切换 current，程序链到 /usr/local/bin，单元放进 /etc/systemd/system
              首次安装须给 --release-root-fingerprint（发布者经独立途径公布）；以后用本机保存的发布根与高水位
+  upgrade  核对后升级一个已装的组件：自检 → 停服务并快照状态目录 → 切换 → 启动 → 健康检查；
+             不通过就切回原版本，原版本用不了当前状态时才换回快照；上次被打断的升级：新版本在正常运行就
+             继续完成，否则回退。合法回退也用它（发布者签的序号更高的清单）
+  leave    退网，先撤销再删密钥：停 qiaod（出站保护留着）→ 通知网关（记为待撤销）→ 等管理员在签发端撤销、
+             本机收到签名的撤销状态 → 撤出站保护 → 擦除密钥、删状态目录。没等到撤销时密钥保留（退出码 3）；
+             连不上网关或 --no-wait 时照样清理并写明“待远端撤销”（退出码 3）
+  uninstall 只删一个组件的程序与单元（--component）；状态目录与本机信任保留，并提示
   gateway  在网关主机上安装：登记信任根、生成控制通路 TLS 密钥、建库、输出引导文件
              --rotate 换到同一网络的新信任世代（旧库归档，网页账号迁入；见 docs/dev/13）
   client   在端点上安装并入网：核对信任根指纹、生成本机密钥、提交入网申请、领取身份
@@ -75,6 +82,12 @@ func main() {
 		code, err = verifyRelease(os.Args[2:])
 	case "install":
 		code, err = installRelease(os.Args[2:])
+	case "upgrade":
+		code, err = upgradeRelease(os.Args[2:])
+	case "leave":
+		code, err = leave(os.Args[2:])
+	case "uninstall":
+		code, err = uninstall(os.Args[2:])
 	case "gateway":
 		code, err = installGateway(os.Args[2:])
 	case "client":

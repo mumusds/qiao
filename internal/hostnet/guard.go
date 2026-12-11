@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -16,8 +18,9 @@ import (
 // 发往组网网段的包只允许从隧道接口出去。隧道接口不存在或守护进程崩溃时，
 // 内核路由会把这些包改走默认路由；本表在 output 与 forward 钩子上把它们丢弃。
 //
-// 表的寿命独立于守护进程：由安装器写入并随系统启动加载（nftables.service），
-// qiaod 崩溃、被杀或重启都不会移除它。只有卸载流程调用 RemoveGuard。
+// 表的寿命独立于守护进程：qiaod 装入后，它崩溃、被杀、重启或升级时停服务都不会移除这张表；
+// qiaod 同时把规则写进状态目录的 guard.nft，由 qiao-guard.service 在开机时、网络上线之前装入（L140）。
+// 只有退网流程调用 RemoveGuard。
 
 // GuardTable 是保护规则所在的表名。
 const GuardTable = "qiao_guard"
@@ -173,6 +176,50 @@ func ruleMatches(expr []json.RawMessage, c GuardConfig) bool {
 		}
 	}
 	return oif && dst && drop
+}
+
+// GuardFileName 是状态目录里开机加载的保护规则文件（L140）。qiaod 每次装好并核验保护之后写入；
+// qiao-guard.service 在网络上线之前用 nft -f 装入它，重启后 qiaod 启动之前的这段时间也有保护。
+const GuardFileName = "guard.nft"
+
+// PersistGuard 把与 ApplyGuard 相同的规则写成开机加载的文件：先写临时文件、落盘，再改名替换，
+// 断电时要么是旧文件、要么是新文件。权限 0644（只是规则，不含秘密）。
+func PersistGuard(path string, c GuardConfig) error {
+	script, err := RenderGuard(c)
+	if err != nil {
+		return err
+	}
+	if old, err := os.ReadFile(path); err == nil && string(old) == script {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".guard-*.nft")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(script); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // ShowGuard 读出出站保护表的现状（nft 文本），供诊断包使用。需要 root。

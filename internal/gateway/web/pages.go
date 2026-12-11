@@ -35,6 +35,7 @@ func (s *Server) routesPages() {
 	s.mux.HandleFunc("POST /policy/drafts/{id}/withdraw", s.draftWithdraw)
 	s.mux.HandleFunc("GET /audit", s.auditPage)
 	s.mux.HandleFunc("GET /grants", s.grantsPage)
+	s.mux.HandleFunc("GET /maintenance", s.maintenancePage)
 	s.mux.HandleFunc("GET /accounts", s.accountsPage)
 	s.mux.HandleFunc("POST /accounts", s.accountAdd)
 	s.mux.HandleFunc("POST /accounts/{id}", s.accountSet)
@@ -262,6 +263,12 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rev.Members = len(devs)
+	leaving := 0
+	for _, d := range devs {
+		if d.LeaveAt != 0 {
+			leaving++
+		}
+	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) > 100 {
 		q = q[:100]
@@ -291,7 +298,8 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		Revoked    []gwsync.Device
 		Rev        revConfirm
 		StaleAfter string
-	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, s.cfg.Net.RevokedDevices(), rev, control.DurationText(s.cfg.StaleAfter)})
+		Leaving    int
+	}{s.base(r, "设备", se, ""), q, total, s.deviceRows(devs), pend, s.cfg.Net.RevokedDevices(), rev, control.DurationText(s.cfg.StaleAfter), leaving})
 }
 
 // revConfirm：当前撤销名单的版本，成员数，还没签名确认按它执行的成员。
@@ -572,7 +580,7 @@ var actionText = map[string]string{
 	"access.denied": "越权访问", "request.forged": "伪造或过期的请求", "totp.begin": "生成动态码种子", "totp.confirm": "确认动态码", "totp.enable": "开启动态码",
 	"account.add": "添加账号", "account.set": "修改账号", "policy.draft": "提交策略草稿", "policy.draft.withdraw": "撤回策略草稿",
 	"policy.draft.signed": "签署并发布草稿", "policy.draft.rejected": "退回草稿", "smtp.test": "邮件试发",
-	"device.renew": "续证", "device.rename": "设备改名", "gateway.rotate": "信任世代轮换",
+	"device.renew": "续证", "device.rename": "设备改名", "gateway.rotate": "信任世代轮换", "device.leave": "设备申请退网",
 }
 
 // actorText 是不属于任何登录账号的操作者：页面上写明它是谁，不显示内部名。

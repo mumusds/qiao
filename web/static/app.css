@@ -67,6 +67,7 @@ a.stat:hover{border-color:var(--accent);text-decoration:none}
 .legend{display:grid;grid-template-columns:auto 1fr;gap:12px 14px;align-items:baseline;margin:0}
 .legend dt{margin:0;white-space:nowrap}.legend dd{margin:0}
 .legend dt.word{color:var(--mute);font-size:.9rem}
+.legend.kv{grid-template-columns:7rem 1fr}
 .mute{color:var(--mute)}
 .bad{color:var(--bad)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

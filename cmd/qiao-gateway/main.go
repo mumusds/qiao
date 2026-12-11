@@ -30,6 +30,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/web"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/preflight"
+	"github.com/mumusds/qiao/internal/release"
 	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
@@ -92,8 +93,9 @@ func main() {
 		fmt.Println(version.String(program))
 	case "serve":
 		unlockFile := fs.String("unlock-file", "", "解锁秘密文件（网关隧道密钥）")
+		installRoot := fs.String("install-root", "/", "安装根：维护页从这里读安装器保存的发布信任；实验网指向暂存目录")
 		fs.Parse(os.Args[2:])
-		err = serve(*dir, *unlockFile)
+		err = serve(*dir, *unlockFile, *installRoot)
 	case "policy-status":
 		asJSON := fs.Bool("json", false, "输出 JSON")
 		fs.Parse(os.Args[2:])
@@ -188,7 +190,7 @@ func invite(dir string, ttl time.Duration, out string) error {
 	return nil
 }
 
-func serve(dir, unlockFile string) error {
+func serve(dir, unlockFile, installRoot string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	cfg, trust, db, err := open(ctx, dir)
@@ -263,7 +265,8 @@ func serve(dir, unlockFile string) error {
 		}
 	}()
 
-	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log, gatewayCertNotAfter(dir, trust), relayLimited)
+	releaseTrust := func() (*release.Trust, error) { return release.LoadTrust(installRoot) }
+	site, err := startWeb(ctx, dir, unlockFile, cfg, db, cert, syn, svc, log, gatewayCertNotAfter(dir, trust), relayLimited, releaseTrust)
 	if err != nil {
 		return err
 	}

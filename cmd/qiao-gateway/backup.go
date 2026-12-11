@@ -106,6 +106,19 @@ func cmdBackup(dir string, args []string) error {
 	for _, f := range files {
 		names = append(names, f.Name)
 	}
+	// 读回核验（L152）：重新读文件、用同一份秘密解密，库通过完整性检查，序号与写入时相同。结果记进库，维护页显示。
+	rec := gwsync.BackupRecord{MadeAt: now.Unix(), StateSeq: seq}
+	if st, err := os.Stat(*out); err == nil {
+		rec.Bytes = st.Size()
+	}
+	if err := verifyBackup(ctx, *out, secret, seq); err != nil {
+		rec.Detail = err.Error()
+	} else {
+		rec.Verified = true
+	}
+	if err := gwsync.RecordBackup(ctx, db, rec); err != nil {
+		fmt.Printf("注意：备份记录没能写进网关的库（维护页看不到这次备份）：%v\n", err)
+	}
 	fmt.Printf("加密备份已写入 %s\n", *out)
 	fmt.Printf("  时间      %s\n", now.Format("2006-01-02 15:04:05"))
 	fmt.Printf("  网络      %s（第 %d 代）\n", trust.NetworkID, trust.Generation)
@@ -115,7 +128,42 @@ func cmdBackup(dir string, args []string) error {
 		fmt.Printf("  未备份    %s（不是普通文件）\n", strings.Join(others, " "))
 	}
 	fmt.Println("备份不含任何端点私钥与本机自动解锁秘密。恢复需要同一份秘密；请与备份分开保存。")
+	if !rec.Verified {
+		return fmt.Errorf("读回核验没通过，这份备份不能用：%s", rec.Detail)
+	}
+	fmt.Println("读回核验：通过（重新读出、解密，库的完整性检查与状态序号都对）。这不能代替在干净主机上的恢复演练。")
 	return nil
+}
+
+// verifyBackup 读回刚写的备份：解密，库通过完整性检查，元数据里的状态序号与写入时相同。
+func verifyBackup(ctx context.Context, path string, secret []byte, seq uint64) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	hdr, files, err := keystore.ReadBackup(data, keystore.PurposeGatewayBackup, secret)
+	if err != nil {
+		return fmt.Errorf("解密：%w", err)
+	}
+	if hdr.Meta["state_seq"] != strconv.FormatUint(seq, 10) {
+		return fmt.Errorf("备份里的状态序号是 %q，不是 %d", hdr.Meta["state_seq"], seq)
+	}
+	tmp, err := os.MkdirTemp("", "qiao-backup-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	for _, f := range files {
+		if f.Name != conf.FileDB {
+			continue
+		}
+		p := filepath.Join(tmp, conf.FileDB)
+		if err := os.WriteFile(p, f.Data, 0o600); err != nil {
+			return err
+		}
+		return store.CheckIntegrity(ctx, p)
+	}
+	return fmt.Errorf("备份里没有 %s", conf.FileDB)
 }
 
 func cmdRestore(dir string, args []string) error {

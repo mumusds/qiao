@@ -113,6 +113,16 @@ paths:
         "400": {$ref: "#/components/responses/Error"}   # 验签或一致性核对未通过
         "401": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}   # recovering、state_conflict、name_taken
+  /v1/admin/devices/leaves:
+    post:
+      summary: 列出已申请退网、还没有被撤销的设备（CL-06；ADR 0028）
+      description: >
+        认证：issuer-request（动作 device.leaves）。角色：可信管理端。只读；凭据一次性。
+        按申请时刻排序；签发端撤销后不再列出（记录保留）。撤销仍由签发端执行（qiao-admin revoke），本接口不改变任何授权。
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AdminEnvelope"}}}}
+      responses:
+        "200": {description: 退网申请列表, content: {application/json: {schema: {$ref: "#/components/schemas/LeavesResponse"}}}}
+        "401": {$ref: "#/components/responses/Error"}   # admin_auth
   /v1/admin/state/export:
     post:
       summary: 导出网关当前的状态包与全部已签发登记（核对与补交的证据）
@@ -181,6 +191,21 @@ paths:
       responses:
         "200": {description: 成功, content: {application/json: {schema: {$ref: "#/components/schemas/SyncResponse"}}}}
         "401": {$ref: "#/components/responses/Error"}
+  /v1/leave:
+    post:
+      summary: 设备申请退网（CL-06、L343；ADR 0028）
+      description: >
+        认证：device-request（动作 device.leave，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网、未被撤销的设备。
+        网关记下申请（设备编号与时刻），网站设备页标出“已申请退网 · 待撤销”，管理员经 /v1/admin/devices/leaves 列出。
+        只是通知，不改变任何授权：设备身份在签发端撤销之前仍然有效。幂等：重复申请只更新时刻。
+        已被撤销的设备调用返回 401 device_auth。写入网站操作记录（device.leave）。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/LeaveRequest"}}}
+      responses:
+        "200": {description: 已记下}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}   # device_auth：凭据无效、重放或设备已被撤销
   /v1/audit/batches:
     post:
       summary: 设备上传签名的审计批次（AUD-01、AUD-03；ADR 0017）
@@ -399,6 +424,27 @@ components:
       properties:
         auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1}
         ack: {type: string, format: byte, description: 可选。签名的 qiao.policy-ack.v1：本机对某策略版本的应用结果，已应用时带上执行的撤销名单版本（T07）。签名者须是请求设备；无效的确认被忽略，不影响同步}
+        version:
+          type: string
+          description: >
+            可选。本机运行的程序版本（L152；ADR 0028）。不签名，只供网站显示，不参与任何判定。网关在每次同步成功后记下；
+            没给或写法不是 ^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$ 的记为未上报。
+    LeaveRequest:
+      type: object
+      required: [auth]
+      properties:
+        auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1（动作 device.leave）}
+    LeavesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              device_id: {type: string}
+              requested_at: {type: integer, format: int64, description: 申请时刻（Unix 秒）}
     AuditUpload:
       type: object
       required: [auth, batches]

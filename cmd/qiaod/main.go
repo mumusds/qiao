@@ -158,6 +158,7 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
+	gw.Version = version.Version // 同步时上报，网站设备页显示（L152）
 	nets, err := preflight.LocalNets()
 	if err != nil {
 		return err
@@ -172,6 +173,10 @@ func run(o options) error {
 	}
 	if err := hostnet.VerifyGuard(ctx, hostnet.ExecNft, guard); err != nil {
 		return fmt.Errorf("出站保护读回不符，不建立隧道接口：%w", err)
+	}
+	// 同一份规则写成开机加载的文件：重启后 qiaod 启动之前由 qiao-guard.service 装入（L140）。
+	if err := hostnet.PersistGuard(filepath.Join(o.dir, hostnet.GuardFileName), guard); err != nil {
+		return fmt.Errorf("写开机加载的出站保护规则失败，不建立隧道接口：%w", err)
 	}
 	f, err := hostnet.OpenTUN(o.tun)
 	if err != nil {

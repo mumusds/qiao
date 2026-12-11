@@ -339,7 +339,6 @@ func cmdPending(ctx context.Context, c common) error {
 		}
 		if len(items) == 0 {
 			fmt.Println("没有等待批准的申请。")
-			return nil
 		}
 		for _, it := range items {
 			rv, err := a.Inspect(it.Request, it.CandidateIP)
@@ -349,7 +348,31 @@ func cmdPending(ctx context.Context, c common) error {
 			}
 			fmt.Printf("编号 %s\n  名称 %s\n  候选地址 %s\n  指纹 %s\n", it.EnrollmentID, rv.Name, rv.CandidateIP, rv.Fingerprint)
 		}
-		fmt.Println("批准前，请与设备屏幕上显示的指纹逐位核对；指纹以设备一侧为准。")
+		if len(items) > 0 {
+			fmt.Println("批准前，请与设备屏幕上显示的指纹逐位核对；指纹以设备一侧为准。")
+		}
+		// 设备在本机执行了退网（CL-06）：网关只记下了申请，身份仍然有效，直到这里撤销。
+		leaves, err := gw.Leaves(ctx, a)
+		if err != nil {
+			return err
+		}
+		if len(leaves) == 0 {
+			return nil
+		}
+		ds, err := a.Devices(ctx)
+		if err != nil {
+			return err
+		}
+		names := map[string]admin.Device{}
+		for _, d := range ds {
+			names[d.DeviceID] = d
+		}
+		fmt.Println("申请退网、等待撤销的设备：")
+		for _, l := range leaves {
+			d := names[l.DeviceID]
+			fmt.Printf("  %s\t%s\t%s\t申请于 %s\n", d.Name, l.DeviceID, d.Fingerprint, time.Unix(l.RequestedAt, 0).Format("2006-01-02 15:04"))
+		}
+		fmt.Println("核对后撤销：qiao-admin revoke --device 设备编号。撤销后这台设备的身份失效，不能撤回；它要回来须重新入网。")
 		return nil
 	})
 }

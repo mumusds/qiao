@@ -1,4 +1,10 @@
 /bin/
+# 在仓库根目录直接 go build 留下的程序
+/qiao-gateway
+/qiaod
+/qiaoctl
+/qiao-admin
+/qiao-install
 /dist/
 *.test
 *.out

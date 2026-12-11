@@ -11,17 +11,18 @@
 <thead><tr><th>名称</th><th>组网地址</th><th>身份指纹</th><th>证书指纹</th><th>证书到期</th><th>在线状态 <span class="src">网关记录</span></th></tr></thead>
 <tbody>
 {{range .Rows}}<tr>
-<td><b>{{.Name}}</b><br><span class="mute mono id" title="设备编号">{{.DeviceID}}</span></td>
+<td><b>{{.Name}}</b><br><span class="mute mono id" title="设备编号">{{.DeviceID}}</span>{{if .LeaveAt}}<br><span class="chip warn">已申请退网 · 待撤销</span>{{end}}</td>
 <td class="mono">{{.IP}}</td>
 <td class="mono fp">{{.Fingerprint}}</td>
 <td class="mono fp">{{.CertFingerprint}}</td>
 <td class="when">{{ts .CertNotAfter}}{{if .CertSoon}}<br><span class="chip warn">即将到期</span>{{end}}</td>
-<td class="state"><span class="chip {{.PresenceClass}}">{{.PresenceText}}</span><br><span class="mute">{{.Ago}}</span></td>
+<td class="state"><span class="chip {{.PresenceClass}}">{{.PresenceText}}</span><br><span class="mute">{{.Ago}}</span><br><span class="mute">{{if .Version}}程序 <span class="mono nowrap">{{.Version}}</span>{{else}}程序版本未上报{{end}}</span></td>
 </tr>{{else}}<tr><td colspan="6" class="mute">{{if .Q}}没有符合“{{.Q}}”的设备（共 {{.Total}} 台）。{{else}}还没有设备入网。{{end}}</td></tr>{{end}}
 </tbody>
 </table>
 </div>
-<p class="mute">名称可以改，也可能重名；<b>身份指纹</b>才代表一台设备，续发证书不会改变它，<b>证书指纹</b>随每次续证变化。名称下面的小字是设备编号。在线状态是网关的记录：{{.StaleAfter}}内来同步过算“近期在线”，超过只说明“状态陈旧”，不是设备的声明，也不能据此断定设备已经断开。</p>
+<p class="mute">名称可以改，也可能重名；<b>身份指纹</b>才代表一台设备，续发证书不会改变它，<b>证书指纹</b>随每次续证变化。名称下面的小字是设备编号。在线状态是网关的记录：{{.StaleAfter}}内来同步过算“近期在线”，超过只说明“状态陈旧”，不是设备的声明，也不能据此断定设备已经断开。在线状态下面的程序版本是设备同步时自己报的，没有签名，只供参考。</p>
+{{if .Leaving}}<p>标着“已申请退网”的 {{.Leaving}} 台设备已在本机执行退网，网关只是记下了它的申请：设备的身份仍然有效，直到管理员在签发端运行 <code>qiao-admin pending</code> 核对、再用 <code>qiao-admin revoke --device 设备编号</code> 撤销。网站不能撤销设备。</p>{{end}}
 </div>
 {{if .Revoked}}<h2>已撤销的设备</h2>
 <div class="card"><div class="tablewrap"><table>

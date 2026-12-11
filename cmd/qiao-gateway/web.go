@@ -26,6 +26,7 @@ import (
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/gateway/web"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/release"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -385,7 +386,7 @@ func recoveryCredential(dir string, args []string) error {
 }
 
 // startWeb 起邮件队列与网站。网站未启用时返回 nil。
-func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db *store.DB, control tls.Certificate, syn *gwsync.Service, enr *enroll.Service, log *slog.Logger, gwCertNotAfter int64, relayLimited func() []web.RelayHit) (*http.Server, error) {
+func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db *store.DB, control tls.Certificate, syn *gwsync.Service, enr *enroll.Service, log *slog.Logger, gwCertNotAfter int64, relayLimited func() []web.RelayHit, releaseTrust func() (*release.Trust, error)) (*http.Server, error) {
 	if cfg.Web == nil || !cfg.Web.Enabled {
 		log.Info("后台网站未启用（配置 SMTP 并用 qiao-gateway smtp-test 确认收件后启用）")
 		return nil, nil
@@ -423,7 +424,7 @@ func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db 
 	syn.SetEventLog(opLog)
 	enr.SetEventLog(opLog)
 	site, err := web.New(web.Config{Auth: svc, Mail: queue, Net: syn, Enroll: enr, StaleAfter: cfg.StaleAfter(gwsync.DefaultStaleAfter), DirectoryVisible: cfg.DirectoryVisible(), Origin: origin, Site: svc.Options().SiteName, Log: log, MinResponse: conf.Dur(cfg.Web.MinResponse, 400*time.Millisecond),
-		CertWarnBefore: cfg.CertWarnBefore(conf.DefaultCertWarnBefore), GatewayCertNotAfter: gwCertNotAfter, RelayLimited: relayLimited})
+		CertWarnBefore: cfg.CertWarnBefore(conf.DefaultCertWarnBefore), GatewayCertNotAfter: gwCertNotAfter, RelayLimited: relayLimited, ReleaseTrust: releaseTrust})
 	if err != nil {
 		return nil, err
 	}

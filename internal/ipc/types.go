@@ -134,6 +134,7 @@ type CentralRule struct {
 // Status 是本机服务的运行状态。CLI、托盘使用同一份字段。不含秘密，不含真实地址。
 type Status struct {
 	UpdatedAt int64  `json:"updated_at"`
+	Version   string `json:"version"` // qiaod 的程序版本（升级后的健康检查据此确认新程序已在运行）
 	Self      Self   `json:"self"`
 	Gateway   string `json:"gateway"` // connected / unreachable：到网关隧道（发现与中继）的会话，本机观察
 	// Relay：available 可经网关中继；off 网关按配置不提供中继；unreachable 到网关隧道不通，无法中继。本机观察

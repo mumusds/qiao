@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -17,7 +18,9 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/recovery"
+	"github.com/mumusds/qiao/internal/release"
 	"github.com/mumusds/qiao/internal/store"
+	"github.com/mumusds/qiao/internal/version"
 )
 
 // fakeNet 是页面测试用的组网状态。草稿的“先到先得”规则照 gwsync 的写；
@@ -38,6 +41,7 @@ type fakeNet struct {
 	rec     recovery.State
 	health  store.Health
 	fresh   gwsync.Freshness
+	backup  *gwsync.BackupRecord
 }
 
 func (f *fakeNet) Recovery() recovery.State { return f.rec }
@@ -47,6 +51,18 @@ func (f *fakeNet) Freshness(context.Context) (gwsync.Freshness, error) {
 }
 
 func (f *fakeNet) RevokedDevices() []gwsync.Device { return f.revoked }
+
+func (f *fakeNet) Leaves(context.Context) ([]control.LeaveItem, error) {
+	out := []control.LeaveItem{}
+	for _, d := range f.devs {
+		if d.LeaveAt != 0 {
+			out = append(out, control.LeaveItem{DeviceID: d.DeviceID, RequestedAt: d.LeaveAt})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeNet) LastBackup(context.Context) (*gwsync.BackupRecord, error) { return f.backup, nil }
 
 func (f *fakeNet) Devices(context.Context) ([]gwsync.Device, error)   { return f.devs, nil }
 func (f *fakeNet) Grants(context.Context) ([]gwsync.GrantView, error) { return f.grants, nil }
@@ -567,4 +583,63 @@ func field(page, name string) string {
 	}
 	rest := page[i+len(`name="`+name+`" value="`):]
 	return rest[:strings.Index(rest, `"`)]
+}
+
+// 设备页的程序版本与退网申请（L341、CL-06）：版本是设备上报的，没报的写“未上报”；申请退网的设备标出来，
+// 并说明撤销要在签发端做；导航角标把待撤销的退网设备算进去，提示文字只写有的那几类。
+func TestDevicesVersionAndLeave(t *testing.T) {
+	s := newSite(t)
+	seed(s)
+	now := s.clock().Unix()
+	s.net.devs[0].Version = "v1.0.0-rc.1"
+	s.net.devs[1].LeaveAt = now - 60
+	op := s.user("op@x.test", auth.RoleOperator)
+	_, page, _ := op.get("/devices")
+	want(t, page, `程序 <span class="mono nowrap">v1.0.0-rc.1</span>`, "程序版本未上报", "已申请退网 · 待撤销", "qiao-admin revoke --device",
+		`待审批的入网申请与待撤销的退网设备</span>2</span>`)
+	if strings.Count(page, "已申请退网 · 待撤销") != 1 {
+		t.Error("只有一台设备申请了退网")
+	}
+	s.enr.list = nil
+	_, page, _ = op.get("/devices")
+	want(t, page, `待撤销的退网设备</span>1</span>`)
+	s.net.devs[1].LeaveAt = 0
+	_, page, _ = op.get("/devices")
+	if strings.Contains(page, "已申请退网") || strings.Contains(page, `class="badge"`) {
+		t.Error("没有待办时不该有退网说明与角标")
+	}
+}
+
+// 维护页（L152）：程序版本、发行信任、最近一次备份与恢复、离线升级步骤；网站不执行升级。
+// 三种角色都能看；读不出发行信任、备份核验没通过时如实写出，原因按文本输出。
+func TestMaintenancePage(t *testing.T) {
+	s := newSite(t)
+	seed(s)
+	aud := s.user("aud@x.test", auth.RoleAuditor)
+	_, page, _ := aud.get("/maintenance")
+	want(t, page, "<h1>维护</h1>", version.Version, "不是用发行包装的", "还没有用 <code>qiao-gateway backup</code> 做过备份",
+		"没有从备份恢复过", "qiao-install upgrade --component qiao-gateway 发行目录", "先升级网关")
+	if strings.Contains(page, `href="/accounts"`) {
+		t.Error("只读审计员看到了账号管理的入口")
+	}
+	if _, body, ok := strings.Cut(page, "<main>"); !ok || strings.Contains(body, "<form") || strings.Contains(body, "<button") {
+		t.Error("维护页的正文不该有表单或按钮")
+	}
+
+	fp := "SHA256:" + strings.Repeat("ab", 32)
+	s.srv.cfg.ReleaseTrust = func() (*release.Trust, error) {
+		return &release.Trust{Fingerprint: fp, State: release.State{RootVersion: 2, Sequence: 5, MinSecure: "v1.0.0"},
+			Root: &release.Root{Expires: time.Date(2029, 12, 1, 0, 0, 0, 0, time.Local)}}, nil
+	}
+	s.net.backup = &gwsync.BackupRecord{MadeAt: s.clock().Unix() - 3600, StateSeq: 42, Bytes: 9000, Verified: true}
+	s.net.rec = recovery.State{RestoredAt: s.clock().Unix() - 86400, BackupAt: s.clock().Unix() - 90000, EndedAt: s.clock().Unix() - 80000}
+	adm := s.user("adm@x.test", auth.RoleAdmin)
+	_, page, _ = adm.get("/maintenance")
+	want(t, page, fp, "第 2 版，2029-12-01 到期", "序号 5，最低安全版本 v1.0.0", "状态序号 42", `<span class="chip ok">通过</span>`,
+		"解除恢复模式", `href="/accounts"`)
+
+	s.srv.cfg.ReleaseTrust = func() (*release.Trust, error) { return nil, errors.New("权限不够 <x>") }
+	s.net.backup = &gwsync.BackupRecord{MadeAt: s.clock().Unix(), StateSeq: 43, Detail: "解密：<b>秘密不对</b>"}
+	_, page, _ = adm.get("/maintenance")
+	want(t, page, "读不出本机的发布信任：权限不够 &lt;x&gt;", `<span class="chip bad">没通过</span> 解密：&lt;b&gt;秘密不对&lt;/b&gt;`)
 }

@@ -63,22 +63,28 @@ type Syncer interface {
 	SyncAck(ctx context.Context, auth, ack []byte) (*control.SyncResponse, error)
 }
 
-// SignSync 生成一次同步调用的凭据。
-func SignSync(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
+// signRequest 生成一次设备调用的凭据：授权密钥签署，绑定到一个动作，带一次性随机数与签发时刻。
+func signRequest(auth *keystore.Key, network, deviceID, action string, now time.Time) ([]byte, error) {
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	return core.Sign(auth, core.DeviceRequest{NetworkID: network, DeviceID: deviceID, Action: control.ActionSync, Nonce: nonce, IssuedAt: now.Unix()})
+	return core.Sign(auth, core.DeviceRequest{NetworkID: network, DeviceID: deviceID, Action: action, Nonce: nonce, IssuedAt: now.Unix()})
+}
+
+// SignSync 生成一次同步调用的凭据。
+func SignSync(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
+	return signRequest(auth, network, deviceID, control.ActionSync, now)
 }
 
 // SignAuditUpload 生成一次审计上传调用的凭据。凭据仍由授权密钥签；批次本身由日志签名密钥签。
 func SignAuditUpload(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
-	nonce := make([]byte, 16)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-	return core.Sign(auth, core.DeviceRequest{NetworkID: network, DeviceID: deviceID, Action: control.ActionAuditUpload, Nonce: nonce, IssuedAt: now.Unix()})
+	return signRequest(auth, network, deviceID, control.ActionAuditUpload, now)
+}
+
+// SignLeave 生成退网申请的凭据（CL-06）。
+func SignLeave(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
+	return signRequest(auth, network, deviceID, control.ActionLeave, now)
 }
 
 // Sync 向网关拉取同步数据、逐项验证并落盘。验证不过的数据不落盘；本机已接受的状态保持不变。

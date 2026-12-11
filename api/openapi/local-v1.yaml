@@ -263,6 +263,7 @@ components:
       type: object
       properties:
         updated_at: {type: integer}
+        version: {type: string, description: "qiaod 的程序版本（如 v1.0.0-rc.1）。升级后的健康检查据此确认新程序已在运行（L341；ADR 0028）"}
         self: {$ref: "#/components/schemas/Self"}
         gateway: {type: string, enum: [connected, unreachable]}
         relay: {type: string, enum: [available, "off", unreachable], description: "中继健康，本机观察；off 来自网关的同步应答（relay_off）。与各对端路径分开显示（故障表第 1 行）"}

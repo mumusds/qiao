@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
@@ -22,6 +23,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
 	"github.com/mumusds/qiao/internal/recovery"
+	"github.com/mumusds/qiao/internal/release"
 	"github.com/mumusds/qiao/internal/store"
 	webassets "github.com/mumusds/qiao/web"
 )
@@ -43,6 +45,10 @@ type MailStatus interface {
 type Network interface {
 	Devices(ctx context.Context) ([]gwsync.Device, error)
 	RevokedDevices() []gwsync.Device
+	// 已申请退网、还没有被撤销的设备（CL-06）。撤销在签发端做，网站只列出。
+	Leaves(ctx context.Context) ([]control.LeaveItem, error)
+	// 最近一次加密备份与它的读回核验（L152）；没做过时为 nil。
+	LastBackup(ctx context.Context) (*gwsync.BackupRecord, error)
 	Policy(ctx context.Context) (*gwsync.PolicyView, error)
 	DraftHead(ctx context.Context) (gwsync.Head, error)
 	ParseDraft(body []byte) ([]control.DraftRule, error)
@@ -87,6 +93,9 @@ type Config struct {
 	GatewayCertNotAfter int64
 	// RelayLimited 列出最近被中继限速丢过包的节点（GW-02）；nil 表示网关没有开中继。
 	RelayLimited func() []RelayHit
+	// ReleaseTrust 读本机的发布信任（安装器保存的发布根与高水位），维护页显示发布根指纹（L152）。
+	// 返回 nil, nil 表示这台主机没有从发行包装过；nil 函数同样处理。
+	ReleaseTrust func() (*release.Trust, error)
 }
 
 // RelayHit 是一台最近因中继限速被丢过包的节点：组网地址、这段时间累计丢弃的包数、最后一次丢弃的时刻（Unix 秒）。
@@ -257,7 +266,7 @@ type navItem struct {
 	roles      []auth.Role // 空：所有角色可见
 }
 
-var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/devices", Text: "设备"}, {Href: "/grants", Text: "授权"}, {Href: "/policy", Text: "访问策略"}, {Href: "/audit", Text: "审计"},
+var nav = []navItem{{Href: "/overview", Text: "总览"}, {Href: "/devices", Text: "设备"}, {Href: "/grants", Text: "授权"}, {Href: "/policy", Text: "访问策略"}, {Href: "/audit", Text: "审计"}, {Href: "/maintenance", Text: "维护"},
 	{Href: "/accounts", Text: "账号管理", roles: []auth.Role{auth.RoleAdmin}}, {Href: "/account", Text: "账号安全"}}
 
 // page 是所有模板共用的数据。
@@ -284,9 +293,17 @@ func (s *Server) base(r *http.Request, title string, se *auth.Session, csrf stri
 			// 角标只是提示“这一页有事等人处理”，取不到就不显示，不影响页面。
 			switch n.Href {
 			case "/devices":
-				if es, err := s.cfg.Enroll.Pending(r.Context()); err == nil {
-					n.Badge, n.BadgeText = len(es), "待审批的入网申请"
+				// 待审批的入网申请与待撤销的退网设备；提示文字只写有的那几类。
+				var what []string
+				if es, err := s.cfg.Enroll.Pending(r.Context()); err == nil && len(es) > 0 {
+					n.Badge += len(es)
+					what = append(what, "待审批的入网申请")
 				}
+				if ls, err := s.cfg.Net.Leaves(r.Context()); err == nil && len(ls) > 0 {
+					n.Badge += len(ls)
+					what = append(what, "待撤销的退网设备")
+				}
+				n.BadgeText = strings.Join(what, "与")
 			case "/policy":
 				if ds, err := s.cfg.Net.Drafts(r.Context(), true, 200); err == nil {
 					n.Badge, n.BadgeText = len(ds), "待签署的策略草稿"

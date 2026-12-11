@@ -44,8 +44,9 @@ type external struct{ name, comment string }
 
 var components = []component{
 	{name: "qiao-gateway", cmds: []string{"qiao-gateway", "qiao-install"}, units: []string{"qiao-gateway.service"}},
-	{name: "qiao-client", cmds: []string{"qiaod", "qiaoctl", "qiao-install"}, units: []string{"qiaod.service"},
+	{name: "qiao-client", cmds: []string{"qiaod", "qiaoctl", "qiao-install"}, units: []string{"qiaod.service", "qiao-guard.service"},
 		runtime: []external{
+			{"nftables", "出站保护（L140）由系统的 nft 装入（qiaod 与 qiao-guard.service），不随包分发"},
 			{"python3", "托盘（ADR 0006）运行时由系统提供，不随包分发；没有图形桌面的主机不需要"},
 			{"PyGObject", "同上（python3-gi）"},
 			{"GTK 4", "同上（gir1.2-gtk-4.0）"},

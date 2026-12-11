@@ -40,6 +40,9 @@ type Device struct {
 	// 撤销名单（T07）：Revocation 是当前版本；AckRevocation 只取自设备签名的确认。
 	Revocation    uint64 `json:"revocation"`
 	AckRevocation uint64 `json:"ack_revocation"`
+	// Version 是设备最近一次同步时上报的程序版本（不签名，L152）；LeaveAt 是设备申请退网的时刻，0 表示没有申请（CL-06）。
+	Version string `json:"version,omitempty"`
+	LeaveAt int64  `json:"leave_at,omitempty"`
 }
 
 // RevocationConfirmed 报告这台设备是否已签名确认按当前撤销名单执行。
@@ -118,9 +121,12 @@ func (s *Service) Devices(ctx context.Context) ([]Device, error) {
 			d := Device{DeviceID: m.deviceID, Name: m.name, IP: m.ip.String(), Fingerprint: core.KeyFingerprint(m.authKey),
 				CertFingerprint: m.certFP, CertNotAfter: m.notAfter, IssuedAt: m.issuedAt, Published: pub, Presence: PresenceUnknown, Revocation: v.revVersion}
 			var ap int
-			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at, ack_revocation from policy_status where device_id = ?`, m.deviceID).
-				Scan(&d.Delivered, &d.LastSync, &d.AckVersion, &ap, &d.AckReason, &d.AckAt, &d.AckRevocation)
+			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at, ack_revocation, version from policy_status where device_id = ?`, m.deviceID).
+				Scan(&d.Delivered, &d.LastSync, &d.AckVersion, &ap, &d.AckReason, &d.AckAt, &d.AckRevocation, &d.Version)
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
+				return e
+			}
+			if d.LeaveAt, e = leaveAt(ctx, tx, m.deviceID); e != nil {
 				return e
 			}
 			d.AckApplied = ap != 0

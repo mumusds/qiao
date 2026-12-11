@@ -97,17 +97,42 @@ func (t *Trust) Accept(v *Verified) *Trust {
 	return &Trust{Fingerprint: t.Fingerprint, RootRaw: v.RootRaw, RootSig: v.RootSig, State: v.State, Root: v.Root}
 }
 
-// Save 原子地写出本机信任。
+// Save 原子地写出本机信任。内容是公开的（发布根原文与高水位），0644：网关的维护页以网关账户读它，
+// 显示发布根指纹（L152）。
 func (t *Trust) Save(root string) error {
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(root, TrustDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err := EnsureTrustDir(root)
+	if err != nil {
 		return err
 	}
-	return replaceFile(filepath.Join(dir, TrustFile), append(b, '\n'), 0o600)
+	return replaceFile(filepath.Join(dir, TrustFile), append(b, '\n'), 0o644)
+}
+
+// EnsureTrustDir 建好本机信任目录并设为 0755，返回它的路径。目录里只有本机信任可供别的账户读；
+// 快照与锁目录 0700，升级日志与退网说明 0600，各自收紧。
+func EnsureTrustDir(root string) (string, error) {
+	dir := filepath.Join(root, TrustDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, os.Chmod(dir, 0o755)
+}
+
+// EnsureLockDir 建好安装器加锁用的目录（本机信任目录下的 .lock，0700），返回它的路径。
+// 锁不加在 0755 的信任目录本身上：别的账户也能打开它、占住锁，让安装器一直报忙。
+func EnsureLockDir(root string) (string, error) {
+	dir, err := EnsureTrustDir(root)
+	if err != nil {
+		return "", err
+	}
+	l := filepath.Join(dir, ".lock")
+	if err := os.Mkdir(l, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	return l, os.Chmod(l, 0o700)
 }
 
 // OpenWith 用本机信任核对一个发行目录。
@@ -171,11 +196,19 @@ type Installed struct {
 	Reused             bool     // 同版本已解开且内容相同，沿用
 }
 
-// Install 把核对过的发行里某组件、某平台的包装到安装根 root 下（ADR 0027 第 6 节第 5～7 步）：
+// Install 把核对过的发行里某组件、某平台的包装到安装根 root 下（ADR 0027 第 6 节第 5～7 步）：先 Prepare 再 Activate。
+func Install(v *Verified, component, platform, root string) (*Installed, error) {
+	res, err := Prepare(v, component, platform, root)
+	if err != nil {
+		return nil, err
+	}
+	return res, Activate(root, res)
+}
+
+// Prepare 把包解开到 opt/qiao/<组件>/releases/<版本>，不切换 current，不动程序链接与单元：
 // 包先边读边算摘要地复制进暂存目录，只从这份副本解包；解包只接受目录与普通文件，路径不得越出包目录。
-// 核对、暂存、解包任何一步失败都不留下解开的文件，current、程序链接与单元不变。
-// 切换 current 之后的步骤（程序链接、单元）中途失败时，重新运行同一命令即可补齐。
-func Install(v *Verified, component, platform, root string) (_ *Installed, err error) {
+// 任何一步失败都不留下解开的文件与这次新建的目录。
+func Prepare(v *Verified, component, platform, root string) (_ *Installed, err error) {
 	if !slices.Contains(Components, component) {
 		return nil, fmt.Errorf("没有组件 %q；可选 %s", component, strings.Join(Components, "、"))
 	}
@@ -205,21 +238,12 @@ func Install(v *Verified, component, platform, root string) (_ *Installed, err e
 		return nil, err
 	}
 	tree := filepath.Join(stage, "tree")
-	files, err := unpack(pkg, strings.TrimSuffix(f.Name, ".tar.gz"), tree)
-	if err != nil {
+	if _, err := unpack(pkg, strings.TrimSuffix(f.Name, ".tar.gz"), tree); err != nil {
 		return nil, err
 	}
-	res := &Installed{Component: component, Version: v.Manifest.Version, Dir: filepath.Join(OptDir, component, "releases", v.Manifest.Version)}
-	for _, n := range files {
-		switch d, name := path.Split(n); d {
-		case "bin/":
-			res.Commands = append(res.Commands, name)
-		case "systemd/":
-			res.Units = append(res.Units, name)
-		}
-	}
-	if len(res.Commands) == 0 {
-		return nil, fmt.Errorf("%w：%s 里没有程序", ErrPackage, f.Name)
+	res, err := describe(tree, component, v.Manifest.Version)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%s：%v", ErrPackage, f.Name, err)
 	}
 	target := filepath.Join(root, res.Dir)
 	if _, err := os.Lstat(target); err == nil {
@@ -234,42 +258,83 @@ func Install(v *Verified, component, platform, root string) (_ *Installed, err e
 	} else if err := os.Rename(tree, target); err != nil {
 		return nil, err
 	}
-	if old, err := os.Readlink(filepath.Join(comp, "current")); err == nil {
-		res.Previous = path.Base(old)
+	res.Previous = CurrentVersion(root, component)
+	return res, nil
+}
+
+// CurrentVersion 返回组件 current 指向的版本；没装过时为空。
+func CurrentVersion(root, component string) string {
+	if old, err := os.Readlink(filepath.Join(root, OptDir, component, "current")); err == nil {
+		return path.Base(old)
 	}
+	return ""
+}
+
+// Describe 读出已解开的某个版本：程序与单元。回退时用它重新激活旧版本。
+func Describe(root, component, version string) (*Installed, error) {
+	if !ValidVersion(version) {
+		return nil, fmt.Errorf("%w：版本 %q", ErrBadMeta, version)
+	}
+	return describe(filepath.Join(root, OptDir, component, "releases", version), component, version)
+}
+
+func describe(dir, component, version string) (*Installed, error) {
+	res := &Installed{Component: component, Version: version, Dir: filepath.Join(OptDir, component, "releases", version)}
+	for sub, dst := range map[string]*[]string{"bin": &res.Commands, "systemd": &res.Units} {
+		es, err := os.ReadDir(filepath.Join(dir, sub))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		for _, e := range es {
+			if e.Type().IsRegular() {
+				*dst = append(*dst, e.Name())
+			}
+		}
+	}
+	if len(res.Commands) == 0 {
+		return nil, errors.New("里面没有程序")
+	}
+	return res, nil
+}
+
+// Activate 让 res 成为当前版本：原子切换 current，程序链到 usr/local/bin，单元原子替换进 etc/systemd/system。
+// 中途失败时重新运行即可补齐（每一步都是幂等的）。
+func Activate(root string, res *Installed) error {
+	comp := filepath.Join(root, OptDir, res.Component)
 	if err := replaceLink(filepath.Join(comp, "current"), path.Join("releases", res.Version)); err != nil {
-		return nil, err
+		return err
 	}
 	bin := filepath.Join(root, BinDir)
 	if err := os.MkdirAll(bin, 0o755); err != nil {
-		return nil, err
+		return err
 	}
+	res.Replaced = nil
 	for _, c := range res.Commands {
 		p := filepath.Join(bin, c)
-		want := path.Join("../../..", OptDir, component, "current", "bin", c)
+		want := path.Join("../../..", OptDir, res.Component, "current", "bin", c)
 		if old, err := os.Readlink(p); err == nil && old == want {
 			continue
 		} else if _, err := os.Lstat(p); err == nil {
 			res.Replaced = append(res.Replaced, filepath.Join("/", BinDir, c))
 		}
 		if err := replaceLink(p, want); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	units := filepath.Join(root, UnitDir)
 	if err := os.MkdirAll(units, 0o755); err != nil {
-		return nil, err
+		return err
 	}
 	for _, u := range res.Units {
-		data, err := os.ReadFile(filepath.Join(target, "systemd", u))
+		data, err := os.ReadFile(filepath.Join(root, res.Dir, "systemd", u))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := replaceFile(filepath.Join(units, u), data, 0o644); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return res, nil
+	return nil
 }
 
 // mkdirAll 同 os.MkdirAll（0755），并返回其中新建的目录（由外到内）。

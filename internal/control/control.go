@@ -23,6 +23,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,10 @@ const (
 	PathState             = "/v1/state"
 	PathSync              = "/v1/sync"
 	PathAuditBatches      = "/v1/audit/batches"
+	// 退网（CL-06、L343）：设备经控制通路告诉网关“我要退网”，网关记为待撤销，网站与 qiao-admin pending 列出。
+	// 撤销仍由签发端做；这一步只是通知，不改变任何授权。
+	PathLeave       = "/v1/leave"
+	PathAdminLeaves = "/v1/admin/devices/leaves"
 
 	ActionPolicy       = "policy.publish"
 	ActionDrafts       = "policy.drafts"
@@ -67,6 +72,8 @@ const (
 	ActionName         = "device.name"
 	ActionStateExport  = "state.export"
 	ActionRedeliver    = "device.redeliver"
+	ActionLeave        = "device.leave"
+	ActionLeaves       = "device.leaves"
 
 	MaxBody = 128 << 10
 )
@@ -146,7 +153,29 @@ type SyncRequest struct {
 	Auth []byte `json:"auth"`
 	// Ack 可选：设备对“某个策略版本在本机的应用结果”的签名确认（qiao.policy-ack.v1，GW-03）。
 	Ack []byte `json:"ack,omitempty"`
+	// Version 可选：设备上报的程序版本。不签名，只供网站显示（L152）；网关只收合规的写法（ValidVersion）。
+	Version string `json:"version,omitempty"`
 }
+
+// LeaveRequest 是设备申请退网的请求体。Auth 是授权密钥签署的 DeviceRequest（动作 device.leave）。
+type LeaveRequest struct {
+	Auth []byte `json:"auth"`
+}
+
+// LeaveItem 是网关记下的一条退网申请：设备已申请退网、签发端还没有撤销它。
+type LeaveItem struct {
+	DeviceID    string `json:"device_id"`
+	RequestedAt int64  `json:"requested_at"`
+}
+
+type LeavesResponse struct {
+	Items []LeaveItem `json:"items"`
+}
+
+var versionRE = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
+
+// ValidVersion 判断设备上报的程序版本是否是可以显示的写法（如 v1.0.0-rc.1、dev）。
+func ValidVersion(v string) bool { return versionRE.MatchString(v) }
 
 // AuditUpload 是设备上传审计批次的请求体（AUD-01、AUD-03；ADR 0017）。
 // Auth 是授权密钥签署的 DeviceRequest（动作 audit.upload）；Batches 是日志签名密钥签署的批次原文，按批次序号递增。
@@ -459,6 +488,8 @@ func handshakeErr(err error) error {
 type Client struct {
 	base string
 	http *http.Client
+	// Version 是同步时上报的本机程序版本（只供网站显示，L152）；空表示不上报。
+	Version string
 }
 
 // NewClient 创建只接受指定公钥指纹的客户端。
@@ -671,8 +702,20 @@ func (c *Client) Sync(ctx context.Context, auth []byte) (*SyncResponse, error) {
 // SyncAck 同步并顺带交上本机的策略应用确认。
 func (c *Client) SyncAck(ctx context.Context, auth, ack []byte) (*SyncResponse, error) {
 	var r SyncResponse
-	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth, Ack: ack}, &r)
+	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth, Ack: ack, Version: c.Version}, &r)
 	return &r, err
+}
+
+// Leave 告诉网关本机要退网（CL-06）。网关记为待撤销；撤销由签发端执行。
+func (c *Client) Leave(ctx context.Context, auth []byte) error {
+	return c.do(ctx, http.MethodPost, PathLeave, LeaveRequest{Auth: auth}, nil)
+}
+
+// Leaves 列出已申请退网、还没有被撤销的设备。
+func (c *Client) Leaves(ctx context.Context, s Signer) ([]LeaveItem, error) {
+	var r LeavesResponse
+	err := c.admin(ctx, s, PathAdminLeaves, ActionLeaves, struct{}{}, &r)
+	return r.Items, err
 }
 
 // AuditUpload 上传审计批次。
