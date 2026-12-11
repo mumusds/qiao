@@ -57,6 +57,12 @@ def on_key(widget, handler):
 
 
 def clear(container):
+    # 焦点在要拆掉的部件里（例如可选中的指纹）时先移开：GTK 4 拆掉持有焦点的部件会报
+    # gtk_widget_is_ancestor 断言失败，每次刷新一次。
+    root = container.get_root()
+    focus = root.get_focus() if root is not None else None
+    if focus is not None and focus.is_ancestor(container):
+        root.set_focus(None)
     while (child := container.get_first_child()) is not None:
         container.remove(child)
 
