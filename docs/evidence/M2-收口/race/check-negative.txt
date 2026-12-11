@@ -1,0 +1,14 @@
+# make upstream-check 的三个反例（2026-12-11）：都改 patches/atomic/inside-firewall.patch，跑 scripts/upstream/check.sh，看到拒绝后还原
+
+== 1. 新增行多改了一处（把 false 改成 true）
+ok  回移 relay_manager-copyrelays.patch 的新增行全部取自上游 v1.12.1-0.20261207185051-de4321eabc69
+原子化补丁里有原子读替换以外的改动: third_party/nebula/patches/atomic/inside-firewall.patch
+rc=1
+== 2. 字段不在白名单（改成 原子化: hostMap）
+ok  回移 relay_manager-copyrelays.patch 的新增行全部取自上游 v1.12.1-0.20261207185051-de4321eabc69
+原子化补丁的字段不在白名单里: third_party/nebula/patches/atomic/inside-firewall.patch（hostMap）
+rc=1
+== 3. 补丁里夹带一行纯新增
+ok  回移 relay_manager-copyrelays.patch 的新增行全部取自上游 v1.12.1-0.20261207185051-de4321eabc69
+原子化补丁里有原子读替换以外的改动: third_party/nebula/patches/atomic/inside-firewall.patch
+rc=1

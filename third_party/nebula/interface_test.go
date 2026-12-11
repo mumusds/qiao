@@ -47,10 +47,10 @@ func TestReloadFirewall_CertUnsafeNetworksChanged(t *testing.T) {
 	require.Equal(t, initialUnsafe, fw.unsafeNetworks)
 
 	f := &Interface{
-		pki:      pki,
-		firewall: fw,
-		l:        l,
+		pki: pki,
+		l:   l,
 	}
+	f.firewall.Store(fw)
 
 	// Swap the cert with a different UnsafeNetworks set.
 	newUnsafe := []netip.Prefix{
@@ -70,9 +70,9 @@ func TestReloadFirewall_CertUnsafeNetworksChanged(t *testing.T) {
 
 	f.reloadFirewall(cfg, nil)
 
-	assert.NotSame(t, fw, f.firewall, "firewall pointer should have been replaced")
-	assert.Equal(t, newUnsafe, f.firewall.unsafeNetworks)
-	assert.True(t, f.firewall.routableNetworks.Contains(netip.MustParseAddr("203.0.113.5")))
+	assert.NotSame(t, fw, f.firewall.Load(), "firewall pointer should have been replaced")
+	assert.Equal(t, newUnsafe, f.firewall.Load().unsafeNetworks)
+	assert.True(t, f.firewall.Load().routableNetworks.Contains(netip.MustParseAddr("203.0.113.5")))
 }
 
 // TestReloadFirewall_NoChange verifies that reloadFirewall is a no-op when
@@ -108,15 +108,15 @@ func TestReloadFirewall_NoChange(t *testing.T) {
 	require.NoError(t, err)
 
 	f := &Interface{
-		pki:      pki,
-		firewall: fw,
-		l:        l,
+		pki: pki,
+		l:   l,
 	}
+	f.firewall.Store(fw)
 
 	require.NoError(t, cfg.ReloadConfigString(rawYAML).Err)
 	f.reloadFirewall(cfg, nil)
 
-	assert.Same(t, fw, f.firewall, "firewall should not have been replaced")
+	assert.Same(t, fw, f.firewall.Load(), "firewall should not have been replaced")
 }
 
 // Rules that don't parse keep the old firewall, and the reload says it could not apply them
@@ -132,7 +132,8 @@ func TestReloadFirewall_BadRulesFailTheReload(t *testing.T) {
 	require.NoError(t, cfg.LoadString(rules("any")))
 	fw, err := NewFirewallFromConfig(l, pki.getCertState(), cfg)
 	require.NoError(t, err)
-	f := &Interface{pki: pki, firewall: fw, l: l}
+	f := &Interface{pki: pki, l: l}
+	f.firewall.Store(fw)
 	cfg.RegisterReloadCallback(f.reloadFirewall)
 
 	// The running firewall still isn't built from what the config asks for, so the same reload fails again
@@ -140,13 +141,13 @@ func TestReloadFirewall_BadRulesFailTheReload(t *testing.T) {
 		res := cfg.ReloadConfigString(rules("nope"))
 		require.NoError(t, res.Err)
 		assert.True(t, res.Failed)
-		assert.Same(t, fw, f.firewall)
+		assert.Same(t, fw, f.firewall.Load())
 	}
 
 	res := cfg.ReloadConfigString(rules("tcp"))
 	require.NoError(t, res.Err)
 	assert.False(t, res.Failed)
-	assert.NotSame(t, fw, f.firewall)
+	assert.NotSame(t, fw, f.firewall.Load())
 }
 
 // Every input the firewall is built from rebuilds it when it changes, and nothing else does
@@ -161,7 +162,8 @@ func TestReloadFirewall_RebuildsOnAnyInput(t *testing.T) {
 		require.NoError(t, cfg.LoadString(base))
 		fw, err := NewFirewallFromConfig(l, pki.getCertState(), cfg)
 		require.NoError(t, err)
-		f := &Interface{pki: pki, firewall: fw, l: l}
+		f := &Interface{pki: pki, l: l}
+		f.firewall.Store(fw)
 		cfg.RegisterReloadCallback(f.reloadFirewall)
 		return cfg, f, pki
 	}
@@ -184,14 +186,14 @@ func TestReloadFirewall_RebuildsOnAnyInput(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			cfg, f, pki := setup()
-			old := f.firewall
+			old := f.firewall.Load()
 			if tc.cert != nil {
 				tc.cert(pki)
 			}
 			res := cfg.ReloadConfigString(tc.cfg)
 			require.NoError(t, res.Err)
 			assert.False(t, res.Failed)
-			assert.Equal(t, tc.want, f.firewall != old)
+			assert.Equal(t, tc.want, f.firewall.Load() != old)
 		})
 	}
 }

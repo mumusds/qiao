@@ -1,0 +1,11 @@
+# 改动后：f.firewall 为 atomic.Pointer[Firewall]（ADR 0025）
+# 命令：go test ./internal/tunnel/ -race -timeout 40m -count=20 -run 'TestEndpointsThroughGateway|TestSetCertRenewal'（2026-12-11）
+# 改动前同一组测试的竞争报告见 firewall-reload-race.txt
+# 结果：rc=0，输出里 DATA RACE 出现 0 次
+
+ok  	github.com/mumusds/qiao/internal/tunnel	186.479s
+
+real	3m7.454s
+user	1m0.773s
+sys	0m34.665s
+rc=0

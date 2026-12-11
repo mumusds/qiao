@@ -1,0 +1,14 @@
+原子化: firewall
+原因：f.firewall 由 reloadFirewall 热替换，数据包路径不加锁读它（qiao_firewall_test.go 竞争检测必报）。ADR 0025。
+本补丁只把 f.firewall. 换成 f.firewall.Load().，别的一字不动；字段改为 atomic.Pointer 在 interface.go（非受保护，经 patches/qiao.patch）。
+--- a/outside.go
++++ b/outside.go
+@@ -488,7 +488,7 @@
+ 		return
+ 	}
+ 
+-	dropReason := f.firewall.Drop(rxc.fwPacket.Packet, true, hostinfo, f.pki.GetCAPool(), rxc.ctCache.Get())
++	dropReason := f.firewall.Load().Drop(rxc.fwPacket.Packet, true, hostinfo, f.pki.GetCAPool(), rxc.ctCache.Get())
+ 	if dropReason != nil {
+ 		f.rejectOutside(out, hostinfo.ConnectionState, hostinfo, rxc.nb, rxc.scratch, rxc.q)
+ 		if f.l.Enabled(context.Background(), slog.LevelDebug) {

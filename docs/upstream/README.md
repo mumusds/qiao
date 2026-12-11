@@ -156,6 +156,14 @@ M1-C 没有改动 `third_party/nebula`。
 
 同一次核对看了上游主线相对 v1.12.0 的变更日志：“Unreleased”一节只列了移除 boringcrypto 构建一项，没有安全修复条目。主线在受保护文件里另有分片握手、握手修复、证书等改动，不是本项目要的功能，没有回移；发行前按第 5 节的方式再核一次公告（M3-A）。
 
+### 6.4 原子化补丁（M2 收口 4A，2026-12-11）
+
+受保护文件允许的差异再加一类：只把共享指针字段的读改为原子读（[ADR 0025](../adr/0025-受保护文件里的原子化本地补丁.md)，负责人决定）。
+
+- 第一个字段是 `firewall`。规则热重载写它，数据包路径（`inside.go`、`outside.go`）不加锁地读它。上游主线快照 `v1.12.1-0.20261207185051-de4321eabc69` 仍是这样，没有可回移的修复。
+- 补丁在 `third_party/nebula/patches/atomic/`。`make upstream-check` 核对每条新增行恰好是对应删除行把 `f.firewall.` 换成 `f.firewall.Load().`，再与受保护文件逐字比较。
+- 登记见 [CHANGES.md](../../third_party/nebula/CHANGES.md) 第 7b 节。
+
 ## 7. 我们必须补的测试
 
 | 测试 | 状态 |

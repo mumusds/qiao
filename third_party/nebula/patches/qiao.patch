@@ -36,6 +36,77 @@ diff -ruN a/connection_manager_test.go b/connection_manager_test.go
  	"github.com/mumusds/qiao/third_party/nebula/cert"
  	"github.com/mumusds/qiao/third_party/nebula/config"
  	"github.com/mumusds/qiao/third_party/nebula/overlay/overlaytest"
+@@ -58,12 +58,12 @@
+ 		hostMap:          hostMap,
+ 		inside:           &overlaytest.NoopTun{},
+ 		outside:          &udp.NoopConn{},
+-		firewall:         &Firewall{},
+ 		lightHouse:       lh,
+ 		pki:              &PKI{},
+ 		handshakeManager: NewHandshakeManager(l, hostMap, lh, &udp.NoopConn{}, defaultHandshakeConfig),
+ 		l:                l,
+ 	}
++	ifce.firewall.Store(&Firewall{})
+ 	ifce.pki.cs.Store(cs)
+ 
+ 	// Create manager
+@@ -140,12 +140,12 @@
+ 		hostMap:          hostMap,
+ 		inside:           &overlaytest.NoopTun{},
+ 		outside:          &udp.NoopConn{},
+-		firewall:         &Firewall{},
+ 		lightHouse:       lh,
+ 		pki:              &PKI{},
+ 		handshakeManager: NewHandshakeManager(l, hostMap, lh, &udp.NoopConn{}, defaultHandshakeConfig),
+ 		l:                l,
+ 	}
++	ifce.firewall.Store(&Firewall{})
+ 	ifce.pki.cs.Store(cs)
+ 
+ 	// Create manager
+@@ -224,13 +224,13 @@
+ 		hostMap:          hostMap,
+ 		inside:           &overlaytest.NoopTun{},
+ 		outside:          &udp.NoopConn{},
+-		firewall:         &Firewall{},
+ 		lightHouse:       lh,
+ 		pki:              &PKI{},
+ 		myVpnAddrs:       []netip.Addr{netip.MustParseAddr("172.1.1.1")}, // sorts below vpnIp so shouldSwapPrimary can proceed
+ 		handshakeManager: NewHandshakeManager(l, hostMap, lh, &udp.NoopConn{}, defaultHandshakeConfig),
+ 		l:                l,
+ 	}
++	ifce.firewall.Store(&Firewall{})
+ 	ifce.pki.cs.Store(cs)
+ 
+ 	conf := config.NewC(test.NewLogger())
+@@ -297,12 +297,12 @@
+ 		hostMap:          hostMap,
+ 		inside:           &overlaytest.NoopTun{},
+ 		outside:          &udp.NoopConn{},
+-		firewall:         &Firewall{},
+ 		lightHouse:       lh,
+ 		pki:              &PKI{},
+ 		handshakeManager: NewHandshakeManager(l, hostMap, lh, &udp.NoopConn{}, defaultHandshakeConfig),
+ 		l:                l,
+ 	}
++	ifce.firewall.Store(&Firewall{})
+ 	ifce.pki.cs.Store(cs)
+ 
+ 	// Create manager
+@@ -423,12 +423,12 @@
+ 		hostMap:          hostMap,
+ 		inside:           &overlaytest.NoopTun{},
+ 		outside:          &udp.NoopConn{},
+-		firewall:         &Firewall{},
+ 		lightHouse:       lh,
+ 		handshakeManager: NewHandshakeManager(l, hostMap, lh, &udp.NoopConn{}, defaultHandshakeConfig),
+ 		l:                l,
+ 		pki:              &PKI{},
+ 	}
++	ifce.firewall.Store(&Firewall{})
+ 	ifce.pki.cs.Store(cs)
+ 	ifce.pki.caPool.Store(ncp)
+ 	ifce.disconnectInvalid.Store(true)
 diff -ruN a/connection_state_test.go b/connection_state_test.go
 --- a/connection_state_test.go
 +++ b/connection_state_test.go
@@ -225,6 +296,45 @@ diff -ruN a/hostmap.go b/hostmap.go
  	}
  
  	// Re query our lighthouses for new remotes occasionally
+diff -ruN a/inside.go b/inside.go
+--- a/inside.go
++++ b/inside.go
+@@ -110,7 +110,7 @@
+ 		return
+ 	}
+ 
+-	dropReason := f.firewall.Drop(fwPacket.Packet, false, hostinfo, f.pki.GetCAPool(), localCache)
++	dropReason := f.firewall.Load().Drop(fwPacket.Packet, false, hostinfo, f.pki.GetCAPool(), localCache)
+ 	if dropReason == nil {
+ 		f.sendInsideMessage(hostinfo, pkt, nb, sendBatch)
+ 	} else {
+@@ -241,7 +241,7 @@
+ }
+ 
+ func (f *Interface) rejectInside(packet []byte, out []byte, q int) {
+-	if !f.firewall.OutboundSendReject {
++	if !f.firewall.Load().OutboundSendReject {
+ 		return
+ 	}
+ 
+@@ -257,7 +257,7 @@
+ }
+ 
+ func (f *Interface) rejectOutside(packet []byte, ci *ConnectionState, hostinfo *HostInfo, nb, rejectBuf []byte, q int) {
+-	if !f.firewall.InboundSendReject {
++	if !f.firewall.Load().InboundSendReject {
+ 		return
+ 	}
+ 
+@@ -381,7 +381,7 @@
+ 	}
+ 
+ 	// check if packet is in outbound fw rules
+-	dropReason := f.firewall.Drop(fp.Packet, false, hostinfo, f.pki.GetCAPool(), nil)
++	dropReason := f.firewall.Load().Drop(fp.Packet, false, hostinfo, f.pki.GetCAPool(), nil)
+ 	if dropReason != nil {
+ 		if f.l.Enabled(context.Background(), slog.LevelDebug) {
+ 			f.l.Debug("dropping cached packet",
 diff -ruN a/interface.go b/interface.go
 --- a/interface.go
 +++ b/interface.go
@@ -245,8 +355,12 @@ diff -ruN a/interface.go b/interface.go
  	HandshakeManager   *HandshakeManager
  	lightHouse         *LightHouse
  	connectionManager  *connectionManager
-@@ -77,7 +76,6 @@
- 	firewall              *Firewall
+@@ -74,10 +73,9 @@
+ 	outside               udp.Conn
+ 	inside                overlay.Device
+ 	pki                   *PKI
+-	firewall              *Firewall
++	firewall              atomic.Pointer[Firewall]
  	connectionManager     *connectionManager
  	handshakeManager      *HandshakeManager
 -	dnsServer             *dnsServer
@@ -265,14 +379,23 @@ diff -ruN a/interface.go b/interface.go
  	sendRecvErrorConfig   recvErrorConfig
  	acceptRecvErrorConfig recvErrorConfig
  
-@@ -230,7 +233,6 @@
+@@ -229,8 +232,6 @@
+ 		hostMap:               c.HostMap,
  		outside:               c.Outside,
  		inside:                c.Inside,
- 		firewall:              c.Firewall,
+-		firewall:              c.Firewall,
 -		dnsServer:             c.DnsServer,
  		handshakeManager:      c.HandshakeManager,
  		createTime:            time.Now(),
  		lightHouse:            c.lightHouse,
+@@ -265,6 +266,7 @@
+ 		l: c.l,
+ 	}
+ 
++	ifce.firewall.Store(c.Firewall)
+ 	ifce.tryPromoteEvery.Store(c.tryPromoteEvery)
+ 	ifce.reQueryEvery.Store(c.reQueryEvery)
+ 	ifce.reQueryWait.Store(int64(c.reQueryWait))
 @@ -391,11 +393,11 @@
  	lhh          *LightHouseHandler
  	ctCache      *firewall.ConntrackCacheTicker
@@ -319,7 +442,39 @@ diff -ruN a/interface.go b/interface.go
  	} {
  		c.RegisterReloadCallback(func(c *config.C, _ *config.Reload) { reload(c) })
  	}
-@@ -658,33 +664,6 @@
+@@ -550,9 +556,10 @@
+ 	// Compare with what the running firewall was built from, not the last config, so a firewall that failed to build
+ 	// is tried again. The cert is the one this reload brought, PKI registers its reload callback before this one
+ 	src := c.Render("firewall")
+-	if src != "" && src == f.firewall.source && curCert != nil &&
+-		slices.Equal(curCert.Networks(), f.firewall.assignedNetworks) &&
+-		slices.Equal(curCert.UnsafeNetworks(), f.firewall.unsafeNetworks) {
++	cur := f.firewall.Load()
++	if src != "" && src == cur.source && curCert != nil &&
++		slices.Equal(curCert.Networks(), cur.assignedNetworks) &&
++		slices.Equal(curCert.UnsafeNetworks(), cur.unsafeNetworks) {
+ 		f.l.Debug("No firewall config change detected")
+ 		return
+ 	}
+@@ -564,7 +571,7 @@
+ 		return
+ 	}
+ 
+-	oldFw := f.firewall
++	oldFw := cur
+ 	conntrack := oldFw.Conntrack
+ 	conntrack.Lock()
+ 	defer conntrack.Unlock()
+@@ -582,7 +589,7 @@
+ 		fw.Conntrack = conntrack
+ 	}
+ 
+-	f.firewall = fw
++	f.firewall.Store(fw)
+ 
+ 	oldFw.Destroy()
+ 	f.l.Info("New firewall has been installed",
+@@ -658,33 +665,6 @@
  	}
  }
  
@@ -352,6 +507,109 @@ diff -ruN a/interface.go b/interface.go
 -
  func (f *Interface) GetHostInfo(vpnIp netip.Addr) *HostInfo {
  	return f.hostMap.QueryVpnAddr(vpnIp)
+ }
+diff -ruN a/interface_test.go b/interface_test.go
+--- a/interface_test.go
++++ b/interface_test.go
+@@ -47,10 +47,10 @@
+ 	require.Equal(t, initialUnsafe, fw.unsafeNetworks)
+ 
+ 	f := &Interface{
+-		pki:      pki,
+-		firewall: fw,
+-		l:        l,
++		pki: pki,
++		l:   l,
+ 	}
++	f.firewall.Store(fw)
+ 
+ 	// Swap the cert with a different UnsafeNetworks set.
+ 	newUnsafe := []netip.Prefix{
+@@ -70,9 +70,9 @@
+ 
+ 	f.reloadFirewall(cfg, nil)
+ 
+-	assert.NotSame(t, fw, f.firewall, "firewall pointer should have been replaced")
+-	assert.Equal(t, newUnsafe, f.firewall.unsafeNetworks)
+-	assert.True(t, f.firewall.routableNetworks.Contains(netip.MustParseAddr("203.0.113.5")))
++	assert.NotSame(t, fw, f.firewall.Load(), "firewall pointer should have been replaced")
++	assert.Equal(t, newUnsafe, f.firewall.Load().unsafeNetworks)
++	assert.True(t, f.firewall.Load().routableNetworks.Contains(netip.MustParseAddr("203.0.113.5")))
+ }
+ 
+ // TestReloadFirewall_NoChange verifies that reloadFirewall is a no-op when
+@@ -108,15 +108,15 @@
+ 	require.NoError(t, err)
+ 
+ 	f := &Interface{
+-		pki:      pki,
+-		firewall: fw,
+-		l:        l,
++		pki: pki,
++		l:   l,
+ 	}
++	f.firewall.Store(fw)
+ 
+ 	require.NoError(t, cfg.ReloadConfigString(rawYAML).Err)
+ 	f.reloadFirewall(cfg, nil)
+ 
+-	assert.Same(t, fw, f.firewall, "firewall should not have been replaced")
++	assert.Same(t, fw, f.firewall.Load(), "firewall should not have been replaced")
+ }
+ 
+ // Rules that don't parse keep the old firewall, and the reload says it could not apply them
+@@ -132,7 +132,8 @@
+ 	require.NoError(t, cfg.LoadString(rules("any")))
+ 	fw, err := NewFirewallFromConfig(l, pki.getCertState(), cfg)
+ 	require.NoError(t, err)
+-	f := &Interface{pki: pki, firewall: fw, l: l}
++	f := &Interface{pki: pki, l: l}
++	f.firewall.Store(fw)
+ 	cfg.RegisterReloadCallback(f.reloadFirewall)
+ 
+ 	// The running firewall still isn't built from what the config asks for, so the same reload fails again
+@@ -140,13 +141,13 @@
+ 		res := cfg.ReloadConfigString(rules("nope"))
+ 		require.NoError(t, res.Err)
+ 		assert.True(t, res.Failed)
+-		assert.Same(t, fw, f.firewall)
++		assert.Same(t, fw, f.firewall.Load())
+ 	}
+ 
+ 	res := cfg.ReloadConfigString(rules("tcp"))
+ 	require.NoError(t, res.Err)
+ 	assert.False(t, res.Failed)
+-	assert.NotSame(t, fw, f.firewall)
++	assert.NotSame(t, fw, f.firewall.Load())
+ }
+ 
+ // Every input the firewall is built from rebuilds it when it changes, and nothing else does
+@@ -161,7 +162,8 @@
+ 		require.NoError(t, cfg.LoadString(base))
+ 		fw, err := NewFirewallFromConfig(l, pki.getCertState(), cfg)
+ 		require.NoError(t, err)
+-		f := &Interface{pki: pki, firewall: fw, l: l}
++		f := &Interface{pki: pki, l: l}
++		f.firewall.Store(fw)
+ 		cfg.RegisterReloadCallback(f.reloadFirewall)
+ 		return cfg, f, pki
+ 	}
+@@ -184,14 +186,14 @@
+ 	for name, tc := range cases {
+ 		t.Run(name, func(t *testing.T) {
+ 			cfg, f, pki := setup()
+-			old := f.firewall
++			old := f.firewall.Load()
+ 			if tc.cert != nil {
+ 				tc.cert(pki)
+ 			}
+ 			res := cfg.ReloadConfigString(tc.cfg)
+ 			require.NoError(t, res.Err)
+ 			assert.False(t, res.Failed)
+-			assert.Equal(t, tc.want, f.firewall != old)
++			assert.Equal(t, tc.want, f.firewall.Load() != old)
+ 		})
+ 	}
  }
 diff -ruN a/lighthouse.go b/lighthouse.go
 --- a/lighthouse.go
@@ -595,6 +853,18 @@ diff -ruN a/message_metrics.go b/message_metrics.go
  	"github.com/mumusds/qiao/third_party/nebula/header"
  )
  
+diff -ruN a/outside.go b/outside.go
+--- a/outside.go
++++ b/outside.go
+@@ -488,7 +488,7 @@
+ 		return
+ 	}
+ 
+-	dropReason := f.firewall.Drop(rxc.fwPacket.Packet, true, hostinfo, f.pki.GetCAPool(), rxc.ctCache.Get())
++	dropReason := f.firewall.Load().Drop(rxc.fwPacket.Packet, true, hostinfo, f.pki.GetCAPool(), rxc.ctCache.Get())
+ 	if dropReason != nil {
+ 		f.rejectOutside(out, hostinfo.ConnectionState, hostinfo, rxc.nb, rxc.scratch, rxc.q)
+ 		if f.l.Enabled(context.Background(), slog.LevelDebug) {
 diff -ruN a/outside_relay_test.go b/outside_relay_test.go
 --- a/outside_relay_test.go
 +++ b/outside_relay_test.go

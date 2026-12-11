@@ -73,7 +73,7 @@ type Interface struct {
 	outside               udp.Conn
 	inside                overlay.Device
 	pki                   *PKI
-	firewall              *Firewall
+	firewall              atomic.Pointer[Firewall]
 	connectionManager     *connectionManager
 	handshakeManager      *HandshakeManager
 	createTime            time.Time
@@ -232,7 +232,6 @@ func NewInterface(ctx context.Context, c *InterfaceConfig) (*Interface, error) {
 		hostMap:               c.HostMap,
 		outside:               c.Outside,
 		inside:                c.Inside,
-		firewall:              c.Firewall,
 		handshakeManager:      c.HandshakeManager,
 		createTime:            time.Now(),
 		lightHouse:            c.lightHouse,
@@ -267,6 +266,7 @@ func NewInterface(ctx context.Context, c *InterfaceConfig) (*Interface, error) {
 		l: c.l,
 	}
 
+	ifce.firewall.Store(c.Firewall)
 	ifce.tryPromoteEvery.Store(c.tryPromoteEvery)
 	ifce.reQueryEvery.Store(c.reQueryEvery)
 	ifce.reQueryWait.Store(int64(c.reQueryWait))
@@ -556,9 +556,10 @@ func (f *Interface) reloadFirewall(c *config.C, r *config.Reload) {
 	// Compare with what the running firewall was built from, not the last config, so a firewall that failed to build
 	// is tried again. The cert is the one this reload brought, PKI registers its reload callback before this one
 	src := c.Render("firewall")
-	if src != "" && src == f.firewall.source && curCert != nil &&
-		slices.Equal(curCert.Networks(), f.firewall.assignedNetworks) &&
-		slices.Equal(curCert.UnsafeNetworks(), f.firewall.unsafeNetworks) {
+	cur := f.firewall.Load()
+	if src != "" && src == cur.source && curCert != nil &&
+		slices.Equal(curCert.Networks(), cur.assignedNetworks) &&
+		slices.Equal(curCert.UnsafeNetworks(), cur.unsafeNetworks) {
 		f.l.Debug("No firewall config change detected")
 		return
 	}
@@ -570,7 +571,7 @@ func (f *Interface) reloadFirewall(c *config.C, r *config.Reload) {
 		return
 	}
 
-	oldFw := f.firewall
+	oldFw := cur
 	conntrack := oldFw.Conntrack
 	conntrack.Lock()
 	defer conntrack.Unlock()
@@ -588,7 +589,7 @@ func (f *Interface) reloadFirewall(c *config.C, r *config.Reload) {
 		fw.Conntrack = conntrack
 	}
 
-	f.firewall = fw
+	f.firewall.Store(fw)
 
 	oldFw.Destroy()
 	f.l.Info("New firewall has been installed",

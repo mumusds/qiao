@@ -1,0 +1,13 @@
+# 改动后：f.firewall 为 atomic.Pointer[Firewall]，inside.go、outside.go 的读经 patches/atomic/
+# 命令：go test -race -run TestQiaoFirewallReloadConcurrentRead -count=3 -v ./third_party/nebula/（2026-12-11）
+# 结果：0 处竞争
+
+=== RUN   TestQiaoFirewallReloadConcurrentRead
+--- PASS: TestQiaoFirewallReloadConcurrentRead (0.12s)
+=== RUN   TestQiaoFirewallReloadConcurrentRead
+--- PASS: TestQiaoFirewallReloadConcurrentRead (0.14s)
+=== RUN   TestQiaoFirewallReloadConcurrentRead
+--- PASS: TestQiaoFirewallReloadConcurrentRead (0.13s)
+PASS
+ok  	github.com/mumusds/qiao/third_party/nebula	1.442s
+rc=0

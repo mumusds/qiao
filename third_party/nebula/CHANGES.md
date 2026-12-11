@@ -35,9 +35,9 @@
 | `pki_hup_benchmark_test.go` | 依赖已删接口的基准测试 | 随之删除 |
 | `e2e/sshd_test.go`、`e2e/info_api_test.go`、`e2e/commands_output_test.go` | 已删功能的端到端测试 | 随之删除 |
 
-## 3. 修改的文件（`patches/qiao.patch`，21 个文件）
+## 3. 修改的文件（`patches/qiao.patch`，24 个文件）
 
-下面列出裁剪时改动的 18 个；另外 3 个只为后面两节而改：`connection_manager.go`（第 7 节的检查），`remote_list.go` 与 `relay_manager.go`（第 7a 节的上游回移）。`lighthouse.go`、`hostmap.go`、`interface.go` 两处都有改动，第 7 节分别登记。
+下面列出裁剪时改动的 18 个；另外 6 个只为后面几节而改：`connection_manager.go`（第 7 节的检查），`remote_list.go` 与 `relay_manager.go`（第 7a 节的上游回移），`inside.go`、`outside.go`、`interface_test.go`（第 7b 节的原子化）。`lighthouse.go`、`hostmap.go`、`interface.go`、`connection_manager_test.go` 不止一处有改动，第 3、7、7b 节分别登记。
 
 **只改了一行导入路径**（`github.com/rcrowley/go-metrics` → 本目录的 `metrics`）的 12 个文件：
 `bits.go`、`firewall.go`、`handshake_manager.go`、`lighthouse.go`、`message_metrics.go`、`punchy.go`、`overlay/tun_disabled.go`、`udp/udp_linux.go`，以及 4 个测试文件。
@@ -57,7 +57,7 @@
 
 ## 4. 没有改动、并由脚本强制保持一致的文件
 
-`handshake/`、`noiseutil/`、`header/`、`cert/` 四个包，以及根包的 `bits.go`（反重放窗口）、`connection_state.go`、`inside.go`、`outside.go`、`handshake_manager.go`、`relay_manager.go`、`nebula.pb.go`、`notboring.go`，共 32 个非测试文件。`scripts/upstream/check.sh` 逐个与上游比较，允许的差异只有上面那一行导入路径，以及第 7a 节登记的上游回移（[ADR 0024](../../docs/adr/0024-受保护文件只接受登记的上游回移.md)）：回移补丁的每一条新增行都须在所写上游版本里逐字出现，由同一脚本核对。
+`handshake/`、`noiseutil/`、`header/`、`cert/` 四个包，以及根包的 `bits.go`（反重放窗口）、`connection_state.go`、`inside.go`、`outside.go`、`handshake_manager.go`、`relay_manager.go`、`nebula.pb.go`、`notboring.go`，共 32 个非测试文件。`scripts/upstream/check.sh` 逐个与上游比较，允许的差异只有上面那一行导入路径、第 7a 节登记的上游回移（[ADR 0024](../../docs/adr/0024-受保护文件只接受登记的上游回移.md)），以及第 7b 节登记的原子化补丁（[ADR 0025](../../docs/adr/0025-受保护文件里的原子化本地补丁.md)）：回移补丁的每一条新增行都须在所写上游版本里逐字出现；原子化补丁的每一条新增行都须恰好是对应删除行把 `f.<字段>.` 换成 `f.<字段>.Load().`。两者由同一脚本核对。
 
 ## 5. `metrics/`
 
@@ -86,7 +86,7 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_relaylimit.go`（新） | `qiaoRelayBatch.Commit`：受保护的 `outside.go` 转发中继包时调用，此时外层头已用发送方会话验过；按头里的中继索引查出发送方节点，查它的字节令牌桶，超额就不排进发送批（丢弃）并按节点计数；查不到发送方时不转发。`qiaoRelayLimit`：每节点一个桶，桶深 100 毫秒，1 分钟无流量的项清掉。`Control.QiaoRelayDrops` 取出并清零各节点的丢弃计数 | 同上。只少转发，不改认证、解密、重新加密与中继的建立；`outside.go` 一字不改 |
 | `qiao_relaylimit_test.go`（新） | 令牌桶：未配置不限、桶深、按节点分开、按时间补充、补充不超过桶深、计数取出即清零、清理空闲项、配置键读取；用上游自带的中继转发测试路径核对超额的包没有发出、计数记在发送方 | 回归 |
 
-验证：`make upstream-check`（32 个受保护文件除第 7a 节的回移外与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
+验证：`make upstream-check`（32 个受保护文件除第 7a 节的回移与第 7b 节的原子化补丁外与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
 
 ## 7a. 上游回移（[ADR 0024](../../docs/adr/0024-受保护文件只接受登记的上游回移.md)）
 
@@ -96,6 +96,20 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 |---|---|---|---|
 | `relay_manager-copyrelays.patch` | `relay_manager.go` 的 `StartRelays` 开头 5 行：改为 `relays = hostinfo.remotes.CopyRelays()`；同一函数里上游主线的分片握手（参数 `now`、`later`）不回移。`CopyRelays` 本身加在 `remote_list.go`（非受保护，经 `qiao.patch`），与上游主线逐字相同 | 上游主线 `v1.12.1-0.20261207185051-de4321eabc69`（尚未发版） | 上游数据竞争：`StartRelays` 不加锁读 `hostinfo.remotes.relays`，`Rebuild` 持写锁原地改写它；`make race` 在 `internal/tunnel` 的 `TestSetCertRenewal` 里抓到过。M2-B 时在 `remote_list.go` 加的本地缓解（`qiao_relays.go`，只能让集合不变时不写）随之删除，`remote_list.go` 其余部分回到 v1.12.0 原文 |
 | `qiao_relays_test.go`（新） | 一个协程反复 `StartRelays`、另一个协程反复换中继集合并 `Rebuild`：回移前竞争检测必报，回移后不报 | — | 回归 |
+
+## 7b. 原子化补丁（[ADR 0025](../../docs/adr/0025-受保护文件里的原子化本地补丁.md)，负责人 2026-12-11 决定）
+
+补丁在 [`patches/atomic/`](patches/atomic/)，一个补丁只改一个受保护文件，头部一行 `原子化: <字段>`，字段须在 `check.sh` 的白名单 `ATOMIC_FIELDS` 里。`check.sh` 逐行核对新增行恰好是删除行把 `f.<字段>.` 换成 `f.<字段>.Load().`，再把补丁打到上游原文上与受保护文件逐字比较。
+
+| 文件 | 改动 | 目的 |
+|---|---|---|
+| `interface.go`（经 `qiao.patch`） | 字段 `firewall *Firewall` 改为 `atomic.Pointer[Firewall]`；构造后 `Store(c.Firewall)`；`reloadFirewall` 先 `Load()` 一次，用它做“配置是否变化”的比较与 `oldFw`，换上新防火墙用 `Store(fw)` | 上游数据竞争：规则热重载时写 `f.firewall`，数据包路径不加锁地读它。上游主线快照（`v1.12.1-0.20261207185051-de4321eabc69`）仍是同样写法 |
+| `patches/atomic/inside-firewall.patch` | `inside.go` 四处：两处 `Drop`、`OutboundSendReject`、`InboundSendReject` | 同上 |
+| `patches/atomic/outside-firewall.patch` | `outside.go` 一处 `Drop` | 同上 |
+| `interface_test.go`、`connection_manager_test.go`（经 `qiao.patch`） | 结构体字面量里的 `firewall: …` 改为构造后 `Store`，断言里读 `f.firewall.Load()` | 随字段类型改动 |
+| `qiao_firewall_test.go`（新） | 一个协程反复重载规则，另三个协程反复调用 `inside.go` 里的 `rejectInside`、`rejectOutside`：改动前竞争检测必报，改动后不报 | 回归 |
+
+判定逻辑一字未改，只改读指针的方式。
 
 ## 8. 尚未处理
 

@@ -8,6 +8,7 @@ M3-A 的前提是“M2 有完整证据”。M2-A、M2-B 两张卡做完后，对
 - [第二批：本机授权日志、签名导出、诊断包、网关拒收提示](#第二批本机授权日志签名导出诊断包网关拒收提示)
 - [第三批：交互安装向导与参数文件](#第三批交互安装向导与参数文件)
 - [第四批：模型穷举、模糊测试、用例总账、附加四项](#第四批模型穷举模糊测试用例总账附加四项)
+- [第五批：上游防火墙指针改为原子读写](#第五批上游防火墙指针改为原子读写)
 
 # 第一批：缩短、申请说明、身份不符提醒、小项
 
@@ -451,3 +452,70 @@ dev/07 里 M2 的完成条件：
 **建议：选 1**。改动最小、语义不变、可以机械核对，消掉 arm64 上实际的崩溃风险，CI 回到通过。另建议由负责人把这个问题报给上游（本仓库不对外发帖）。
 
 **本批的处理**：“上游只记警告及以上”这一修正保留。它修的是隐私缺陷；竞争不是它引入的，去掉它只会把竞争重新遮住。`make race` 因此暂时失败，负责人决定后再修。
+
+**负责人 2026-12-11 选 1，已修**，见[第五批](#第五批上游防火墙指针改为原子读写)。
+
+
+# 第五批：上游防火墙指针改为原子读写
+
+关联：REUSE-01；[ADR 0025](../../adr/0025-受保护文件里的原子化本地补丁.md)（负责人 2026-12-11 选第四批第 12 节的选项 1）；T26。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| `f.firewall` 改为 `atomic.Pointer[Firewall]`：构造后 `Store`；`reloadFirewall` 先 `Load` 一次，比较与 `oldFw` 都用这一份，换上新防火墙用 `Store` | `third_party/nebula/interface.go`（经 `patches/qiao.patch` 登记） |
+| 受保护的 `inside.go`（4 处）、`outside.go`（1 处）只把 `f.firewall.` 换成 `f.firewall.Load().`，其余一字不动 | `third_party/nebula/patches/atomic/inside-firewall.patch`、`outside-firewall.patch` |
+| 上游测试里的构造与断言随字段类型改写（构造后 `Store`、断言用 `Load()`） | `third_party/nebula/interface_test.go`、`connection_manager_test.go` |
+| 回归测试：一个协程反复热重载规则（入站端口在 22 与 80 之间切换），三个协程反复调用 `inside.go` 里真实的读端 `rejectInside`、`rejectOutside` | `third_party/nebula/qiao_firewall_test.go`（`TestQiaoFirewallReloadConcurrentRead`） |
+| `make upstream-check` 新增原子化补丁的机械核对：只改一个受保护文件；字段在白名单 `ATOMIC_FIELDS`（目前只有 `firewall`）里；删除行与新增行逐一配对，新增行恰好是删除行做了这种替换；然后打到上游原文的副本上，再与受保护文件逐字比较 | `scripts/upstream/check.sh` |
+| 规则与登记：CLAUDE.md 的受保护文件规则、CHANGES.md 第 3、4、7、7b 节、上游来源清单第 6.4 节、dev/06 落点、dev/08 外部评审范围 | 各文件 |
+
+## 2. 与计划不同的地方
+
+- **回归测试直接调用 `rejectInside`、`rejectOutside`**：计划写的是另起协程调用 `f.firewall.Load().Drop(…)`。那样测的是测试自己的读法。改为调用受保护文件里真实的读端，改动前竞争检测报的就是 `inside.go:244`、`:260` 那两行。
+- **改动前的对照**：新测试在改动后的代码上才能编译。改动前的结果是把测试临时改回直接赋值的写法、在改动前的树上跑出来的，跑完即恢复。
+
+## 3. 已运行验证
+
+### 竞争检测
+
+| 检查 | 改动前 | 改动后 |
+|---|---|---|
+| `go test -race -run TestQiaoFirewallReloadConcurrentRead -count=3 ./third_party/nebula/` | 失败，4 处 DATA RACE（`interface.go:591`、`:566` 对 `inside.go:244`、`:260`），[firewall-before.txt](race/firewall-before.txt) | 通过，0 处，[firewall-after.txt](race/firewall-after.txt) |
+| `internal/tunnel` 的 `TestEndpointsThroughGateway`、`TestSetCertRenewal`，`-race` | `-count=8`：报告 6 次、失败 3 次（第四批），[firewall-reload-race.txt](race/firewall-reload-race.txt) | `-count=20`：通过，0 处，[tunnel-race-after.txt](race/tunnel-race-after.txt) |
+
+`make race` 全部 34 个包通过，CI 回到通过。
+
+### 上游核对
+
+- `make upstream-check` 通过：1 个上游回移、2 个原子化补丁，其余受保护文件与上游原文一致。
+- 三个反例都被拒绝，退出码 1（[check-negative.txt](race/check-negative.txt)）：新增行多改了一处参数（false→true）；字段不在白名单（把补丁头改成 `hostMap`）；补丁里夹带一行纯新增。
+- `make upstream-test`：只有 `udp` 包的 `TestStdConnIPv4Only`、`TestWriteBatchNoAllocs/v6` 两项失败，原因是容器没有 IPv6。M0-D 起就是这样，与本批无关。
+
+### 实验网（netns）
+
+两个都覆盖运行中的规则热重载（批准、撤回、到期、新证明都经 `SetRules` 重载上游配置），数据包同时在走：
+
+| 脚本 | 结果 | 输出 |
+|---|---|---|
+| `m1b/paths_lab.sh` | 第 0～12 步、48 项全部通过（直连、中继、切换、空闲内存、秘密） | [lab/atomic/paths.txt](lab/atomic/paths.txt) |
+| `m2b/failover_lab.sh` | 第 0～11 步、66 项全部通过：同一个 SSH 会话经历 20 轮直连与中继切换仍在交付；只通 HTTPS 后放开 UDP 的 10 轮重连 P95 1.3 秒；签名器停机、网关整机断开超过证明寿命、只有本机证明过期都到点停流，恢复后同一个会话续上 | [lab/atomic/failover.txt](lab/atomic/failover.txt) |
+
+两份输出去掉了实验结束时 shell 打印的进程清理行（`Killed`、`Done`），其余原样。
+
+### 实验方法问题
+
+- 第一次跑两个实验网都在搭建时失败（“setting the network namespace "qiao-s" failed: Invalid argument”）：容器重启后 `/run/netns` 下留着 12 月 10 日的空文件，已不是有效的命名空间。删掉后再跑，又报“Cannot open network namespace "qiao-s"”：实验脚本本身不建网，删掉之后要先 `make lab-up`。补建后两个都正常跑完。`scripts/lab/up.sh` 本来就会清这种空文件，是这次手工删在前、没再执行它。
+
+## 4. 已从源码核实
+
+- 读端五处全部经 `Load()`：`inside.go` 第 113、244、260、384 行，`outside.go` 第 491 行。写端只在 `interface.go` 的构造与 `reloadFirewall`，都是 `Store`。`third_party/nebula` 里再没有对 `f.firewall` 的直接读写。
+- `reloadFirewall` 里比较旧规则与新规则、保留旧的冲突表，用的是开头 `Load` 出来的同一份，与改动前读同一个指针的语义相同。重载经上游配置的 `reloadLock` 串行执行（qiao 的 `SetRules` 另持 `Tunnel.mu`），写端之间没有并发。
+- 判定逻辑没有任何改动：`Drop`、`OutboundSendReject`、`InboundSendReject` 的参数与条件逐字未变（`upstream-check` 的配对核对保证这一点）。
+- 不涉及握手消息、密钥派生、反重放规则。
+
+## 5. 尚待验证
+
+- arm64 上的表现：竞争检测在 amd64 容器里跑；arm64 的弱内存序下改动前“先看到新指针、后看到字段”的情形没有复现过，改动后由 Go 内存模型保证。arm64 真机上的长时间规则热重载归 M3-A 的候选包回归与真机验收。
+- 是否把这个竞争报告给上游，由负责人决定（ADR 0025 第 5 条）。
