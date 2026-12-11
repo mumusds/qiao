@@ -103,6 +103,11 @@ type daemon struct {
 	msgs     chan peerMsg
 	synced   chan error
 	syncBusy bool
+	// 状态提示（GW-03）：watch 协程得知网关有新状态时往 poke 里放一个；proofSeq 是本机已接受的证明序号，
+	// 供 watch 协程读；syncMore：提示到时正有一轮同步在途，结束后再同步一次。
+	poke     chan struct{}
+	proofSeq atomic.Uint64
+	syncMore bool
 	sent     chan []sendResult
 	sendBusy bool
 	sendMore bool
@@ -183,6 +188,7 @@ func (d *daemon) reload() {
 	}
 	d.loaded = l
 	d.names = l.Names
+	d.proofSeq.Store(l.ProofSequence)
 	if l.ProofIssuedAt > 0 {
 		d.proofIssued, d.proofExpires = l.ProofIssuedAt, l.ProofExpiresAt
 	}
@@ -554,6 +560,47 @@ func (d *daemon) startSync(ctx context.Context) {
 	}()
 }
 
+// watch 挂着网关的状态提示（GW-03“常规推送加周期拉取”）：网关收到新的一组状态即答，本机马上同步，
+// 中央撤销不必等下一个同步周期（NFR-03：在线撤销传播 P95 ≤5 秒）。提示不带任何对象，信任仍只在签名同步里；
+// 网关不答、晚答或不支持时，本机照常按同步周期拉取。两次请求至少隔 1 秒；出错后隔一个同步周期再挂。
+// seen 是网关提示过的最大序号：网关不给本机证明时（签名器缺本机的视图）本机序号不涨，靠它不反复提示。
+func (d *daemon) watch(ctx context.Context) {
+	network, device := d.en.Binding.NetworkID, d.en.Binding.DeviceID // d.en 只由主循环改；这两项入网后不变
+	var seen uint64
+	for {
+		start := time.Now()
+		known := max(d.proofSeq.Load(), seen)
+		raw, err := endpoint.SignWatch(d.auth, network, device, start)
+		var cur uint64
+		if err == nil {
+			cur, err = d.gw.Watch(ctx, raw, known)
+		}
+		wait := time.Second - time.Since(start)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			d.log.Debug("状态提示不可用，按同步周期拉取", "error", err)
+			wait = jitter(d.o.syncEvery)
+		case cur > known:
+			seen = cur
+			select {
+			case d.poke <- struct{}{}:
+			default:
+			}
+		}
+		if wait > 0 {
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		}
+	}
+}
+
 // syncNoState：网关答了，但没有给本机的证明与策略视图（签名器缺本机的视图，ADR 0026）。控制通路是通的，
 // 不算控制面离线；原因在 LastSyncError 里，证明换不新时签名器健康照常显示。
 const syncNoState = "no_state"
@@ -602,6 +649,10 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 	d.makeAck()
 	if err == nil && d.ackFor != d.ackSent {
 		d.startSync(ctx) // 新版本的应用结果尽快交给网关（GW-03），不等下一个周期
+	}
+	if d.syncMore {
+		d.syncMore = false
+		d.startSync(ctx) // 状态提示到时这一轮已在途，可能取的是提示之前的状态
 	}
 	d.probe(ctx)
 }
@@ -1115,6 +1166,7 @@ func (d *daemon) loop(ctx context.Context) error {
 	d.makeAck()
 	d.probe(ctx)
 	d.startSync(ctx)
+	go d.watch(ctx)
 	syncT := time.NewTimer(jitter(d.o.syncEvery))
 	probeT, tick := time.NewTicker(d.o.probeEvery), time.NewTicker(time.Second)
 	defer syncT.Stop()
@@ -1131,6 +1183,12 @@ func (d *daemon) loop(ctx context.Context) error {
 			syncT.Reset(jitter(d.o.syncEvery))
 		case err := <-d.synced:
 			d.onSynced(ctx, err)
+		case <-d.poke:
+			if d.syncBusy {
+				d.syncMore = true
+			} else {
+				d.startSync(ctx)
+			}
 		case fn := <-d.calls: // 本机接口（qiaoctl、托盘）交来的调用
 			fn()
 		case m := <-d.msgs:

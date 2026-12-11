@@ -54,7 +54,9 @@ const (
 	PathAdminDraftResolve = "/v1/admin/policy/drafts/resolve"
 	PathState             = "/v1/state"
 	PathSync              = "/v1/sync"
-	PathAuditBatches      = "/v1/audit/batches"
+	// 状态提示（GW-03“常规推送加周期拉取”）：设备挂着的长轮询，网关收到新的一组状态即答，设备随即同步。
+	PathWatch        = "/v1/watch"
+	PathAuditBatches = "/v1/audit/batches"
 	// 退网（CL-06、L343）：设备经控制通路告诉网关“我要退网”，网关记为待撤销，网站与 qiao-admin pending 列出。
 	// 撤销仍由签发端做；这一步只是通知，不改变任何授权。
 	PathLeave       = "/v1/leave"
@@ -64,6 +66,7 @@ const (
 	ActionDrafts       = "policy.drafts"
 	ActionDraftResolve = "policy.draft.resolve"
 	ActionSync         = "sync"
+	ActionWatch        = "state.watch"
 	ActionAuditUpload  = "audit.upload"
 	ActionPending      = "enroll.pending"
 	ActionIssue        = "enroll.issue"
@@ -156,6 +159,25 @@ type SyncRequest struct {
 	// Version 可选：设备上报的程序版本。不签名，只供网站显示（L152）；网关只收合规的写法（ValidVersion）。
 	Version string `json:"version,omitempty"`
 }
+
+// WatchRequest 是状态提示（长轮询）的请求体。Auth 是授权密钥签署的 DeviceRequest（动作 state.watch）；
+// Sequence 是设备已知的状态序号。
+type WatchRequest struct {
+	Auth     []byte `json:"auth"`
+	Sequence uint64 `json:"sequence"`
+}
+
+// WatchResponse 是状态提示的应答：网关当前的状态序号，大于请求里的即表示有新状态，设备应马上同步。
+// 应答不带任何对象、不经签名，只是提示；设备照常经签名同步取得新状态并自己验证。网关恢复模式中答 0（不提示）。
+type WatchResponse struct {
+	Sequence uint64 `json:"sequence"`
+}
+
+// WatchHold 是网关挂住一次状态提示请求的最长时间。须短于客户端的整体超时（20 秒）与网关的写超时（30 秒）。
+const WatchHold = 15 * time.Second
+
+// MaxWatchers 是网关同时挂住的状态提示请求的上限。超出时回 429，设备改按同步周期拉取，只是慢一些。
+const MaxWatchers = 2048
 
 // LeaveRequest 是设备申请退网的请求体。Auth 是授权密钥签署的 DeviceRequest（动作 device.leave）。
 type LeaveRequest struct {
@@ -704,6 +726,13 @@ func (c *Client) SyncAck(ctx context.Context, auth, ack []byte) (*SyncResponse, 
 	var r SyncResponse
 	err := c.do(ctx, http.MethodPost, PathSync, SyncRequest{Auth: auth, Ack: ack, Version: c.Version}, &r)
 	return &r, err
+}
+
+// Watch 挂一次状态提示：known 是本机已知的状态序号，返回网关当前的序号（最长等 WatchHold）。
+func (c *Client) Watch(ctx context.Context, auth []byte, known uint64) (uint64, error) {
+	var r WatchResponse
+	err := c.do(ctx, http.MethodPost, PathWatch, WatchRequest{Auth: auth, Sequence: known}, &r)
+	return r.Sequence, err
 }
 
 // Leave 告诉网关本机要退网（CL-06）。网关记为待撤销；撤销由签发端执行。

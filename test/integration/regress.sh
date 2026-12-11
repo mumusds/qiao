@@ -35,7 +35,7 @@ LABS=(
   renew:m2a/renew_lab.sh restore:m2a/restore_lab.sh revoke:m2a/revoke_lab.sh rotate:m2a/rotate_lab.sh
   audit_local:m2b/audit_local_lab.sh failover:m2b/failover_lab.sh interrupt:m2b/interrupt_lab.sh
   overload:m2b/overload_lab.sh secrecy:m2b/secrecy_lab.sh underlay:m2b/underlay_lab.sh
-  adversary:m3a/adversary_lab.sh release:m3a/release_lab.sh upgrade:m3a/upgrade_lab.sh egress:m3a/egress_lab.sh
+  adversary:m3a/adversary_lab.sh propagate:m3a/propagate_lab.sh release:m3a/release_lab.sh upgrade:m3a/upgrade_lab.sh egress:m3a/egress_lab.sh
   scale:m3a/scale_lab.sh
 )
 declare -A SCRIPT=()

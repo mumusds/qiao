@@ -282,6 +282,7 @@ func serve(dir, unlockFile, installRoot string) error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
 	}
+	srv.RegisterOnShutdown(syn.WakeWatchers) // 挂着的状态提示马上答，关停不用等它们挂满
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err

@@ -27,7 +27,7 @@ manual = os.path.join(repo, "docs/dev/16-内网真机验收手册.md")
 ledger = os.path.join(repo, "docs/evidence/用例总账.md")
 
 NAMES = sorted(("install paths grants local site tray web audit links open account business firstuse mail renew "
-                "restore revoke rotate audit_local failover interrupt overload secrecy underlay adversary egress "
+                "restore revoke rotate audit_local failover interrupt overload secrecy underlay adversary propagate egress "
                 "release upgrade scale relay_ciphertext tun_leak smtp_lab").split(), key=len, reverse=True)
 LAB = re.compile(r"(?<![\w/.-])(" + "|".join(NAMES) + r")(?:_lab(?:\.txt)?)?(?=\s*第|（|的|\s*$|；|、|，|。|\s*与|\s*\(|）)")
 

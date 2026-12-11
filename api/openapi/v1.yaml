@@ -191,6 +191,24 @@ paths:
       responses:
         "200": {description: 成功, content: {application/json: {schema: {$ref: "#/components/schemas/SyncResponse"}}}}
         "401": {$ref: "#/components/responses/Error"}
+  /v1/watch:
+    post:
+      summary: 设备挂着等新状态的提示（长轮询；GW-03“常规推送加周期拉取”、NFR-03）
+      description: >
+        认证：device-request（动作 state.watch，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网、未被撤销的设备。
+        sequence 是设备已知的状态序号。网关已存的那一组状态的证明序号更大时马上答；否则挂到收到序号更高的一组、
+        最长 15 秒或设备断开为止，答当前序号。应答只是提示，不带任何对象、不经签名，不参与任何判定：
+        设备见到更大的序号就马上调用 /v1/sync，照常自己验证；网关不答、晚答或答错，设备只是回到按同步周期拉取。
+        网关处于恢复模式时答 0（不提示）。同时挂住的请求至多 2048 个，超出回 429 rate_limited，设备改按同步周期拉取。
+        已被撤销的设备调用返回 401 device_auth（它照常经 /v1/sync 得知自己已被撤销）。
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/WatchRequest"}}}
+      responses:
+        "200": {description: 当前状态序号, content: {application/json: {schema: {$ref: "#/components/schemas/WatchResponse"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}   # device_auth：凭据无效、重放、动作不符或设备已被撤销
+        "429": {$ref: "#/components/responses/Error"}   # rate_limited：挂住的请求已到上限
   /v1/leave:
     post:
       summary: 设备申请退网（CL-06、L343；ADR 0028）
@@ -429,6 +447,17 @@ components:
           description: >
             可选。本机运行的程序版本（L152；ADR 0028）。不签名，只供网站显示，不参与任何判定。网关在每次同步成功后记下；
             没给或写法不是 ^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$ 的记为未上报。
+    WatchRequest:
+      type: object
+      required: [auth, sequence]
+      properties:
+        auth: {type: string, format: byte, description: 签名的 qiao.device-request.v1（动作 state.watch）}
+        sequence: {type: integer, format: int64, minimum: 0, description: 设备已知的状态证明序号}
+    WatchResponse:
+      type: object
+      required: [sequence]
+      properties:
+        sequence: {type: integer, format: int64, minimum: 0, description: 网关当前的状态证明序号；大于请求里的表示有新状态。恢复模式中为 0}
     LeaveRequest:
       type: object
       required: [auth]

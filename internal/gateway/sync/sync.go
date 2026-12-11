@@ -154,6 +154,9 @@ type Service struct {
 	events    atomic.Pointer[EventFunc]
 	// relayOff：网关按配置不提供中继，随同步应答告诉端点（只用于显示）。
 	relayOff atomic.Bool
+	// 状态提示（watch.go）：wake 是挂着的请求共用的通道，收到新状态时关掉、换新；watching 是挂着的请求数。
+	wake     atomic.Pointer[chan struct{}]
+	watching atomic.Int32
 }
 
 // EventFunc 接收管理接口上发生的、值得进操作记录的事：策略发布、草稿被签署或拒绝。
@@ -513,7 +516,7 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*control.StateResult, error) {
 	res := &control.StateResult{}
 	var st *freshness.State
-	var exited bool
+	var exited, seqUp bool
 	err := s.db.Update(ctx, func(tx *sql.Tx) error {
 		hw, seq, issued, have, err := s.highWater(ctx, tx)
 		if err != nil {
@@ -543,6 +546,7 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 			return err
 		}
 		newer := !have || st.Proof.Sequence > seq || st.Proof.IssuedAt > issued
+		seqUp = !have || st.Proof.Sequence > seq
 		_, e := tx.ExecContext(ctx, `insert into state_bundle(id, sequence, issued_at, proof, policy, membership, revocation) values(1,?,?,?,?,?,?)
 			on conflict(id) do update set sequence=excluded.sequence, issued_at=excluded.issued_at, proof=excluded.proof,
 			policy=excluded.policy, membership=excluded.membership, revocation=excluded.revocation`,
@@ -587,7 +591,11 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 		return nil, err
 	}
 	// 策略版本没变时 Publish 不刷新视图，但撤销名单与恢复模式可能变了。
-	return res, s.Refresh(ctx)
+	err = s.Refresh(ctx)
+	if seqUp {
+		s.wakeWatchers() // 新的一组已入库：挂着的设备马上来同步（GW-03、NFR-03）
+	}
+	return res, err
 }
 
 // checkViews 核对一组里每台设备的证明与视图：设备编号不重复、不是 "*"；视图等于按全量策略为它重算的那份；
@@ -969,6 +977,26 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			fail(w, http.StatusUnauthorized, control.CodeDeviceAuth, err.Error())
 		default:
 			internalErr(w, "记录退网申请失败", err)
+		}
+	})
+	mux.HandleFunc("POST "+control.PathWatch, func(w http.ResponseWriter, r *http.Request) {
+		var req control.WatchRequest
+		if !read(w, r, &req) {
+			return
+		}
+		seq, err := s.Watch(r.Context(), req.Auth, req.Sequence)
+		switch {
+		case err == nil:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(control.WatchResponse{Sequence: seq})
+		case errors.Is(err, ErrDeviceAuth):
+			fail(w, http.StatusUnauthorized, control.CodeDeviceAuth, err.Error())
+		case errors.Is(err, ErrBusy):
+			fail(w, http.StatusTooManyRequests, control.CodeRateLimited, err.Error())
+		case r.Context().Err() != nil:
+			// 设备断开了，不用回
+		default:
+			internalErr(w, "状态提示失败", err)
 		}
 	})
 	mux.HandleFunc("POST "+control.PathSync, func(w http.ResponseWriter, r *http.Request) {

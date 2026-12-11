@@ -77,6 +77,11 @@ func SignSync(auth *keystore.Key, network, deviceID string, now time.Time) ([]by
 	return signRequest(auth, network, deviceID, control.ActionSync, now)
 }
 
+// SignWatch 生成一次状态提示（长轮询）调用的凭据。
+func SignWatch(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
+	return signRequest(auth, network, deviceID, control.ActionWatch, now)
+}
+
 // SignAuditUpload 生成一次审计上传调用的凭据。凭据仍由授权密钥签；批次本身由日志签名密钥签。
 func SignAuditUpload(auth *keystore.Key, network, deviceID string, now time.Time) ([]byte, error) {
 	return signRequest(auth, network, deviceID, control.ActionAuditUpload, now)
