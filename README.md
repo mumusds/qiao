@@ -15,7 +15,17 @@
 | `qiao-install` | 安装器与预检 |
 | `qiao-tray` | 桌面托盘（Python，`desktop/`） |
 
-## 快速开始
+## 安装发行包
+
+生产部署用签名的离线安装包，不从源码构建：
+
+1. 经独立途径拿到发布根指纹（不能只看下载站上的哈希）。
+2. `qiao-install verify --release-root-fingerprint <指纹> <发行目录>` 核对整个目录。
+3. `qiao-install install --component qiao-gateway|qiao-client|qiao-admin …` 安装，再按向导完成首次引导与入网。
+
+完整步骤、主机清单、端口、密钥、备份与故障处理见[运维手册 dev/17](docs/dev/17-自托管运维手册.md)；上线前须负责人完成的事项见其第 11 节，部署参数见 [dev/10](docs/dev/10-部署参数与默认值.md)。
+
+## 快速开始（开发）
 
 需要 Ubuntu 24.04 x86-64、Go（工具链会按 `go.mod` 自动获取 1.27.5）、make。
 

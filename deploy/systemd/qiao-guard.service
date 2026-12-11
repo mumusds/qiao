@@ -17,6 +17,19 @@ ConditionPathExists=/var/lib/qiao/client/guard.nft
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /var/lib/qiao/client/guard.nft
+# 只要装 nftables 表的能力（CAP_NET_ADMIN，经 netlink）。开机很早运行，不用会建挂载命名空间的选项
+#（ProtectSystem、PrivateTmp、ProtectKernelTunables 等），免得文件系统未就绪时连保护都装不上（M3-A 第十六批）。
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=sysinit.target

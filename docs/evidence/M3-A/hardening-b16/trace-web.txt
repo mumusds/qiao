@@ -1,0 +1,10 @@
+实验：web_lab（M1-D，邮件投递与后台网站登录：网站、SMTP、网关重启）（源码 15be4f3 的工作树，常驻服务经包装脚本运行，见 trace-wrapper.patch）
+跟踪方式：strace --seccomp-bpf -f -e trace=!<system-service.txt 的 375 个名字>，只有名单以外的系统调用才停下记录
+实验结果：结果：全部通过
+跟踪的进程（开始跟踪 / 跟踪结束，即 strace 退出）：
+  qiao-gateway：3 / 3
+  qiao-admin：1 / 1
+  qiaod：2 / 2
+名单以外的系统调用：没有。原始输出只有 1 行 `21515 ???( <detached ...>`，出在第二个网关进程的跟踪结束时：
+这是 strace 结束跟踪、脱离一个线程时打印的提示，没有系统调用名（???）。被记录的系统调用会以名字开头
+（见 trace-guard.txt 的对照），这一行不是。

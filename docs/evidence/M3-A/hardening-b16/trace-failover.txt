@@ -1,0 +1,8 @@
+实验：failover_lab（M2-B，直连与中继切换 20 轮、网关断开、签名器停机、只通 HTTPS 的诊断）（源码 15be4f3 的工作树，常驻服务经包装脚本运行，见 trace-wrapper.patch）
+跟踪方式：strace --seccomp-bpf -f -e trace=!<system-service.txt 的 375 个名字>，只有名单以外的系统调用才停下记录
+实验结果：结果：全部通过
+跟踪的进程（开始跟踪 / 跟踪结束，即 strace 退出）：
+  qiao-gateway：4 / 4
+  qiao-admin：2 / 2
+  qiaod：3 / 3
+名单以外的系统调用：0 行（没有）

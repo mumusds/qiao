@@ -1,0 +1,22 @@
+开机装出站保护：qiao-guard.service 的 ExecStart（nft -f guard.nft），在一个新建的网络命名空间里跑两遍
+guard.nft 由 hostnet.RenderGuard（qiao0，10.77.0.0/24）生成，与 qiaod 写入状态目录的内容同源：
+  table inet qiao_guard
+  delete table inet qiao_guard
+  table inet qiao_guard {
+  	chain output {
+  		type filter hook output priority filter - 10; policy accept;
+  		oifname != "qiao0" ip daddr 10.77.0.0/24 counter drop comment "qiao: overlay traffic must leave via tunnel"
+  	}
+  	chain forward {
+  		type filter hook forward priority filter - 10; policy accept;
+  		oifname != "qiao0" ip daddr 10.77.0.0/24 counter drop comment "qiao: overlay traffic must leave via tunnel"
+  	}
+  }
+命令：ip netns exec <ns> strace --seccomp-bpf -f -qq -e signal=none -e trace=!<system-service.txt> nft -f guard.nft
+第 1 遍：退出码 0，名单以外的系统调用 0 行
+第 2 遍：退出码 0，名单以外的系统调用 0 行
+装上之后 nft list table inet qiao_guard 有 output、forward 两条链（第一遍新建，第二遍先删后建）
+
+跟踪方法的对照（同一命令行、同一名单）：
+  sh -c 'mount -t tmpfs none /mnt/nonexist; unshare -m true'：记下 mount 两行（mount 不在名单里；unshare 在名单里，由 RestrictNamespaces 另管）
+  sh -c 'ls /; date'：0 行

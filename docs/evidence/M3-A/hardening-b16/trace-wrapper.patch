@@ -1,0 +1,20 @@
+diff --git a/test/integration/lib/bin.sh b/test/integration/lib/bin.sh
+index a2c87dd..5161e2b 100644
+--- a/test/integration/lib/bin.sh
++++ b/test/integration/lib/bin.sh
+@@ -18,5 +18,15 @@ if [ -n "${QIAO_DIST:-}" ]; then
+   QIAO_BUILT="候选包 $_v（$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"][:12])' "$QIAO_DIST/release.json")），发布根 $QIAO_RELEASE_FP"
+ else
+   for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
++  # 第十六批（只在临时工作树里）：常驻服务经 strace 运行，只记 @system-service 以外的系统调用（含它起的 nft 等子进程；seccomp-bpf 过滤，开销小）。
++  # 包装脚本把 TERM 转给真正的服务进程，让它照常收尾，收尾时的系统调用也记下。
++  TR=/tmp/claude-0/s/850769480965/scratchpad/b16
++  mkdir -p "$BIN/real" "$TR/trace"
++  for c in qiao-admin qiao-gateway qiaod; do
++    mv "$BIN/$c" "$BIN/real/$c"
++    printf '#!/bin/bash\ncase "$1" in serve|signer) ;; *) [ %s = qiaod ] || exec %s "$@" ;; esac\ntouch %s.$$.start\nstrace --seccomp-bpf -f -qq -e signal=none -e "trace=!$(cat '"$TR"'/set.txt)" -o "|%s %s.$$" %s "$@" &\nsp=$!\ntrap '"'"'kill -TERM $(pgrep -P $sp) 2>/dev/null'"'"' TERM INT\nwhile kill -0 $sp 2>/dev/null; do wait $sp; done\n' \
++      "$c" "$BIN/real/$c" "$TR/trace/$c" "$TR/dedup.sh" "$TR/trace/$c" "$BIN/real/$c" >"$BIN/$c"
++    chmod +x "$BIN/$c"
++  done
+   QIAO_BUILT="当前源码编译（$(git rev-parse --short=12 HEAD 2>/dev/null || echo 未知提交)$([ -z "$(git status --porcelain --untracked-files=no -- cmd internal third_party go.mod go.sum 2>/dev/null)" ] || echo '，含未提交的改动')）"
+ fi

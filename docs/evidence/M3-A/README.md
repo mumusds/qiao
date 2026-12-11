@@ -15,6 +15,7 @@ M3-A 是首次正式发行前的最后一张卡：发行构建、签名包、升
 - [第十三批：隧道 UDP 套接字的收发缓冲](#第十三批隧道-udp-套接字的收发缓冲)
 - [第十四批：托盘空闲内存](#第十四批托盘空闲内存)
 - [第十五批：千台量级的网关耗时与同步开销；稳态日志量](#第十五批千台量级的网关耗时与同步开销稳态日志量)
+- [第十六批：systemd 单元加固；发行包的安装入口](#第十六批systemd-单元加固发行包的安装入口)
 
 # 第五批：可复现构建、打包、SBOM、许可证
 
@@ -1096,3 +1097,69 @@ SSH 长会话（A→B，经隧道，保活每 2 秒一次、15 次无应答即�
 - 基准与同步开销都在 4 核开发容器里测得，是相对比较，不当真机数字。网关的控制面出站按“台数 × 应答大小 ÷ 同步间隔”估算，没有在 200 台、900 台的实验网里实跑（容器跑不起这么多 qiaod）。
 - 日志量只在通配规则这一种配置下量过；具名规则的规模实验在第十八批的候选包回归里再量一遍。
 - 增量同步没有做，列入 dev/17 第 11 节交负责人决定。
+
+# 第十六批：systemd 单元加固；发行包的安装入口
+
+关联：GW-06、CL-02（服务以最小权限运行）；SC-05；T20。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 四个系统单元都加：内核设置只读（`ProtectKernelTunables`）、不得加载模块、不得读内核日志、cgroup 只读、不得改时钟与主机名；不得新建命名空间、不得用实时调度、不得设置 setuid 位；只允许本机架构与 `@system-service` 里的系统调用，其余返回 EPERM；`UMask=0077`。网关、签名器另加 `PrivateDevices=yes`；qiaod 用 `DevicePolicy=closed`，只放行 `/dev/net/tun` | `deploy/systemd/{qiaod,qiao-gateway,qiao-signer}.service` |
+| 开机装出站保护的 `qiao-guard`：原来没有任何限制。现在只留 `CAP_NET_ADMIN`，地址族只许 netlink 与 unix，加系统调用过滤、`NoNewPrivileges` 等。不用会建挂载命名空间的选项（`ProtectSystem`、`PrivateTmp`、`ProtectKernelTunables` 等）：它在开机很早运行，免得文件系统还没就绪时连保护都装不上 | `deploy/systemd/qiao-guard.service` |
+| 真机验收加一步：加固之后服务行为不变，日志里没有被挡的操作；记下暴露分数 | dev/16 T20 第 7 步 |
+| 运维手册：故障手册加“服务起来就退出或报 operation not permitted”一行（怎样临时放开过滤、用 `SystemCallLog=` 找出被挡的系统调用）；已知限度写明加固的核对范围 | dev/17 第 9、10 节 |
+| 仓库首页加“安装发行包”：生产部署用签名的离线安装包，指向 dev/17、dev/10；原来的“快速开始”改名为“快速开始（开发）” | `README.md` |
+| 暴露分数、单元校验、系统调用跟踪的方法与输出 | [hardening-b16/](hardening-b16/) |
+
+## 2. 与计划不同的地方
+
+- 加了计划里没有的 `SystemCallErrorNumber=EPERM`：被过滤的系统调用返回错误，服务能把它写进日志，而不是直接被 SIGSYS 杀掉、只留一行退出码。两种都挡住了调用本身。
+- qiao-guard 只加了一部分选项，理由见上表。托盘的用户单元没有加：用户级 systemd 里这类选项多数要开 `PrivateUsers=` 才生效，它与桌面会话、D-Bus、显示连接的配合没有验证过（dev/17 第 10 节）。
+- 计划里的“dev/17 新增一节上线前须负责人完成的事项”已有（第 11 节，第十三、十五批加过行），完整的清单在第十八批汇总。
+
+## 3. 已运行验证
+
+**暴露分数**（`systemd-analyze security --offline=yes`，systemd 255，越低越好；[改前](hardening-b16/security-before.txt)、[改后](hardening-b16/security-after.txt)）：
+
+| 单元 | 改前 | 改后 |
+|---|---|---|
+| qiaod | 6.1 中 | 2.6 好 |
+| qiao-gateway | 5.0 中 | 1.7 好 |
+| qiao-signer | 5.7 中 | 2.0 好 |
+| qiao-guard | 9.4 不安全 | 3.3 好 |
+
+qiaod 剩下的分数里，最大的几项是它必须有的：主机网络（0.5）、以 root 运行（0.4）、IP 套接字（0.3）、`CAP_NET_ADMIN`（0.2）。其余各 0.1～0.2 的建议项（`ProtectProc`、`PrivateUsers`、`IPAddressDeny`、在 `@system-service` 里再去掉 `@privileged` 与 `@resources`）没有加：计划没有列，也没有为它们另做一轮跟踪核对；四个服务的能力集已为空或只有网络相关的一两项，`@privileged` 里的调用（改属主、换身份等）大多本来就因缺能力而失败。
+
+**单元校验**：四个系统单元放进临时根目录，`systemd-analyze verify --root=…` 退出码 0，没有警告（[verify.txt](hardening-b16/verify.txt)）。
+
+**系统调用过滤不挡正常功能**（netns）。做法：
+- 常驻服务（`qiao-gateway serve`、`qiao-admin signer`、`qiaod`）经包装脚本在 strace 下运行，用 seccomp-bpf 只在 `@system-service` 以外的系统调用上停下记录，连同它们起的子进程（qiaod 起的 nft）。只在临时工作树里改 `lib/bin.sh`，产品代码与仓库里的脚本不变（[trace-wrapper.patch](hardening-b16/trace-wrapper.patch)）。
+- 名单由 `systemd-analyze syscall-filter @system-service` 逐层展开，375 个名字（[system-service.txt](hardening-b16/system-service.txt)），重新展开一遍结果相同。
+- 方法的对照：同样的命令跑 `mount` 记下了 mount；跑 `ls`、`date` 记下 0 行。
+
+| 实验 | 结果 | 跟踪的进程 | 名单以外的系统调用 |
+|---|---|---|---|
+| propagate_lab（网关、签名器、20 台 qiaod，100 次撤销） | 全部通过 | 22 个 | 没有（[trace-propagate.txt](hardening-b16/trace-propagate.txt)） |
+| failover_lab（直连与中继切换 20 轮、网关断开、签名器停机） | 66 项全部通过 | 9 个 | 没有（[trace-failover.txt](hardening-b16/trace-failover.txt)） |
+| web_lab（后台网站、SMTP 投递、网关重启） | 62 项全部通过 | 6 个 | 没有；原始输出 1 行是 strace 的脱离提示，不是系统调用（[trace-web.txt](hardening-b16/trace-web.txt)） |
+| 开机装保护：`nft -f guard.nft`，新建的网络命名空间里两遍 | 都装上 | — | 没有（[trace-guard.txt](hardening-b16/trace-guard.txt)） |
+
+跟踪下的撤销传播 P95 为 1,959 毫秒，没有当作性能数字。
+
+**门禁**：`gofmt` 无输出；`make all` 通过；`make race` 通过（38 个包）；`make upstream-check` 通过；`make docs-check` 通过。本批没有改 Go 代码。
+
+## 4. 已从源码核实
+
+- 产品代码不写 `/proc/sys`、`/sys`：只有 `qiaoctl diag` 读 `/proc/sys/kernel/osrelease`，它不在单元里运行；上游提取代码里没有这类路径。
+- `UMask=0077` 不挡本机账户：qiaod 的本机接口套接字在 bind 之后显式改为 0666（`internal/hostnet/peercred_linux.go`，鉴权靠内核凭据，ADR 0012）；开机加载的 `guard.nft` 显式写成 0644。其余文件本来就只给服务自己读写。
+- 安装器原样复制单元文件，不改写内容（`cmd/qiao-install`）。
+- 网关、签名器不用设备文件；qiaod 只开 `/dev/net/tun`（Go 取随机数走 getrandom 系统调用）。
+
+## 5. 限度与尚待验证
+
+- 容器里没有 systemd 作为 1 号进程：只读挂载、命名空间、设备策略、系统调用过滤由 systemd 真正施加后的行为，开机顺序（qiao-guard 在网络上线之前装上），**尚待内网真机验证**（dev/16 T20 第 7 步）。
+- `@system-service` 的内容随 systemd 版本变化：本次按 systemd 255。真机发行版的 systemd 更旧或更新时，以 dev/16 那一步的日志为准。
+- 系统调用只覆盖三个实验走到的路径。备份、恢复、升级、退网由命令行工具做，不在这些单元里运行；第十八批用候选包全量回归时，按单元运行的服务照常经过这些路径之外的场景，但那时不再跟踪系统调用。
+

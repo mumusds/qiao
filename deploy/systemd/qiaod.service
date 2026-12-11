@@ -28,10 +28,26 @@ ReadWritePaths=/var/lib/qiao/client
 # 本机受限接口的套接字 /run/qiao/qiaod.sock（ADR 0012）。目录须让本机账户进得去：鉴权靠内核凭据而不是目录权限。
 RuntimeDirectory=qiao
 RuntimeDirectoryMode=0755
+DevicePolicy=closed
 DeviceAllow=/dev/net/tun rw
 RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
+# 内核与系统设置只读、不得加载模块、不得读内核日志、不得改时钟与主机名；不得新建命名空间、
+# 不得用实时调度、不得设置 setuid 位；只允许本机架构与一般服务用到的系统调用，其余返回 EPERM（M3-A 第十六批）。
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target
