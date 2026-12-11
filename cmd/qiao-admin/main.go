@@ -59,6 +59,7 @@ const usage = `用法：qiao-admin <命令> [选项]
   signer        状态签名器（常驻）：周期性为当前“策略 + 成员 + 撤销”签发短期证明并交给网关。
                 它停止后，全网业务访问在最近一份证明的截止时间停止。
                 --lifetime 证明寿命（默认 15m，上限 15m）  --interval 签发间隔（默认寿命的三分之一）
+  release       发布者工具（离线）：release init|sign|rotate-root|fingerprint，见 qiao-admin release
 
 公共选项：--dir 状态目录  --unlock-file 解锁秘密文件  --unlock-local 把秘密存在状态目录内
 `
@@ -90,6 +91,8 @@ func main() {
 	switch cmd {
 	case "--version", "version":
 		fmt.Println(version.String(program))
+	case "release":
+		err = runRelease(args, time.Now)
 	case "init":
 		overlay := fs.String("overlay", preflight.DefaultOverlay, "组网 IPv4 网段")
 		defPol := fs.String("default-policy", "open", "从未签过策略时的默认规则：open（设备之间都可以申请，由目的设备所有者决定）或 closed（没有规则，全部拒绝）")

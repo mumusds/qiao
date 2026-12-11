@@ -10,6 +10,7 @@ const (
 	PurposePolicy        Purpose = "policy"         // 可信管理端：策略、成员、撤销内容
 	PurposeFreshness     Purpose = "freshness"      // 状态签名器：短期状态证明
 	PurposeRelease       Purpose = "release"        // 发布者：发布清单
+	PurposeReleaseRoot   Purpose = "release-root"   // 发布者：发布根（签发布根与轮换，ADR 0027）
 	PurposeDeviceAuth    Purpose = "device-auth"    // 端点：入网请求、访问申请、决定、回执、撤回
 	PurposeDeviceAudit   Purpose = "device-audit"   // 端点：审计批次
 )

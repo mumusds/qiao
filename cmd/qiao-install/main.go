@@ -41,8 +41,12 @@ import (
 
 const program = "qiao-install"
 
-const usage = `用法：qiao-install <gateway|client|ui> [选项]
+const usage = `用法：qiao-install <verify|install|gateway|client|ui> [选项]
 
+  verify   核对一个发行目录：发布根链、清单签名、到期、回退、每个文件的大小与 SHA-256；只读
+  install  核对后从发行目录安装一个组件（--component qiao-gateway|qiao-client|qiao-admin）：
+             装到 /opt/qiao/<组件>/releases/<版本>，切换 current，程序链到 /usr/local/bin，单元放进 /etc/systemd/system
+             首次安装须给 --release-root-fingerprint（发布者经独立途径公布）；以后用本机保存的发布根与高水位
   gateway  在网关主机上安装：登记信任根、生成控制通路 TLS 密钥、建库、输出引导文件
              --rotate 换到同一网络的新信任世代（旧库归档，网页账号迁入；见 docs/dev/13）
   client   在端点上安装并入网：核对信任根指纹、生成本机密钥、提交入网申请、领取身份
@@ -66,6 +70,11 @@ func main() {
 	switch os.Args[1] {
 	case "--version", "version":
 		fmt.Println(version.String(program))
+		code = cli.ExitOK
+	case "verify":
+		code, err = verifyRelease(os.Args[2:])
+	case "install":
+		code, err = installRelease(os.Args[2:])
 	case "gateway":
 		code, err = installGateway(os.Args[2:])
 	case "client":

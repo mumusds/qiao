@@ -32,6 +32,7 @@ const (
 	DefaultClientDir  = "/var/lib/qiao/client"
 	DefaultGatewayDir = "/var/lib/qiao/gateway"
 	DefaultAdminDir   = "/var/lib/qiao/admin"
+	DefaultReleaseDir = "/var/lib/qiao/release" // 发布者目录：发布根密钥与发布密钥（ADR 0027），与管理端目录分开
 	DefaultTun        = "qiao0"
 )
 
