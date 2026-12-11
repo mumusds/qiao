@@ -123,7 +123,10 @@ attack() { # 节点 方式 期望出现在 last_sync_error 里的字样 说明 [
   [ -z "$(st "$n" last_sync_error)" ] || bad "恢复原样转发后 ${n^^} 仍同步失败：$(st "$n" last_sync_error)"
 }
 : >"$OUT/sync-errors.txt"
-FAKE="${VIP[b]%.*}.$(( ${VIP[b]##*.} + 100 ))"; [ "${#FAKE}" = "${#VIP[b]}" ] || FAKE="${VIP[b]%.*}.$(( ${VIP[b]##*.} + 1 ))"
+# 冒充者按字节替换绑定里的地址文本，所以要同样长度、且没有分给任何设备的地址（不能撞上 A、C 的真实地址）。
+FAKE=""; for o in $(seq 2 254); do f="${VIP[b]%.*}.$o"; [ "${#f}" = "${#VIP[b]}" ] || continue
+  case " ${VIP[a]} ${VIP[b]} ${VIP[c]} " in *" $f "*) continue ;; esac; FAKE="$f"; break; done
+[ -n "$FAKE" ] || bad "找不到与 ${VIP[b]} 同长、未分配的地址"
 attack a fake-peer "" "冒充的设备绑定（拷 B 的绑定，把地址 ${VIP[b]} 换成 $FAKE，没有签发密钥的签名）" ", \"peer_ip\": \"${VIP[b]}\", \"fake_ip\": \"$FAKE\""
 ctl a peers --json | python3 -c 'import json,sys;d=json.load(sys.stdin);assert sys.argv[1] not in [p["ip"] for p in d["peers"]]' "$FAKE" && reach a "${VIP[b]}" 22 \
   && ok "A 的对端里没有 $FAKE，到 B 的真实绑定不受影响（A→B:22 照常）" || bad "冒充的绑定出现在 A 的对端里，或 A→B:22 断了"
