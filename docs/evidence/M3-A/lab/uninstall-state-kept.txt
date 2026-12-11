@@ -1,0 +1,4 @@
+已卸载 qiao-client v0.9.0：删除了 /opt/qiao/qiao-client、/usr/local/bin/qiao-install、/usr/local/bin/qiaoctl、/usr/local/bin/qiaod、/etc/systemd/system/qiaod.service
+留下了 /etc/systemd/system/qiao-guard.service：本机状态还在，开机时照旧装入出站保护
+本机信任（发布根与高水位）保留在 /var/lib/qiao/installed：以后重装不会接受更旧的发行
+注意：状态目录 /tmp/tmp.R9ojJupbvD/b 保留：这台设备仍是组网成员，身份与密钥都还在。要退网请运行 qiao-install leave（用发行包里的 qiao-install）。
