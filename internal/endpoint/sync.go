@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	filePolicy     = "policy.cbor"
+	filePolicy     = "policy.cbor" // 本机的策略视图（core.PolicyView，ADR 0026），不是全网策略
 	filePeers      = "peers.cbor"
 	fileDirectory  = "directory.cbor" // 成员目录、显示名对象与网关上报的在线提示（ADR 0008）
 	fileProof      = "proof.cbor"
@@ -36,6 +36,8 @@ var (
 	// ErrGatewayRecovering：网关处于恢复模式（ADR 0020），什么都没给。本机不改动任何状态。
 	ErrGatewayRecovering = errors.New("endpoint: 网关处于恢复模式，本机沿用已接受的状态")
 	ErrPolicyFork        = errors.New("endpoint: 同一版本号出现了不同内容的策略")
+	// ErrNoState：本机已有过策略，网关这次却没有给出本机的证明与策略视图（例如签名器没有本机的视图）。本机不改动任何状态。
+	ErrNoState = errors.New("endpoint: 网关没有给出本机的状态证明与策略视图，本机沿用已接受的状态")
 )
 
 // Rule 是一条已换算成地址的放行规则。
@@ -92,18 +94,19 @@ func Sync(ctx context.Context, dir string, en *Enrolled, auth *keystore.Key, gw 
 	return Accept(dir, en, resp, now)
 }
 
-// Accept 验证一份同步数据并落盘。网关不受信：策略必须由策略密钥签署且版本不回退，
-// 每个对端绑定必须由签发密钥签署。
+// Accept 验证一份同步数据并落盘。网关不受信：策略视图必须由策略密钥签署、是本机的那份、随附只适用于本机的证明，
+// 整组验证且版本不回退（ADR 0026）；每个对端绑定必须由签发密钥签署。
 func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time) error {
 	if resp.Recovering {
 		// 网关的库落后：它给的任何东西都不用，对端也不清空（ADR 0020）。已有业务照常，直到证明截止。
 		return ErrGatewayRecovering
 	}
 	trust := &en.Bootstrap.Trust
+	self := en.Binding.DeviceID
 	curRaw, _ := os.ReadFile(filepath.Join(dir, filePolicy))
-	var cur core.PolicySnapshot
+	var cur core.PolicyView
 	haveCur := curRaw != nil
-	if haveCur && core.Verify(curRaw, trust.NetworkID, trust.Resolver(), &cur) != nil {
+	if haveCur && (core.Verify(curRaw, trust.NetworkID, trust.Resolver(), &cur) != nil || cur.DeviceID != self) {
 		// 本机保存的策略验证不过：不能据此当作“从未有过策略”而接受任意旧版本。
 		// 拒绝更新，规则保持为空（LoadView 同样拒绝这份文件），等操作者处理。
 		return ErrPolicyCorrupt
@@ -115,30 +118,26 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	}
 	if resp.Policy == nil {
 		if haveCur || hw0.Policy.Version != 0 {
-			return ErrPolicyRollback // 已经有过策略，网关却说没有
+			return ErrNoState // 已经有过策略，网关却没有给
 		}
 		return nil
 	}
-	var p core.PolicySnapshot
-	if err := core.Verify(resp.Policy, trust.NetworkID, trust.Resolver(), &p); err != nil {
-		return fmt.Errorf("endpoint: 策略快照验证失败: %w", err)
+	if resp.Proof == nil {
+		// 没有证明的策略不用：端点只按证明绑定的整组对象执行（POL-05）。
+		return fmt.Errorf("endpoint: 策略视图没有附状态证明，不用")
 	}
-	if p.Generation != trust.Generation {
-		return fmt.Errorf("endpoint: 策略快照的信任世代不符")
+	var p core.PolicyView
+	if err := core.Verify(resp.Policy, trust.NetworkID, trust.Resolver(), &p); err != nil {
+		return fmt.Errorf("endpoint: 策略视图验证失败: %w", err)
+	}
+	if p.Generation != trust.Generation || p.DeviceID != self {
+		return fmt.Errorf("endpoint: 策略视图的信任世代或适用设备不符")
 	}
 	if haveCur {
 		switch {
 		case p.Version < cur.Version:
 			return ErrPolicyRollback
 		case p.Version == cur.Version && !bytes.Equal(curRaw, resp.Policy):
-			return ErrPolicyFork
-		}
-	}
-	if resp.Proof == nil && hw0.Policy.Version != 0 {
-		switch {
-		case p.Version < hw0.Policy.Version:
-			return ErrPolicyRollback
-		case p.Version == hw0.Policy.Version && core.Digest(resp.Policy) != hw0.Policy.Digest:
 			return ErrPolicyFork
 		}
 	}
@@ -155,27 +154,20 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	}
 	// 状态证明：整组验证（证明、策略、成员、撤销互相匹配，序号与版本不回退）。
 	// 验不过时什么都不写：本机继续按上一份已接受的状态执行，直到它的截止时间（POL-03、POL-05）。
-	var hw *freshness.HighWater
-	var st *freshness.State
-	if resp.Proof != nil {
-		v, err := newVerifier(dir, en, now)
-		if err != nil {
-			return err
-		}
-		if st, err = v.Accept(freshness.Bundle{Proof: resp.Proof, Policy: resp.Policy, Membership: resp.Membership, Revocation: resp.Revocation}); err != nil {
-			if errors.Is(err, freshness.ErrEquivocation) {
-				saveHighWater(dir, v.HighWater()) // 隔离标志必须留下
-			}
-			return fmt.Errorf("endpoint: 状态证明验证失败: %w", err)
-		}
-		h := v.HighWater()
-		hw = &h
+	v, err := newVerifier(dir, en, now)
+	if err != nil {
+		return err
 	}
-	if hw != nil {
-		// 高水位先落盘，再使用新状态。
-		if err := saveHighWater(dir, *hw); err != nil {
-			return err
+	st, err := v.Accept(freshness.Bundle{Proof: resp.Proof, Policy: resp.Policy, Membership: resp.Membership, Revocation: resp.Revocation})
+	if err != nil {
+		if errors.Is(err, freshness.ErrEquivocation) {
+			saveHighWater(dir, v.HighWater()) // 隔离标志必须留下
 		}
+		return fmt.Errorf("endpoint: 状态证明验证失败: %w", err)
+	}
+	// 高水位先落盘，再使用新状态。
+	if err := saveHighWater(dir, v.HighWater()); err != nil {
+		return err
 	}
 	if err := writeAtomic(filepath.Join(dir, filePeers), enc, 0o600); err != nil {
 		return err
@@ -185,21 +177,17 @@ func Accept(dir string, en *Enrolled, resp *control.SyncResponse, now time.Time)
 	if denc, err := cbor.Marshal(directoryFile{Bindings: capList(resp.Directory), Names: capList(resp.Names), Presence: capPresence(resp.Presence), At: now.Unix()}); err == nil {
 		writeAtomic(filepath.Join(dir, fileDirectory), denc, 0o600)
 	}
-	if resp.Proof != nil {
-		for name, raw := range map[string][]byte{fileMembership: resp.Membership, fileRevocation: resp.Revocation} {
-			if err := writeAtomic(filepath.Join(dir, name), raw, 0o600); err != nil {
-				return err
-			}
+	for name, raw := range map[string][]byte{fileMembership: resp.Membership, fileRevocation: resp.Revocation} {
+		if err := writeAtomic(filepath.Join(dir, name), raw, 0o600); err != nil {
+			return err
 		}
 	}
 	if err := writeAtomic(filepath.Join(dir, filePolicy), resp.Policy, 0o600); err != nil {
 		return err
 	}
-	if resp.Proof != nil {
-		// 证明最后写：崩溃在中途时，磁盘上是“旧证明 + 新内容”，摘要对不上，按没有证明处理（只紧不松）。
-		if err := writeAtomic(filepath.Join(dir, fileProof), resp.Proof, 0o600); err != nil {
-			return err
-		}
+	// 证明最后写：崩溃在中途时，磁盘上是“旧证明 + 新内容”，摘要对不上，按没有证明处理（只紧不松）。
+	if err := writeAtomic(filepath.Join(dir, fileProof), resp.Proof, 0o600); err != nil {
+		return err
 	}
 	// 本机的续证结果：复核通过才落盘（T19）。
 	_, err = acceptSelf(dir, trust, resp, st, now)

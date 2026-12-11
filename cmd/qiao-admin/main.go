@@ -478,6 +478,11 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 		if err != nil {
 			return fmt.Errorf("未签发：%w", err)
 		}
+		if len(b.Missing) > 0 {
+			// 这些设备当前策略版本没有视图：不给它们签证明，它们按已接受的状态执行到截止。
+			// 登记簿下一次变化（批准、撤销、续证、签署策略）时管理端补签。
+			log.Warn("有设备缺少策略视图，这一轮没有给它们签证明", "devices", strings.Join(b.Missing, ","))
+		}
 		// 每提交一组新状态，先把它写进独立盘上的最新提交记录，再发布：签发端从备份恢复后，
 		// 它是证明“没有更新的状态”的最新确认记录（ADR 0020）。写不进就不发布。
 		var p core.FreshnessProof
@@ -505,7 +510,11 @@ func cmdSigner(ctx context.Context, c common, life, every time.Duration, once bo
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		wantCP := cp.every > 0 && time.Since(lastCP) >= cp.every
-		res, err := gw.PushState(pctx, control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation, AuditHeads: wantCP})
+		views := make([]control.StateView, 0, len(b.Views))
+		for _, v := range b.Views {
+			views = append(views, control.StateView{DeviceID: v.DeviceID, Proof: v.Proof, Policy: v.Policy})
+		}
+		res, err := gw.PushState(pctx, control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation, Views: views, AuditHeads: wantCP})
 		if err != nil {
 			var ae *control.APIError
 			if errors.As(err, &ae) && (ae.Code == control.CodeRollback || ae.Code == control.CodeFork) {

@@ -62,10 +62,16 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	if err != nil {
 		return out, err
 	}
-	var pol core.PolicySnapshot
-	if err := core.Verify(polRaw, trust.NetworkID, trust.Resolver(), &pol); err != nil {
-		return out, fmt.Errorf("endpoint: 本机保存的策略验证失败: %w", err)
+	// policy.cbor 是本机的策略视图（ADR 0026）：只含本机是来源或目的、或写了 * 的规则。判定只用到这些规则，
+	// 在视图上与在全量策略上匹配的结果相同（core.ViewRules）。
+	var view core.PolicyView
+	if err := core.Verify(polRaw, trust.NetworkID, trust.Resolver(), &view); err != nil {
+		return out, fmt.Errorf("endpoint: 本机保存的策略视图验证失败: %w", err)
 	}
+	if view.DeviceID != en.Binding.DeviceID {
+		return out, fmt.Errorf("endpoint: 本机保存的策略视图属于另一台设备")
+	}
+	pol := view.Snapshot()
 	out.PolicyVersion = pol.Version
 
 	// 状态证明：整组重新验证。

@@ -93,7 +93,7 @@ create table used_keys(pubkey blob primary key, device_id text not null) strict;
 `}, {Version: 2, SQL: migrationsV2}, {Version: 3, SQL: migrationsV3}, {Version: 4, SQL: `
 -- 显示名对象（core.DeviceName，签发密钥签署）。早先登记的设备在下次批准重试或改名时补签。
 alter table devices add column name_obj blob;
-`}, {Version: 5, SQL: migrationsV5}, {Version: 6, SQL: recovery.Migration}, {Version: 7, SQL: migrationReplace}}
+`}, {Version: 5, SQL: migrationsV5}, {Version: 6, SQL: recovery.Migration}, {Version: 7, SQL: migrationReplace}, {Version: 8, SQL: migrationViews}}
 
 // Admin 是打开后的可信管理端。
 type Admin struct {

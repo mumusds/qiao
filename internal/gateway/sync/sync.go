@@ -79,7 +79,16 @@ create table policy_drafts(
 ) strict;
 `}, migrationAudit, store.Migration{Version: 7, SQL: enroll.MigrationRenew}, store.Migration{Version: 8, SQL: recovery.Migration}, auth.MigrationRecover,
 	// 设备签名确认的撤销名单版本（T07：网站标出还没确认撤销的设备）。
-	store.Migration{Version: 10, SQL: `alter table policy_status add column ack_revocation integer not null default 0;`})
+	store.Migration{Version: 10, SQL: `alter table policy_status add column ack_revocation integer not null default 0;`},
+	store.Migration{Version: 11, SQL: `
+-- 签名器最近一组里每台设备的证明与策略视图（POL-07、ADR 0026）。与 state_bundle 在同一事务里整体替换；
+-- 同步时只把设备自己的那一份给它，网关不再把全量策略发给端点。
+create table state_views(
+  device_id text primary key,
+  proof     blob not null,
+  policy    blob not null
+) strict;
+`})
 
 var (
 	ErrStale = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -419,7 +428,8 @@ func (s *Service) Publish(ctx context.Context, raw []byte) error {
 	return s.Refresh(ctx)
 }
 
-// Sync 验证设备凭据并返回它需要的数据：当前策略原文，以及与它之间存在规则的对端的绑定。
+// Sync 验证设备凭据并返回它需要的数据：签名器为它签的证明与它的策略视图（ADR 0026），成员与撤销，
+// 以及与它之间存在规则的对端的绑定。网关没有这台设备的证明与视图时，状态对象一份都不给，全量策略也不给。
 func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncResponse, string, error) {
 	v, who, err := s.deviceAuth(ctx, rawAuth, control.ActionSync)
 	if err != nil {
@@ -431,16 +441,12 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		// 只说“恢复中”；设备据此不改动本机，继续按已接受的状态执行。标志不带签名：设备见到它只会少做事，不会多放行。
 		return &control.SyncResponse{Recovering: true, Peers: [][]byte{}}, who.deviceID, nil
 	}
-	resp := &control.SyncResponse{Policy: v.policy, Peers: [][]byte{}, RelayOff: s.relayOff.Load()}
+	resp := &control.SyncResponse{Peers: [][]byte{}, RelayOff: s.relayOff.Load()}
 	if who.revoked {
-		// 被撤销的设备只拿到签名器的那组对象（它据此得知自己已被撤销），没有对端、目录、名称与在线提示，
+		// 被撤销的设备只拿到签名器为它签的那组对象（它据此得知自己已被撤销），没有对端、目录、名称与在线提示，
 		// 网关也不为它记“已送达”。
-		b, err := s.bundle(ctx)
-		if err != nil {
+		if _, err := s.deviceState(ctx, who.deviceID, resp); err != nil {
 			return nil, "", err
-		}
-		if b != nil {
-			resp.Policy, resp.Proof, resp.Membership, resp.Revocation = b.Policy, b.Proof, b.Membership, b.Revocation
 		}
 		return resp, who.deviceID, nil
 	}
@@ -469,18 +475,10 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		}
 	}
 	sort.Strings(visible)
-	// 有签名器的证明时，四份对象取自同一组，保证设备拿到的是互相匹配的一套。
-	b, err := s.bundle(ctx)
+	// 四份对象取自签名器的同一组，保证设备拿到的是互相匹配的一套。
+	delivered, err := s.deviceState(ctx, who.deviceID, resp)
 	if err != nil {
 		return nil, "", err
-	}
-	delivered := v.version
-	if b != nil {
-		resp.Policy, resp.Proof, resp.Membership, resp.Revocation = b.Policy, b.Proof, b.Membership, b.Revocation
-		var p core.PolicySnapshot
-		if core.Verify(b.Policy, s.trust.NetworkID, s.trust.Resolver(), &p) == nil {
-			delivered = p.Version
-		}
 	}
 	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
 		// 在线提示：网关记录的各设备最近一次通过认证的同步时间。
@@ -495,8 +493,10 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		if resp.AuditReceived, err = auditReceived(ctx, tx, who.deviceID); err != nil {
 			return err
 		}
+		// 这次没有送出视图（delivered 为 0）时只记同步时刻，已送达的版本保持上次的。
 		_, err = tx.ExecContext(ctx, `insert into policy_status(device_id, delivered_version, delivered_at) values(?,?,?)
-			on conflict(device_id) do update set delivered_version=excluded.delivered_version, delivered_at=excluded.delivered_at`,
+			on conflict(device_id) do update set delivered_at=excluded.delivered_at,
+			delivered_version=case when excluded.delivered_version > 0 then excluded.delivered_version else policy_status.delivered_version end`,
 			who.deviceID, delivered, now.Unix())
 		return err
 	}); err != nil {
@@ -507,6 +507,7 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 
 // PushState 接收状态签名器的一组对象。逐份验签、核对证明与内容的绑定；与网关已存的那一组比较，
 // 回退（ErrStale）与同一版本不同内容（ErrFork）都拒绝（ADR 0020）。网关只存最近接受的一组，它就是网关的高水位。
+// 每台设备的视图按全量策略重算、逐字节比较，它的证明用设备模式验证、序号须与全网证明相同；任何一份不对，整包拒收（ADR 0026）。
 // 策略随之成为网关用于发现过滤的当前策略。证明签发于恢复时刻之后时解除恢复模式。
 // b.AuditHeads 置位且这份证明严格新于已有的一份时，返回各审计链的最新批次（独立检查点用，AUD-03）。
 func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*control.StateResult, error) {
@@ -519,7 +520,7 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 			return err
 		}
 		v, err := freshness.NewVerifier(freshness.Config{NetworkID: s.trust.NetworkID, Generation: s.trust.Generation,
-			DeviceID: "gateway", Keys: s.trust.Resolver(), Now: s.now}, hw)
+			DeviceID: core.AnyDevice, Keys: s.trust.Resolver(), Now: s.now}, hw)
 		if err != nil {
 			return err
 		}
@@ -538,6 +539,9 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 		if have && st.Proof.Sequence == seq && st.Proof.IssuedAt < issued {
 			return fmt.Errorf("%w: 证明比网关已有的旧", ErrStale)
 		}
+		if err := s.checkViews(b, st); err != nil {
+			return err
+		}
 		newer := !have || st.Proof.Sequence > seq || st.Proof.IssuedAt > issued
 		_, e := tx.ExecContext(ctx, `insert into state_bundle(id, sequence, issued_at, proof, policy, membership, revocation) values(1,?,?,?,?,?,?)
 			on conflict(id) do update set sequence=excluded.sequence, issued_at=excluded.issued_at, proof=excluded.proof,
@@ -545,6 +549,14 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 			st.Proof.Sequence, st.Proof.IssuedAt, b.Proof, b.Policy, b.Membership, b.Revocation)
 		if e != nil {
 			return e
+		}
+		if _, e := tx.ExecContext(ctx, `delete from state_views`); e != nil {
+			return e
+		}
+		for _, vp := range b.Views {
+			if _, e := tx.ExecContext(ctx, `insert into state_views(device_id, proof, policy) values(?,?,?)`, vp.DeviceID, vp.Proof, vp.Policy); e != nil {
+				return e
+			}
 		}
 		// 名单上的设备在入网表里记为已撤销：名称释放给新设备，地址不回收（ADR 0019）。
 		if err := enroll.MarkRevoked(ctx, tx, s.trust, s.now(), st.Revocation.RevokedDeviceIDs, st.Revocation.RevokedCertFingerprints); err != nil {
@@ -576,6 +588,59 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 	}
 	// 策略版本没变时 Publish 不刷新视图，但撤销名单与恢复模式可能变了。
 	return res, s.Refresh(ctx)
+}
+
+// checkViews 核对一组里每台设备的证明与视图：设备编号不重复、不是 "*"；视图等于按全量策略为它重算的那份；
+// 证明用这台设备的校验器验（只适用于它、绑定它的视图与同一组成员、撤销），序号与全网证明相同。
+func (s *Service) checkViews(b control.StateBundle, full *freshness.State) error {
+	if len(b.Views) > control.MaxStateViews {
+		return fmt.Errorf("%w: 视图过多", ErrBadPolicy)
+	}
+	seen := map[string]bool{}
+	for _, vp := range b.Views {
+		if vp.DeviceID == "" || vp.DeviceID == core.AnyDevice || seen[vp.DeviceID] {
+			return fmt.Errorf("%w: 视图的设备编号为空、为 * 或重复", ErrBadPolicy)
+		}
+		seen[vp.DeviceID] = true
+		var pv core.PolicyView
+		if err := core.Verify(vp.Policy, s.trust.NetworkID, s.trust.Resolver(), &pv); err != nil || !core.SameView(&pv, &full.Policy, b.Policy, vp.DeviceID) {
+			return fmt.Errorf("%w: %s 的策略视图与全量策略不符", ErrBadPolicy, vp.DeviceID)
+		}
+		v, err := freshness.NewVerifier(freshness.Config{NetworkID: s.trust.NetworkID, Generation: s.trust.Generation,
+			DeviceID: vp.DeviceID, Keys: s.trust.Resolver(), Now: s.now}, freshness.HighWater{})
+		if err != nil {
+			return err
+		}
+		st, err := v.Accept(freshness.Bundle{Proof: vp.Proof, Policy: vp.Policy, Membership: b.Membership, Revocation: b.Revocation})
+		if err != nil {
+			return fmt.Errorf("%w: %s 的证明: %v", ErrBadPolicy, vp.DeviceID, err)
+		}
+		if st.Proof.Sequence != full.Proof.Sequence {
+			return fmt.Errorf("%w: %s 的证明与全网证明不是同一轮", ErrBadPolicy, vp.DeviceID)
+		}
+	}
+	return nil
+}
+
+// deviceState 把网关手里这台设备的证明、视图与同一组的成员、撤销放进应答，返回视图的版本；没有时什么都不放，返回 0。
+func (s *Service) deviceState(ctx context.Context, deviceID string, resp *control.SyncResponse) (uint64, error) {
+	var proof, pol, mem, rev []byte
+	err := s.db.View(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `select v.proof, v.policy, b.membership, b.revocation from state_views v, state_bundle b
+			where b.id = 1 and v.device_id = ?`, deviceID).Scan(&proof, &pol, &mem, &rev)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	resp.Proof, resp.Policy, resp.Membership, resp.Revocation = proof, pol, mem, rev
+	var pv core.PolicyView
+	if core.Verify(pol, s.trust.NetworkID, s.trust.Resolver(), &pv) != nil {
+		return 0, nil
+	}
+	return pv.Version, nil
 }
 
 // highWater 由网关已存的状态包算出已见高水位：证明里写明了三份对象的版本与摘要。
@@ -706,14 +771,15 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		}
 		fail(w, http.StatusInternalServerError, control.CodeInternal, "网关内部错误")
 	}
-	read := func(w http.ResponseWriter, r *http.Request, v any) bool {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, control.MaxBody))
+	readLimit := func(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil || json.Unmarshal(data, v) != nil {
 			fail(w, http.StatusBadRequest, control.CodeBadRequest, "请求体无法解析或过大")
 			return false
 		}
 		return true
 	}
+	read := func(w http.ResponseWriter, r *http.Request, v any) bool { return readLimit(w, r, v, control.MaxBody) }
 	mux.HandleFunc("POST "+control.PathAdminPolicy, func(w http.ResponseWriter, r *http.Request) {
 		var env control.AdminEnvelope
 		if !read(w, r, &env) {
@@ -837,7 +903,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 	})
 	mux.HandleFunc("POST "+control.PathState, func(w http.ResponseWriter, r *http.Request) {
 		var b control.StateBundle
-		if !read(w, r, &b) {
+		if !readLimit(w, r, &b, control.MaxStateBody) {
 			return
 		}
 		res, err := s.PushState(r.Context(), b)

@@ -9,6 +9,7 @@ M3-A 的前提是“M2 有完整证据”。M2-A、M2-B 两张卡做完后，对
 - [第三批：交互安装向导与参数文件](#第三批交互安装向导与参数文件)
 - [第四批：模型穷举、模糊测试、用例总账、附加四项](#第四批模型穷举模糊测试用例总账附加四项)
 - [第五批：上游防火墙指针改为原子读写](#第五批上游防火墙指针改为原子读写)
+- [第六批：按端点签发策略视图](#第六批按端点签发策略视图)
 
 # 第一批：缩短、申请说明、身份不符提醒、小项
 
@@ -429,6 +430,8 @@ dev/07 里 M2 的完成条件：
 
 **建议：选 1**。规格写得明确，证明格式里也已经预留了“适用端点”；端点失陷是规格明列的威胁（T08），这个泄露正发生在那种情形下。不照做就要以负责人名义登记一条放宽规格的偏离。代价是一张中等规模的任务卡，改的是签名控制对象，出错的后果比现在的泄露大，所以要先补齐测试再改。建议排在 M3-A 第五批之前，让发行构建、签名与回归都在改完的格式上进行。若负责人更看重范围，选 2 也说得过去：默认配置下没有泄露。
 
+**负责人 2026-12-11 选 1，已做**，见[第六批](#第六批按端点签发策略视图)。与选项原文不同的一处：视图由管理端用策略密钥签，签名器只核对、只签证明（理由见 ADR 0026 第 2 节）。
+
 ## 12. 交给负责人的问题：上游防火墙热替换的数据竞争
 
 **事实（已运行验证、已从源码核实）**
@@ -519,3 +522,82 @@ dev/07 里 M2 的完成条件：
 
 - arm64 上的表现：竞争检测在 amd64 容器里跑；arm64 的弱内存序下改动前“先看到新指针、后看到字段”的情形没有复现过，改动后由 Go 内存模型保证。arm64 真机上的长时间规则热重载归 M3-A 的候选包回归与真机验收。
 - 是否把这个竞争报告给上游，由负责人决定（ADR 0025 第 5 条）。
+
+# 第六批：按端点签发策略视图
+
+关联：POL-07、POL-06、ID-02；T30、X05；[ADR 0026](../../adr/0026-按端点签发策略视图.md)（负责人 2026-12-11 选第四批第 11 节的选项 1）。
+
+## 1. 交付物
+
+| 内容 | 位置 |
+|---|---|
+| 新签名对象 `qiao.policy-view.v1`：头部取自全量策略；规则只留来源或目的是该设备或 `*` 的，顺序与字段不变；记下全量策略的摘要。只有一个构造函数，管理端构造，签名器与网关重算后逐字节比较 | `internal/core`（`PolicyView`、`ViewRules`、`NewPolicyView`、`SameView`）、`api/schema/objects.cddl` |
+| 管理端签出新的策略版本时，在同一事务里为每台登记的设备（在用的与已撤销的）签这一版的视图，签出后不改，旧版本的视图随之删去 | `internal/admin`（迁移 8，`policy_views` 表，`signViews`） |
+| 状态签名器每轮仍只提交一次：全网证明照旧（给网关、`latest.json`、检查点），另为每台设备签一份证明，适用范围是设备编号，策略引用指向它的视图。签之前逐份核对视图：缺视图的设备列进日志，这一轮不给它签；视图与重算结果不符（说明管理端库被改动或损坏）时整轮不签 | `internal/freshness`（`Authority.IssueView`）、`internal/admin`（`Signer.Issue`、`IssuedState`）、`qiao-admin signer` |
+| 端点与网关两种校验模式：端点只接受适用于本机的证明与本机的视图，拒收全量策略、`*` 证明、别的设备的视图 | `internal/freshness`（`Verifier`）、`internal/checkpoint`（`PolicyBasis`） |
+| 网关：`/v1/state` 多收 `views`，逐份重算核对，任何一份不对整包拒收，与全网部分同一事务整体替换；`/v1/sync` 只给设备它自己的那一份，网关没有它的视图时不给策略与证明，不再下发没有证明的全量策略；请求体上限单独设为 4 MiB | `internal/gateway/sync`（迁移 11，`state_views`）、`internal/control` |
+| 端点：`policy.cbor` 存视图；网关不给本机的视图时沿用已接受的状态（`ErrNoState`），控制面仍显示在线、原因写在最近一次同步错误里；有视图没证明时整个同步被拒 | `internal/endpoint`、`cmd/qiaod` |
+| 恢复：端点导出只作序号与分叉的证据，基准必须是全网证据；序号最高的只有视图时保持恢复模式（`ErrNoFullPolicy`） | `internal/admin/reconcile.go` |
+| 实验网：`local_lab` 第 8 步按字节查各端 `policy.cbor` 里的规则编号 | `test/integration/m1d/local_lab.sh` |
+| 文档：ADR 0026；ADR 0011 第 5 节加注；接口文档、对象模式、dev/06、dev/08 外部评审范围、dev/11 | 各文件 |
+
+## 2. 与计划不同的地方
+
+- **视图由谁签**：第 11 节的选项原文写的是“签名器签成视图”。签名器只持状态签名密钥，由它签视图就能签出任意规则，等于合并了签署角色（ID-02）。改为管理端用策略密钥签，签名器只核对、只背书。这是收紧，没有另问负责人。
+- **多跑了三个实验网**：计划列了七个。`m2a/revoke`、`rotate`、`renew` 分别走被撤销设备、信任世代轮换、续证的同步路径，与视图直接相关，一并跑了。
+- **网关不再下发没有证明的全量策略**：以前签名器没跑时，网关把管理端发布的策略原文直接给设备（设备不放行业务，但看得到规则）。现在设备只收签名器为它签的那一份，签名器没跑时设备拿不到任何策略。`m1b` 的集成测试据此改写。
+
+## 3. 已运行验证
+
+### 单元与进程内测试
+
+- 主树上（本批全部改动）：`gofmt`、`go vet`（含 `-tags qiaofault`）无输出；`go test ./cmd/... ./internal/... ./test/...` 通过；`make race` 通过，没有竞争报告；`make tray-test`、`make build`、`make upstream-check`、`make docs-check` 通过。
+- 新增与改写的测试：
+  - core：`TestViewMatchesFull`（随机策略，含 `*`、`any`、端口 0；任意设备对在全量、来源视图、目的视图上 `MatchRule` 结果相同，视图里没有无关规则）、`TestNewPolicyViewAndSameView`。
+  - freshness：`TestPerDeviceViews`（证明适用于别的设备、`*` 证明配全量策略、全量策略放在视图位置、别的设备的视图、视图多一条或少一条规则、`PolicyDigest` 不符、同版本两份不同视图、签名器重算不符时拒签）；32 种证明组合按设备证明重做。
+  - admin：`TestSignerPerDeviceViews`（每台设备一份证明、序号相同；缺视图的设备列出；视图只签一次；签出新版本后旧版本的视图删去）、`TestReconcileWithEndpointViews`（只有全网证据、视图与全网证据同序号、序号最高的只有视图三种）。
+  - gateway：`TestPushStateViews`（同步只给设备自己的视图；丙的视图里按字节找不到甲→乙的规则编号；全量策略放在视图位置、视图配全网证明、同一设备两份、设备编号为 `*` 或与视图不符、证明序号不是这一轮、策略密钥另签多一条规则的视图，各自整包拒收且不改动任何设备拿到的对象）、`TestPushStateLimits`（视图超过 10,000 份、请求体超过 4 MiB 都拒收）、`TestStatusTriState`（网关没有某台设备的视图时不给它任何状态对象）。
+  - endpoint 与 qiaod：`TestAcceptRejectsViewWithoutProof`、`TestAcceptProofStripped`；`TestHealthStorageAndBacklog` 加一例：网关答了、只是没有本机的视图，不说成控制面离线。
+  - `test/integration/m1b`：七个流程测试按视图改写，全部通过。
+
+### 实验网（netns）
+
+主树上跑了十个脚本，一次只跑一个。主日志在 [lab/views/](lab/views/)。
+
+| 脚本 | 结果 | 与本批有关的看点 | 主日志 |
+|---|---|---|---|
+| `m1d/local_lab.sh` | 63 项全部通过 | 第 8 步：A→B:22 的规则只在 A、B 的视图里，B→C:8443 的规则只在 B、C 的视图里（按字节查 `policy.cbor`）；C 落盘的是 `qiao.policy-view.v1` | [local.txt](lab/views/local.txt) |
+| `m1c/grants_lab.sh` | 第一遍 1 项未通过，改脚本后重跑 77 项全部通过 | 见下文“实验方法问题” | [grants.txt](lab/views/grants.txt)、第一遍 [grants-first.txt](lab/views/grants-first.txt) |
+| `m1b/paths_lab.sh` | 48 项全部通过 | 直连、中继、切换照常；各端用自己的视图 | [paths.txt](lab/views/paths.txt) |
+| `m1d/site_lab.sh` | 56 项全部通过 | 网站、草稿、策略三列仍用全量策略 | [site.txt](lab/views/site.txt) |
+| `m2a/restore_lab.sh` | 58 项全部通过 | 端点导出（`qiaoctl export-state`，现在是视图）只作证据；基准用 `latest.json`，核对后解除恢复模式 | [restore.txt](lab/views/restore.txt) |
+| `m2a/revoke_lab.sh` | 24 项全部通过 | 被撤销的设备靠自己的视图与证明得知被撤销 | [revoke.txt](lab/views/revoke.txt) |
+| `m2a/rotate_lab.sh` | 53 项全部通过 | 换机、信任世代轮换后，新设备拿到自己的视图 | [rotate.txt](lab/views/rotate.txt) |
+| `m2a/renew_lab.sh` | 47 项全部通过 | 续证、改名不影响视图 | [renew.txt](lab/views/renew.txt) |
+| `m2b/secrecy_lab.sh` | 40 项全部通过 | 控制通路只协商 X25519MLKEM768；证据里没有秘密 | [secrecy.txt](lab/views/secrecy.txt) |
+| `m2b/failover_lab.sh` | 66 项全部通过 | 20 轮直连与中继切换：转中继最长 12.0 秒，回直连 37.8～42.0 秒（冷却 30 秒），SSH 最长中断 15.6 秒、模型 API 最长中断 13.1 秒，同一个 SSH 会话始终在交付；签名器停机、网关整机断开、只有本机证明过期都到点停流，恢复后同一个会话续上 | [failover.txt](lab/views/failover.txt) |
+
+**实验方法问题（grants 第一遍）**
+- 失败的一项是“草稿状态：A= B=”。
+- 原因：脚本在签名器启动之前就让 A 起草了一份申请。本批之后，签名器从没运行过的设备拿不到任何策略，也就没有对端。A 解析不到 B，起草失败（`qiaod-a.log` 记 `kind=draft ok=false`）。
+- 这是设计如此，不是产品缺陷：网关不再下发没有证明的全量策略。
+- 改法：第 0 步先核对“签名器未运行时，设备既没有策略也没有证明”，再启动签名器，等设备拿到证明后再起草。
+
+**顺序说明**
+- local 与 grants 的第一遍跑在 `qiaod` 的 `syncNoState` 与管理端删旧视图两处改动之前。
+- 表里 local 与 grants 的结果取自这两处改动之后的重跑；其余八个脚本本来就在改动之后跑。
+
+## 4. 已从源码核实
+
+- 视图版本就是全量策略的版本：三态核对、两端回执里的规则版本、`policy_version` 显示都不变（`core.NewPolicyView` 复制头部）。
+- `MatchRule` 在视图上与在全量上选出同一条：对设备 a 到 b 的访问，`MatchRule` 的候选规则来源是 a 或 `*`、目的是 b 或 `*`，它们都满足 `ViewRules` 对 a、对 b 的过滤条件，所以两端的视图里都有；性质测试 `TestViewMatchesFull` 另行核对。
+- 每轮只有一个提交序号：全网证明与按设备证明出自同一次 `Commit`，序号相同；网关核对每份证明的序号等于全网证明的。
+- 网站、发现过滤、草稿、检查点核对、导出照旧用全量策略：`internal/gateway/sync` 里读 `state_views` 的只有给设备的同步（`deviceState`），写它的只有 `PushState`。
+- 成员快照与撤销状态仍是全网一份（ADR 0026 第 5 节的理由）。
+
+## 5. 尚待验证
+
+- 真机上的同步体积与签名器每轮耗时（N+1 份证明）：第 9 批的规模测试实测。
+- 签名对象上限 64 KiB 使成员快照最多约 890 台设备。这一上限早于本批，规格的规模目标是 50 个端点；第 9 批登记。
+- 1,000 台设备时网关在写事务里逐份核对视图的耗时：第 9 批实测。
+- 外部评审：视图派生与按设备证明已加入 dev/08 的评审范围，结论未执行。

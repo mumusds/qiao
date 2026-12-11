@@ -3,7 +3,8 @@
 #
 # 覆盖：T20（只用 CLI 全程操作、卡片、修订与摘要、JSON 与退出码）、T24 / T14（无权 OS 账户被拒并留痕、
 # 只读账户不能批准、对外暴露诊断）、T22（并发操作不产生中间态）、T23 / T27（许可、路径、服务可用性
-# 分别显示并带来源；缺回执不显示已允许）、X05（看不到无关设备的关系）、OPS-04（事件只通知一次、无头可查）。
+# 分别显示并带来源；缺回执不显示已允许）、X05 / POL-07（看不到无关设备的关系，本机的策略视图里没有它们的规则）、
+# OPS-04（事件只通知一次、无头可查）。
 #
 # 用法：test/integration/m1d/local_lab.sh [证据输出目录]
 set -euo pipefail
@@ -188,6 +189,14 @@ sys.exit(0 if all((not p["related"]) and p.get("path","none") in ("","none") for
   && ! grep -q "$AIP" "$OUT/c-status.json" && ok "C 与 A 之间没有中央规则：A 在 C 上至多是目录条目，没有规则、数据路径或真实地址" || bad "C 的状态里 A 带有规则、数据路径或真实地址"
 grep -q "$ID0\|$IDP\|$IDQ" "$OUT/c-status.json" && bad "C 看到了 A–B 之间的申请" || ok "C 看不到 A–B 之间的任何申请与授权"
 [ "$(xc ctl c request --to "${VIP[a]}" --port 22)" != 0 ] && ok "C 不能向与它没有中央规则的 A 发起申请" || bad "C 向 A 的申请被接受"
+# 端点只收到自己的策略视图（POL-07、ADR 0026）。规则编号由管理端按“来源、目的、协议、端口”算出（admin.ruleID），
+# 在签名对象里是明文，直接按字节查本机落盘的 policy.cbor。
+rid() { python3 -c 'import hashlib,sys;print("r-"+hashlib.sha256("\0".join(sys.argv[1:]).encode()).hexdigest()[:16])' "$@"; }
+RAB="$(rid "${DEV[a]}" "${DEV[b]}" tcp 22)"; RBC="$(rid "${DEV[b]}" "${DEV[c]}" tcp 8443)"
+has() { grep -qaF "$2" "$W/$1/policy.cbor"; }
+has a "$RAB" && has b "$RAB" && ! has c "$RAB" && ok "A→B:22 的规则（$RAB）在 A、B 的策略视图里，不在 C 的里" || bad "A→B:22 的规则在各端视图里的分布不对"
+has b "$RBC" && has c "$RBC" && ! has a "$RBC" && ok "B→C:8443 的规则（$RBC）在 B、C 的策略视图里，不在 A 的里" || bad "B→C:8443 的规则在各端视图里的分布不对"
+grep -qaF "qiao.policy-view.v1" "$W/c/policy.cbor" && ! grep -qaF "qiao.policy-snapshot.v1" "$W/c/policy.cbor" && ok "C 落盘的是 qiao.policy-view.v1，不是全网策略" || bad "C 落盘的策略类型不对"
 
 say "== 9 对外暴露诊断（T14、CL-04）"
 ip netns exec "$B" python3 "$LIB/tcp.py" serve 0.0.0.0 9001 & PIDS+=($!)

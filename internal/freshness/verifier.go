@@ -34,6 +34,13 @@ type Bundle struct {
 	Proof, Policy, Membership, Revocation []byte
 }
 
+// ViewProof 是签名器为一台设备签出的一份证明，与它绑定的那台设备的策略视图（ADR 0026）。
+// 成员快照与撤销状态与全网的那一组相同。
+type ViewProof struct {
+	DeviceID      string
+	Proof, Policy []byte
+}
+
 // Mark 是对一份内容已见到的最高版本及其摘要。
 type Mark struct {
 	Version uint64
@@ -49,9 +56,12 @@ type HighWater struct {
 }
 
 // State 是一次成功校验的结果：已验签、整组匹配、当前有效的状态。
+// 端点模式下 View 是本机的策略视图，Policy 是由它换算的规则与版本（不是签名对象）；
+// 全网模式下 View 为 nil，Policy 是全量策略。
 type State struct {
 	Proof      core.FreshnessProof
 	Policy     core.PolicySnapshot
+	View       *core.PolicyView
 	Membership core.MembershipSnapshot
 	Revocation core.RevocationState
 	ValidUntil time.Time // 到此时刻后必须停止依据本状态放行
@@ -59,9 +69,11 @@ type State struct {
 
 // Config 是端点侧校验所需的本地配置。
 type Config struct {
-	NetworkID        string
-	Generation       uint64
-	DeviceID         string // 本端点；证明的 Scope 必须是它或 "*"
+	NetworkID  string
+	Generation uint64
+	// DeviceID 是本端点：只接受适用于它的证明与它的策略视图（ADR 0026）。
+	// 写 "*" 是全网模式（网关）：只接受全网证明与全量策略。
+	DeviceID         string
 	Keys             core.KeyResolver
 	Now              func() time.Time
 	MaxProofLifetime time.Duration
@@ -118,7 +130,7 @@ func (v *Verifier) Accept(b Bundle) (*State, error) {
 	if p.Generation != c.Generation {
 		return nil, ErrWrongGeneration
 	}
-	if p.Scope != c.DeviceID && p.Scope != "*" {
+	if p.Scope != c.DeviceID {
 		return nil, ErrWrongScope
 	}
 	now := c.Now()
@@ -142,8 +154,14 @@ func (v *Verifier) Accept(b Bundle) (*State, error) {
 		ref  core.ContentRef
 		seen *Mark
 	}
+	full := c.DeviceID == core.AnyDevice
+	pol := item{"策略", b.Policy, &st.Policy, &st.Policy.StateHeader, p.Policy, &v.hw.Policy}
+	if !full {
+		st.View = &core.PolicyView{}
+		pol = item{"策略视图", b.Policy, st.View, &st.View.StateHeader, p.Policy, &v.hw.Policy}
+	}
 	items := []item{
-		{"策略", b.Policy, &st.Policy, &st.Policy.StateHeader, p.Policy, &v.hw.Policy},
+		pol,
 		{"成员", b.Membership, &st.Membership, &st.Membership.StateHeader, p.Membership, &v.hw.Membership},
 		{"撤销", b.Revocation, &st.Revocation, &st.Revocation.StateHeader, p.Revocation, &v.hw.Revocation},
 	}
@@ -166,6 +184,12 @@ func (v *Verifier) Accept(b Bundle) (*State, error) {
 		if it.hdr.ExpiresAt != 0 && !now.Before(time.Unix(it.hdr.ExpiresAt, 0)) {
 			return nil, fmt.Errorf("%s对象: %w", it.name, ErrExpired)
 		}
+	}
+	if !full {
+		if st.View.DeviceID != c.DeviceID {
+			return nil, fmt.Errorf("%w: 策略视图适用于另一台设备", ErrWrongScope)
+		}
+		st.Policy = st.View.Snapshot()
 	}
 	if st.Policy.MembershipVersion != st.Membership.Version {
 		return nil, ErrInconsistent

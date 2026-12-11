@@ -153,14 +153,45 @@ func (f *syncFixture) signPolicy(k *keystore.Key, p core.PolicySnapshot) []byte 
 	return raw
 }
 
-func (f *syncFixture) policyRaw(version uint64, rules ...core.Rule) []byte {
-	return f.signPolicy(f.policy, f.snapshot(version, rules...))
+// viewOf 由一份全量策略签出本机的策略视图（ADR 0026）：端点只收这一份。
+func (f *syncFixture) viewOf(k *keystore.Key, full core.PolicySnapshot) []byte {
+	f.t.Helper()
+	fullRaw := f.signPolicy(k, full)
+	raw, err := core.Sign(k, core.NewPolicyView(&full, fullRaw, f.self.id))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return raw
 }
 
+// policyRaw 签一版本机的策略视图，成员版本取同一个版本号（accept 据此配上同版本的成员与撤销）。
+func (f *syncFixture) policyRaw(version uint64, rules ...core.Rule) []byte {
+	p := f.snapshot(version, rules...)
+	p.MembershipVersion = version
+	return f.viewOf(f.policy, p)
+}
+
+// accept 交给端点一份视图与对端，配上同一组的成员（本机与各对端，同编号只取第一份）、空的撤销名单与只适用于本机的证明；
+// 序号、成员与撤销版本都取视图的版本。视图解不开（伪造的）时随附一个占位证明：端点先验视图，验不过就拒绝。
 func (f *syncFixture) accept(policy []byte, peers ...*peerDev) error {
 	resp := &control.SyncResponse{Policy: policy, Peers: [][]byte{}}
 	for _, p := range peers {
 		resp.Peers = append(resp.Peers, p.raw)
+	}
+	if policy != nil {
+		resp.Proof = []byte{0}
+		var v core.PolicyView
+		if core.Verify(policy, f.trust.NetworkID, f.trust.Resolver(), &v) == nil && v.NetworkID == f.trust.NetworkID {
+			members, seen := []*peerDev{f.self}, map[string]bool{f.self.id: true}
+			for _, p := range peers {
+				if !seen[p.id] && p.id != "" {
+					seen[p.id] = true
+					members = append(members, p)
+				}
+			}
+			resp.Membership, resp.Revocation = f.membership(v.MembershipVersion, members...), f.revocation(v.Version, nil, nil)
+			resp.Proof = f.proof(v.Version, policy, resp.Membership, resp.Revocation, nil)
+		}
 	}
 	return Accept(f.dir, f.en, resp, f.now)
 }
@@ -266,27 +297,39 @@ func TestAcceptNoPolicyYet(t *testing.T) {
 	}
 }
 
-func TestAcceptWithoutProofGivesPeersButNoValidity(t *testing.T) {
+// 端点只按证明绑定的整组对象执行（POL-05、ADR 0026）：没有证明的策略视图一律不用，什么都不写；
+// 已有状态时也不动它。
+func TestAcceptRejectsViewWithoutProof(t *testing.T) {
 	f := newSyncFixture(t)
 	b := f.peer("dev-b", "10.77.0.3")
-	raw := f.policyRaw(4, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "udp", 53))
-	f.mustAccept(raw, b)
-	got := files(t, f.dir)
-	if len(got) != 3 || got[filePolicy] != string(raw) || got[filePeers] == "" || got[fileDirectory] == "" {
-		t.Errorf("没有证明的同步应只写策略、对端表与（仅供显示的）成员目录，实际 %d 个文件", len(got))
+	bare := func(policy []byte) error {
+		return Accept(f.dir, f.en, &control.SyncResponse{Policy: policy, Peers: [][]byte{b.raw}}, f.now)
+	}
+	if err := bare(f.policyRaw(4, r(f.self.id, b.id, "tcp", 22))); err == nil {
+		t.Error("没有证明的视图被接受")
+	}
+	if got := files(t, f.dir); len(got) != 0 {
+		t.Errorf("没有证明却写了 %d 个文件", len(got))
+	}
+	f.mustAccept(f.policyRaw(4, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "udp", 53)), b)
+	before := files(t, f.dir)
+	if err := bare(f.policyRaw(5, r(f.self.id, b.id, "tcp", 22))); err == nil {
+		t.Error("没有证明的新视图被接受")
+	}
+	if !reflect.DeepEqual(files(t, f.dir), before) {
+		t.Error("被拒绝的同步改动了本机状态")
 	}
 	l := f.world()
-	if l.PolicyVersion != 4 || l.ProofSequence != 0 || !reflect.DeepEqual(ids(l), []string{b.id}) {
-		t.Errorf("版本 %d 对端 %v", l.PolicyVersion, ids(l))
+	if l.PolicyVersion != 4 || l.ProofSequence != 4 || l.World.ValidUntil.IsZero() || !reflect.DeepEqual(ids(l), []string{b.id}) {
+		t.Errorf("版本 %d 序号 %d 对端 %v", l.PolicyVersion, l.ProofSequence, ids(l))
 	}
-	noBusiness(t, "没有证明", l)
 	worldConsistent(t, l)
 	want := Peer{DeviceID: b.id, IP: b.ip, Fingerprint: core.KeyFingerprint(b.auth.Public()), CertFingerprint: "fp-" + b.id}
 	if l.Peers[0] != want {
 		t.Errorf("对端 %+v，预期 %+v", l.Peers[0], want)
 	}
 	if l.World.Policy == nil || l.World.Policy.Version != 4 || len(l.World.Policy.Rules) != 2 {
-		t.Errorf("World.Policy 不是落盘的那份策略: %+v", l.World.Policy)
+		t.Errorf("World.Policy 不是落盘的那份视图: %+v", l.World.Policy)
 	}
 }
 
@@ -302,7 +345,7 @@ func TestAcceptRejectsRollbackAndFork(t *testing.T) {
 		policy []byte
 		want   error
 	}{
-		{"网关说没有策略", nil, ErrPolicyRollback},
+		{"网关说没有策略", nil, ErrNoState},
 		{"版本更低", f.policyRaw(4, r(f.self.id, b.id, "tcp", 22)), ErrPolicyRollback},
 		{"版本更低且放得更宽", f.policyRaw(1, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "tcp", 22)), ErrPolicyRollback},
 		{"同版本不同规则", f.policyRaw(5, r(b.id, f.self.id, "tcp", 22)), ErrPolicyFork},
@@ -539,7 +582,7 @@ func TestLoadWorldPeersFollowRules(t *testing.T) {
 	// 同一组规则与对端以不同顺序给出：结果相同。
 	for round := 0; round < 4; round++ {
 		g := newSyncFixture(t)
-		g.issuer, g.policy, g.trust, g.self, g.en = f.issuer, f.policy, f.trust, f.self, f.en
+		g.issuer, g.policy, g.fresh, g.trust, g.self, g.en = f.issuer, f.policy, f.fresh, f.trust, f.self, f.en
 		shuffled := append([]core.Rule{}, rules...)
 		for i := range shuffled { // 确定性的换位，不用随机数
 			j := (i*7 + round*5) % len(shuffled)
@@ -557,8 +600,9 @@ func TestLoadWorldPeersFollowRules(t *testing.T) {
 			t.Fatalf("第 %d 轮: 对端 %v，预期 %v", round, ids(l), wantIDs)
 		}
 		worldConsistent(t, l)
-		if l.PolicyVersion != 3 || len(l.World.Policy.Rules) != len(rules) {
-			t.Errorf("第 %d 轮: World.Policy 应是完整的已验证策略: 版本 %d 规则 %d 条", round, l.PolicyVersion, len(l.World.Policy.Rules))
+		// 视图里只有与本机有关的规则（ADR 0026）：乙→丙、无关设备→乙两条不在。
+		if want := len(rules) - 2; l.PolicyVersion != 3 || len(l.World.Policy.Rules) != want {
+			t.Errorf("第 %d 轮: World.Policy 应是本机的已验证视图: 版本 %d 规则 %d 条，预期 %d 条", round, l.PolicyVersion, len(l.World.Policy.Rules), want)
 		}
 	}
 }
@@ -643,10 +687,11 @@ func (f *syncFixture) sign(k *keystore.Key, p core.Payload) []byte {
 	return raw
 }
 
+// policyM 签一版全量策略并返回本机的视图。
 func (f *syncFixture) policyM(version, memVersion uint64, rules ...core.Rule) []byte {
 	p := f.snapshot(version, rules...)
 	p.MembershipVersion = memVersion
-	return f.sign(f.policy, p)
+	return f.viewOf(f.policy, p)
 }
 
 // membership 签一份成员快照：members 里每台设备登记的是它绑定原文的摘要。
@@ -665,11 +710,11 @@ func (f *syncFixture) revocation(version uint64, deviceIDs, certFPs []string) []
 
 const proofLife = 10 * time.Minute
 
-// proof 为三份内容对象签一份全网证明：签发于 f.now，有效 proofLife。mutate 可改写证明内容。
+// proof 为本机的视图与成员、撤销签一份只适用于本机的证明：签发于 f.now，有效 proofLife。mutate 可改写证明内容。
 func (f *syncFixture) proof(seq uint64, pol, mem, rev []byte, mutate func(*core.FreshnessProof)) []byte {
 	f.t.Helper()
 	var (
-		p core.PolicySnapshot
+		p core.PolicyView
 		m core.MembershipSnapshot
 		v core.RevocationState
 	)
@@ -686,7 +731,7 @@ func (f *syncFixture) proof(seq uint64, pol, mem, rev []byte, mutate func(*core.
 		d := core.Digest(raw)
 		return core.ContentRef{Version: ver, Digest: d[:]}
 	}
-	fp := core.FreshnessProof{NetworkID: f.trust.NetworkID, Generation: f.trust.Generation, Sequence: seq, Scope: "*",
+	fp := core.FreshnessProof{NetworkID: f.trust.NetworkID, Generation: f.trust.Generation, Sequence: seq, Scope: f.self.id,
 		IssuedAt: f.now.Unix(), ExpiresAt: f.now.Add(proofLife).Unix(),
 		Policy: ref(p.Version, pol), Membership: ref(m.Version, mem), Revocation: ref(v.Version, rev)}
 	if mutate != nil {
@@ -1006,21 +1051,25 @@ func TestAcceptHighWaterPreventsRollback(t *testing.T) {
 				t.Errorf("%s: 得到 %v，预期 freshness.ErrRollback", name, err)
 			}
 		}
-		// 网关不给证明、只给一份签名有效的旧策略（M1-C 遗留的缺口）：同样按高水位拒绝；没有策略也算回退。
-		if err := f.accept(s1.Policy, b); !errors.Is(err, ErrPolicyRollback) {
-			t.Errorf("没有证明的旧策略: 得到 %v，预期 ErrPolicyRollback", err)
+		// 网关给一份签名有效的旧视图（配上它自己的证明）：同样按高水位拒绝；什么都不给时报“没有给出”。
+		if err := f.accept(s1.Policy, b); !errors.Is(err, freshness.ErrRollback) {
+			t.Errorf("旧视图: 得到 %v，预期 freshness.ErrRollback", err)
 		}
-		if err := f.accept(nil, b); !errors.Is(err, ErrPolicyRollback) {
-			t.Errorf("没有证明也没有策略: 得到 %v，预期 ErrPolicyRollback", err)
-		}
-		forked := f.policyM(3, 2, open...) // 与已见的第 3 版同版本、不同原文
-		if err := f.accept(forked, b); !errors.Is(err, ErrPolicyFork) {
-			t.Errorf("没有证明的同版本另一份: 得到 %v，预期 ErrPolicyFork", err)
+		if err := f.accept(nil, b); !errors.Is(err, ErrNoState) {
+			t.Errorf("没有证明也没有策略: 得到 %v，预期 ErrNoState", err)
 		}
 		if got := files(t, f.dir); len(got) != 1 || got[fileHighWater] != before[fileHighWater] {
 			t.Errorf("被拒绝的旧组写了文件或动了高水位: %d 个文件", len(got))
 		}
 		noBusiness(t, "对象被删后", f.world())
+		// 与已见的第 3 版同版本、不同原文（配上序号更高的证明）：分叉，隔离。
+		forked := f.policyM(3, 2, open...)
+		if err := f.accept(forked, b); !errors.Is(err, freshness.ErrEquivocation) {
+			t.Errorf("同版本另一份视图: 得到 %v，预期 freshness.ErrEquivocation", err)
+		}
+		if !f.highWater().Quarantined {
+			t.Error("同版本另一份视图之后没有隔离")
+		}
 	})
 }
 
@@ -1082,36 +1131,37 @@ func TestHighWaterCorruptFailsClosed(t *testing.T) {
 	}
 }
 
-// 网关把证明扣下：同一份策略时本机继续用已接受的证明直到它到期；策略换了新的而没有配套证明时，
-// 磁盘上是“旧证明 + 新内容”，按没有证明处理（只紧不松）。
+// 网关把证明扣下：没有证明的视图不用（ADR 0026），本机继续用已接受的那一组直到它的证明到期，截止时刻不后延；
+// 新视图的配套证明到了之后照常更新。
 func TestAcceptProofStripped(t *testing.T) {
 	f := newSyncFixture(t)
 	b := f.peer("dev-b", "10.77.0.3")
 	s1 := f.state(1, 1, []core.Rule{r(f.self.id, b.id, "tcp", 22)}, f.self, b)
 	f.mustAcceptState(s1, b)
 	until := f.world().World.ValidUntil
+	before := files(t, f.dir)
 
-	f.mustAccept(s1.Policy, b) // 不带证明、同一份策略
-	if l := f.world(); !l.World.ValidUntil.Equal(until) || l.ProofProblem != "" || l.ProofSequence != 1 {
-		t.Errorf("同一策略、证明被扣下: ValidUntil %s 问题 %q", l.World.ValidUntil, l.ProofProblem)
+	wider := f.policyM(2, 1, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "tcp", 22))
+	for name, p := range map[string][]byte{"同一份视图": s1.Policy, "更新的视图": wider} {
+		if err := Accept(f.dir, f.en, &control.SyncResponse{Policy: p, Membership: s1.Membership, Revocation: s1.Revocation, Peers: [][]byte{b.raw}}, f.now); err == nil {
+			t.Errorf("%s、证明被扣下: 被接受", name)
+		}
 	}
-	// 但截止时刻不会因此后延。
+	if !reflect.DeepEqual(files(t, f.dir), before) {
+		t.Error("证明被扣下的同步改动了本机状态")
+	}
+	if l := f.world(); !l.World.ValidUntil.Equal(until) || l.ProofProblem != "" || l.ProofSequence != 1 || l.PolicyVersion != 1 {
+		t.Errorf("证明被扣下: ValidUntil %s 问题 %q 版本 %d", l.World.ValidUntil, l.ProofProblem, l.PolicyVersion)
+	}
+	// 截止时刻不会因此后延。
 	if l := f.worldAt(f.now.Add(proofLife)); !l.World.ValidUntil.IsZero() || l.ProofProblem == "" {
 		t.Errorf("证明到期后: ValidUntil %s", l.World.ValidUntil)
 	}
-
-	wider := f.policyM(2, 1, r(f.self.id, b.id, "tcp", 22), r(b.id, f.self.id, "tcp", 22))
-	f.mustAccept(wider, b) // 更新的策略，没有配套证明
-	l := f.world()
-	noBusiness(t, "新策略没有配套证明", l)
-	if l.PolicyVersion != 2 || l.ProofSequence != 0 {
-		t.Errorf("版本 %d 序号 %d", l.PolicyVersion, l.ProofSequence)
-	}
-	// 配套的证明到了之后恢复。
+	// 配套的证明到了之后更新。
 	s2 := stateSet{Policy: wider, Membership: s1.Membership, Revocation: s1.Revocation}
 	s2.Proof = f.proof(2, s2.Policy, s2.Membership, s2.Revocation, nil)
 	f.mustAcceptState(s2, b)
-	if l := f.world(); l.World.ValidUntil.IsZero() || l.ProofProblem != "" || l.ProofSequence != 2 {
+	if l := f.world(); l.World.ValidUntil.IsZero() || l.ProofProblem != "" || l.ProofSequence != 2 || l.PolicyVersion != 2 {
 		t.Errorf("配套证明到达后: 问题 %q", l.ProofProblem)
 	}
 }
@@ -1376,7 +1426,7 @@ func TestSyncGatewayFailureLeavesStateUntouched(t *testing.T) {
 		t.Errorf("得到 %v", err)
 	}
 	// 网关可达但给的是回退：错误原样传出。
-	lying := &fakeGateway{resp: &control.SyncResponse{Policy: f.policyRaw(1), Peers: [][]byte{}}}
+	lying := &fakeGateway{resp: f.state(1, 1, nil, f.self).resp()}
 	if err := Sync(context.Background(), f.dir, f.en, f.self.auth, lying, nil, f.now); !errors.Is(err, ErrPolicyRollback) {
 		t.Errorf("得到 %v", err)
 	}

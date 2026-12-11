@@ -13,6 +13,7 @@ import (
 var (
 	ErrNothingCommitted = errors.New("freshness: 尚未提交任何状态，不能签发证明")
 	ErrBrokenChain      = errors.New("freshness: 新版本没有接在已提交版本之后")
+	ErrViewMismatch     = errors.New("freshness: 策略视图与已提交的全量策略不符")
 )
 
 // Authority 是状态签名器（POL-05、POL-07）。它只对自己已验签并提交的状态签发证明：
@@ -32,6 +33,10 @@ type Authority struct {
 	policy    committedObj
 	member    committedObj
 	revoke    committedObj
+	// 已提交策略的内容与原文：按设备签证明前，据此重算每份视图并逐字节比较（ADR 0026）。
+	// 不落盘；重启后下一次 Commit 时填上，此前 IssueView 拒签。
+	polDoc *core.PolicySnapshot
+	polRaw []byte
 }
 
 type committedObj struct {
@@ -110,6 +115,7 @@ func (a *Authority) Commit(policyRaw, memberRaw, revokeRaw []byte) error {
 	if pol.MembershipVersion != mem.Version {
 		return ErrInconsistent
 	}
+	a.polDoc, a.polRaw = &pol, bytes.Clone(policyRaw)
 	if !changed && a.committed {
 		return nil
 	}
@@ -119,29 +125,59 @@ func (a *Authority) Commit(policyRaw, memberRaw, revokeRaw []byte) error {
 	return nil
 }
 
-// Issue 为已提交的当前状态签发一份证明。scope 是端点的 DeviceID，或 "*"。
+// Issue 为已提交的当前状态签发一份全网证明（适用范围 "*"），绑定全量策略。
+// 只给网关、最新提交记录与检查点用；端点只接受按设备签发的证明（IssueView）。
 // 有效期取 lifetime 与上限中较短者。
-func (a *Authority) Issue(scope string, lifetime time.Duration) ([]byte, error) {
+func (a *Authority) Issue(lifetime time.Duration) ([]byte, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.committed {
 		return nil, ErrNothingCommitted
 	}
-	if scope == "" {
+	return a.issue(core.AnyDevice, ref(a.policy), lifetime)
+}
+
+// IssueView 为一台设备签发证明，绑定这台设备的策略视图（POL-07、ADR 0026）。
+// 视图须由策略密钥签署，并与按已提交的全量策略重算的结果逐字节相同；否则拒签。
+// 签名器不签视图本身：它只核对、只为已提交的内容背书。
+func (a *Authority) IssueView(device string, viewRaw []byte, lifetime time.Duration) ([]byte, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.committed || a.polDoc == nil {
+		return nil, ErrNothingCommitted
+	}
+	if device == "" || device == core.AnyDevice {
 		return nil, ErrWrongScope
 	}
+	var v core.PolicyView
+	if err := core.Verify(viewRaw, a.network, a.keys, &v); err != nil {
+		return nil, fmt.Errorf("策略视图: %w", err)
+	}
+	if v.DeviceID != device || !core.SameView(&v, a.polDoc, a.polRaw, device) {
+		return nil, fmt.Errorf("%w: %s", ErrViewMismatch, device)
+	}
+	return a.issue(device, core.ContentRef{Version: v.Version, Digest: digestOf(viewRaw)}, lifetime)
+}
+
+func (a *Authority) issue(scope string, policy core.ContentRef, lifetime time.Duration) ([]byte, error) {
 	if lifetime <= 0 || lifetime > a.maxLife {
 		lifetime = a.maxLife
 	}
 	now := a.now()
-	ref := func(c committedObj) core.ContentRef {
-		return core.ContentRef{Version: c.version, Digest: bytes.Clone(c.digest[:])}
-	}
 	return core.Sign(a.signer, core.FreshnessProof{
 		NetworkID: a.network, Generation: a.generation, Sequence: a.seq, Scope: scope,
 		IssuedAt: now.Unix(), ExpiresAt: now.Add(lifetime).Unix(),
-		Policy: ref(a.policy), Membership: ref(a.member), Revocation: ref(a.revoke),
+		Policy: policy, Membership: ref(a.member), Revocation: ref(a.revoke),
 	})
+}
+
+func ref(c committedObj) core.ContentRef {
+	return core.ContentRef{Version: c.version, Digest: bytes.Clone(c.digest[:])}
+}
+
+func digestOf(raw []byte) []byte {
+	d := core.Digest(raw)
+	return d[:]
 }
 
 // Sequence 返回当前提交序号。

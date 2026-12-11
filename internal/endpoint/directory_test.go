@@ -3,6 +3,7 @@ package endpoint
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
@@ -85,14 +86,20 @@ func TestDirectoryNeedsVerifiedMembership(t *testing.T) {
 	f := newSyncFixture(t)
 	b := f.peer("dev-b", "10.77.0.3")
 	c := f.peer("dev-c", "10.77.0.4")
-	resp := &control.SyncResponse{Policy: f.policyRaw(1, r(f.self.id, b.id, "tcp", 22)), Peers: [][]byte{b.raw}, Directory: [][]byte{c.raw},
-		Names: [][]byte{f.name(f.issuer, "dev-c", "开发笔记本", 1), f.name(f.issuer, "dev-b", "推理机", 1)}}
+	st := f.state(1, 1, []core.Rule{r(f.self.id, b.id, "tcp", 22)}, f.self, b, c)
+	resp := st.resp(b)
+	resp.Directory = [][]byte{c.raw}
+	resp.Names = [][]byte{f.name(f.issuer, "dev-c", "开发笔记本", 1), f.name(f.issuer, "dev-b", "推理机", 1)}
 	if err := Accept(f.dir, f.en, resp, f.now); err != nil {
 		t.Fatal(err)
 	}
-	l := f.world()
+	if l := f.world(); len(l.Directory) != 1 {
+		t.Fatalf("前提不成立：证明可用时目录 %v", dirIDs(l))
+	}
+	// 证明到期后成员快照不再作数：目录不显示，对端的名称保留。
+	l := f.worldAt(f.now.Add(proofLife + time.Second))
 	if len(l.Directory) != 0 {
-		t.Errorf("没有证明却显示了目录 %v", dirIDs(l))
+		t.Errorf("没有可用证明却显示了目录 %v", dirIDs(l))
 	}
 	if l.Names["dev-b"] != "推理机" || l.Names["dev-c"] != "" {
 		t.Errorf("名称 %v：对端的名称应保留，目录条目的不应出现", l.Names)

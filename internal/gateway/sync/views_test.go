@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mumusds/qiao/internal/admin"
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
@@ -108,14 +109,15 @@ func TestIssueChecksNameObject(t *testing.T) {
 func TestDevicesPresenceAndTriState(t *testing.T) {
 	w := newWorld(t)
 	a, b, c := w.enrollDevice("甲"), w.enrollDevice("乙"), w.enrollDevice("丙")
-	w.publish(3, rule(a, b, "tcp", 22))
-	if err := w.syn.Refresh(ctx); err != nil {
+	// 端点只经签名器的一组拿到自己的视图（ADR 0026）：策略由管理端签，签名器交给网关。
+	ver := w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
+	if _, err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
 		t.Fatal(err)
 	}
 	w.syn.SetStaleAfter(30 * time.Second)
 	w.sync(a)
 	ack := func(d *device, applied bool, reason string) {
-		raw, err := core.Sign(d.auth, core.PolicyAck{NetworkID: w.trust.NetworkID, DeviceID: d.id, PolicyVersion: 3, Applied: applied, Reason: reason, IssuedAt: w.now.Unix()})
+		raw, err := core.Sign(d.auth, core.PolicyAck{NetworkID: w.trust.NetworkID, DeviceID: d.id, PolicyVersion: ver, Applied: applied, Reason: reason, IssuedAt: w.now.Unix()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,20 +137,20 @@ func TestDevicesPresenceAndTriState(t *testing.T) {
 	for _, d := range list {
 		by[d.DeviceID] = d
 	}
-	if x := by[a.id]; x.Presence != gwsync.PresenceStale || !x.Effective() || x.Failed() || x.Name != "甲" || x.Delivered != 3 {
+	if x := by[a.id]; x.Presence != gwsync.PresenceStale || !x.Effective() || x.Failed() || x.Name != "甲" || x.Delivered != ver {
 		t.Errorf("甲: %+v", x)
 	}
 	if x := by[b.id]; x.Presence != gwsync.PresenceOnline || x.Effective() || !x.Failed() || x.AckReason != "nftables 不可用" {
 		t.Errorf("乙: %+v", x)
 	}
-	if x := by[c.id]; x.Presence != gwsync.PresenceUnknown || x.Effective() || x.Failed() || x.Delivered != 0 || x.Published != 3 {
+	if x := by[c.id]; x.Presence != gwsync.PresenceUnknown || x.Effective() || x.Failed() || x.Delivered != 0 || x.Published != ver {
 		t.Errorf("丙: %+v", x)
 	}
 	if by[a.id].Fingerprint != core.KeyFingerprint(a.auth.Public()) || by[a.id].CertFingerprint == "" || by[a.id].CertFingerprint == by[a.id].Fingerprint {
 		t.Errorf("指纹: %+v", by[a.id])
 	}
 	pv, err := w.syn.Policy(ctx)
-	if err != nil || pv.Version != 3 || len(pv.Rules) != 1 || pv.Rules[0].SrcName != "甲" || pv.Rules[0].DstName != "乙" {
+	if err != nil || pv.Version != ver || len(pv.Rules) != 1 || pv.Rules[0].SrcName != "甲" || pv.Rules[0].DstName != "乙" {
 		t.Errorf("策略视图 %+v %v", pv, err)
 	}
 }

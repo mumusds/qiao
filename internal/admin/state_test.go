@@ -430,7 +430,7 @@ func (f *fixture) signer(maxLife time.Duration) *admin.Signer {
 
 func (f *fixture) verifier(hw freshness.HighWater, maxLife time.Duration) *freshness.Verifier {
 	f.t.Helper()
-	v, err := freshness.NewVerifier(freshness.Config{NetworkID: f.adm.Trust.NetworkID, Generation: f.adm.Trust.Generation, DeviceID: "dev-any",
+	v, err := freshness.NewVerifier(freshness.Config{NetworkID: f.adm.Trust.NetworkID, Generation: f.adm.Trust.Generation, DeviceID: core.AnyDevice,
 		Keys: f.adm.Trust.Resolver(), Now: func() time.Time { return f.now }, MaxProofLifetime: maxLife}, hw)
 	if err != nil {
 		f.t.Fatal(err)
@@ -465,7 +465,7 @@ func TestSignerIssueNoStateYet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := f.verifier(freshness.HighWater{}, 0).Accept(*b)
+	st, err := f.verifier(freshness.HighWater{}, 0).Accept(b.Bundle)
 	if err != nil || st.Proof.Sequence != 1 {
 		t.Fatalf("首份证明: %v", err)
 	}
@@ -486,7 +486,7 @@ func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
 		t.Error("证明所附的对象不是登记簿里的当前状态")
 	}
 	v := f.verifier(freshness.HighWater{}, 0)
-	st, err := v.Accept(*bundle)
+	st, err := v.Accept(bundle.Bundle)
 	if err != nil {
 		t.Fatalf("端点校验器不接受签名器的证明: %v", err)
 	}
@@ -506,12 +506,12 @@ func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
 	}
 	wrong := *f.adm.Trust
 	wrong.FreshnessKey = other.Public()
-	wv, err := freshness.NewVerifier(freshness.Config{NetworkID: wrong.NetworkID, Generation: wrong.Generation, DeviceID: "dev-any",
+	wv, err := freshness.NewVerifier(freshness.Config{NetworkID: wrong.NetworkID, Generation: wrong.Generation, DeviceID: core.AnyDevice,
 		Keys: wrong.Resolver(), Now: func() time.Time { return f.now }}, freshness.HighWater{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := wv.Accept(*bundle); err == nil {
+	if _, err := wv.Accept(bundle.Bundle); err == nil {
 		t.Error("另一把状态签名密钥作信任根时证明仍被接受")
 	}
 
@@ -521,7 +521,7 @@ func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err = v.Accept(*renew)
+	st, err = v.Accept(renew.Bundle)
 	if err != nil || st.Proof.Sequence != 1 || st.Proof.IssuedAt != f.now.Unix() {
 		t.Errorf("续签: %v", err)
 	}
@@ -542,7 +542,7 @@ func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err = v.Accept(*next)
+	st, err = v.Accept(next.Bundle)
 	if err != nil || st.Proof.Sequence != 2 || st.Policy.Version != cur.pol.Version+1 {
 		t.Errorf("状态变化后的证明: %v", err)
 	}
@@ -554,7 +554,7 @@ func TestSignerIssueVerifiesAndBindsCurrentState(t *testing.T) {
 		t.Errorf("撤销后 StateKey 没变: %v", err)
 	}
 	// 旧的一组在见过新一组的端点上是回退。
-	if _, err := v.Accept(*bundle); !errors.Is(err, freshness.ErrRollback) {
+	if _, err := v.Accept(bundle.Bundle); !errors.Is(err, freshness.ErrRollback) {
 		t.Errorf("旧证明: 得到 %v，预期 ErrRollback", err)
 	}
 }
@@ -587,7 +587,7 @@ func TestSignerCatchesUpSeveralVersions(t *testing.T) {
 	if !bytes.Equal(bundle.Policy, cur.raw.Policy) || !bytes.Equal(bundle.Membership, cur.raw.Membership) || !bytes.Equal(bundle.Revocation, cur.raw.Revocation) {
 		t.Error("追上之后证明所附的不是当前状态")
 	}
-	if _, err := v.Accept(*bundle); err != nil {
+	if _, err := v.Accept(bundle.Bundle); err != nil {
 		t.Fatalf("端点不接受追上之后的证明: %v", err)
 	}
 	// 中间缺了一版：链条断开，拒绝。
@@ -610,9 +610,9 @@ func TestSignerSequencePersistsAcrossReopen(t *testing.T) {
 	f := newFixture(t)
 	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
 	v := f.verifier(freshness.HighWater{}, 0)
-	seq := func(bd *freshness.Bundle) uint64 {
+	seq := func(bd *admin.IssuedState) uint64 {
 		t.Helper()
-		st, err := v.Accept(*bd)
+		st, err := v.Accept(bd.Bundle)
 		if err != nil {
 			t.Fatalf("端点不接受: %v", err)
 		}
@@ -667,11 +667,11 @@ func TestSignerSequencePersistsAcrossReopen(t *testing.T) {
 		t.Errorf("重新打开后新状态的序号是 %d，应为 3", got)
 	}
 	// 全新的端点（没有高水位）也接受它；老的几份对见过第 3 号的端点都是回退。
-	if st, err := f.verifier(freshness.HighWater{}, 0).Accept(*b4); err != nil || st.Proof.Sequence != 3 {
+	if st, err := f.verifier(freshness.HighWater{}, 0).Accept(b4.Bundle); err != nil || st.Proof.Sequence != 3 {
 		t.Errorf("全新端点: %v", err)
 	}
-	for i, old := range []*freshness.Bundle{b1, b2, b3} {
-		if _, err := v.Accept(*old); !errors.Is(err, freshness.ErrRollback) {
+	for i, old := range []*admin.IssuedState{b1, b2, b3} {
+		if _, err := v.Accept(old.Bundle); !errors.Is(err, freshness.ErrRollback) {
 			t.Errorf("第 %d 份旧证明: 得到 %v，预期 ErrRollback", i+1, err)
 		}
 	}
@@ -681,7 +681,7 @@ func TestSignerSequencePersistsAcrossReopen(t *testing.T) {
 func TestSignerLifetimeCapped(t *testing.T) {
 	f := newFixture(t)
 	f.approve("甲", "10.77.0.2")
-	life := func(b *freshness.Bundle) time.Duration {
+	life := func(b *admin.IssuedState) time.Duration {
 		t.Helper()
 		// 证明本身用 freshness 公钥验签后读出有效期。
 		var p core.FreshnessProof
@@ -704,7 +704,7 @@ func TestSignerLifetimeCapped(t *testing.T) {
 		if got := life(b); got != freshness.DefaultMaxProofLifetime {
 			t.Errorf("要求 %s: 证明有效期 %s，应为上限 %s", ask, got, freshness.DefaultMaxProofLifetime)
 		}
-		if _, err := f.verifier(freshness.HighWater{}, 0).Accept(*b); err != nil {
+		if _, err := f.verifier(freshness.HighWater{}, 0).Accept(b.Bundle); err != nil {
 			t.Errorf("要求 %s: 端点不接受: %v", ask, err)
 		}
 	}
@@ -732,12 +732,12 @@ func TestSignerLifetimeCapped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.verifier(freshness.HighWater{}, 5*time.Minute).Accept(*b); !errors.Is(err, freshness.ErrLifetime) {
+	if _, err := f.verifier(freshness.HighWater{}, 5*time.Minute).Accept(b.Bundle); !errors.Is(err, freshness.ErrLifetime) {
 		t.Errorf("端点上限 5 分钟、证明 15 分钟: 得到 %v，预期 ErrLifetime", err)
 	}
 	// 过了截止时刻：拒绝。
 	f.now = f.now.Add(freshness.DefaultMaxProofLifetime)
-	if _, err := f.verifier(freshness.HighWater{}, 0).Accept(*b); !errors.Is(err, freshness.ErrExpired) {
+	if _, err := f.verifier(freshness.HighWater{}, 0).Accept(b.Bundle); !errors.Is(err, freshness.ErrExpired) {
 		t.Errorf("到期的证明: 得到 %v，预期 ErrExpired", err)
 	}
 }
@@ -866,7 +866,7 @@ func TestSignerStorageFailureResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Accept(*b1); err != nil {
+	if _, err := v.Accept(b1.Bundle); err != nil {
 		t.Fatal(err)
 	}
 	readOnly := func(on bool) {
@@ -892,8 +892,129 @@ func TestSignerStorageFailureResumes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复可写后应自动接着签：%v", err)
 	}
-	st, err := v.Accept(*b2)
+	st, err := v.Accept(b2.Bundle)
 	if err != nil || st.Proof.Sequence != 2 {
 		t.Fatalf("恢复后的证明：%v", err)
+	}
+}
+
+// ---------- 按端点的策略视图与证明（POL-07、ADR 0026） ----------
+
+// 每台设备一份视图与证明，序号与全网证明相同；视图只含与本机有关的规则；设备模式的校验器只接受本机那份。
+// 视图每个（版本，设备）只签一次；缺视图的设备被列出、不签；视图被换成别的设备的那份时整轮不发。
+func TestSignerPerDeviceViews(t *testing.T) {
+	f := newFixture(t)
+	a := f.approve("甲", "10.77.0.2").DeviceID
+	b := f.approve("乙", "10.77.0.3").DeviceID
+	c := f.approve("丙", "10.77.0.4").DeviceID
+	pol := f.sign(admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22})
+	sg := f.signer(0)
+	out, err := sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := f.verifier(freshness.HighWater{}, 0).Accept(out.Bundle)
+	if err != nil {
+		t.Fatalf("全网证明: %v", err)
+	}
+	if len(out.Missing) != 0 || len(out.Views) != 3 {
+		t.Fatalf("视图 %d 份，缺 %v", len(out.Views), out.Missing)
+	}
+	devVerifier := func(id string) *freshness.Verifier {
+		v, err := freshness.NewVerifier(freshness.Config{NetworkID: f.adm.Trust.NetworkID, Generation: f.adm.Trust.Generation, DeviceID: id,
+			Keys: f.adm.Trust.Resolver(), Now: func() time.Time { return f.now }}, freshness.HighWater{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	hasAB := func(rules []core.Rule) bool {
+		for _, r := range rules {
+			if r.SrcDeviceID == a && r.DstDeviceID == b {
+				return true
+			}
+		}
+		return false
+	}
+	byID := map[string]freshness.ViewProof{}
+	for _, vp := range out.Views {
+		byID[vp.DeviceID] = vp
+		st, err := devVerifier(vp.DeviceID).Accept(freshness.Bundle{Proof: vp.Proof, Policy: vp.Policy, Membership: out.Membership, Revocation: out.Revocation})
+		if err != nil {
+			t.Fatalf("%s 的证明与视图: %v", vp.DeviceID, err)
+		}
+		if st.Proof.Scope != vp.DeviceID || st.Proof.Sequence != full.Proof.Sequence || st.Policy.Version != pol.Version {
+			t.Errorf("%s: 范围 %q 序号 %d（全网 %d）版本 %d", vp.DeviceID, st.Proof.Scope, st.Proof.Sequence, full.Proof.Sequence, st.Policy.Version)
+		}
+		if want := vp.DeviceID != c; hasAB(st.Policy.Rules) != want {
+			t.Errorf("%s 的视图里有没有 A→B 规则: %v，预期 %v", vp.DeviceID, !want, want)
+		}
+		// 别的设备拿到这一份：拒绝。
+		other := a
+		if vp.DeviceID == a {
+			other = b
+		}
+		if _, err := devVerifier(other).Accept(freshness.Bundle{Proof: vp.Proof, Policy: vp.Policy, Membership: out.Membership, Revocation: out.Revocation}); !errors.Is(err, freshness.ErrWrongScope) {
+			t.Errorf("%s 接受了 %s 的证明: %v", other, vp.DeviceID, err)
+		}
+	}
+	// 端点不接受全网证明。
+	if _, err := devVerifier(a).Accept(out.Bundle); !errors.Is(err, freshness.ErrWrongScope) {
+		t.Errorf("端点接受了全网证明: %v", err)
+	}
+
+	// 只签一次：再刷新一遍，视图原文不变。
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(f.dir, "admin.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if err := f.adm.RefreshState(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := raw.QueryRow(`select count(*) from policy_views where version = ?`, pol.Version).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("这一版的视图: %d 份 %v", n, err)
+	}
+	again, err := sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, vp := range again.Views {
+		if !bytes.Equal(vp.Policy, byID[vp.DeviceID].Policy) {
+			t.Errorf("%s 的视图被重签了", vp.DeviceID)
+		}
+	}
+
+	// 缺视图：列出，不签，其余照常。
+	if _, err := raw.Exec(`delete from policy_views where version = ? and device_id = ?`, pol.Version, c); err != nil {
+		t.Fatal(err)
+	}
+	miss, err := sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(miss.Missing, []string{c}) || len(miss.Views) != 2 {
+		t.Errorf("缺视图: 列出 %v，签了 %d 份", miss.Missing, len(miss.Views))
+	}
+	// 视图被换成别的设备的那份：签名器重算对不上，整轮不发。
+	if _, err := raw.Exec(`update policy_views set raw = ? where version = ? and device_id = ?`, byID[b].Policy, pol.Version, a); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := sg.Issue(ctx, time.Minute); !errors.Is(err, freshness.ErrViewMismatch) || bad != nil {
+		t.Errorf("视图被换: 得到 %v", err)
+	}
+
+	// 签出新的一版：每台设备一份新视图，旧版本的删去。
+	next := f.sign(admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22}, admin.PolicyRule{Src: b, Dst: c, Proto: "tcp", Port: 443})
+	var cur, old int
+	if err := raw.QueryRow(`select count(*) from policy_views where version = ?`, next.Version).Scan(&cur); err != nil || cur != 3 {
+		t.Fatalf("新一版的视图: %d 份 %v", cur, err)
+	}
+	if err := raw.QueryRow(`select count(*) from policy_views where version < ?`, next.Version).Scan(&old); err != nil || old != 0 {
+		t.Errorf("旧版本的视图还留着 %d 份 %v", old, err)
+	}
+	if fresh, err := sg.Issue(ctx, time.Minute); err != nil || len(fresh.Views) != 3 || len(fresh.Missing) != 0 {
+		t.Errorf("新一版: %v", err)
 	}
 }

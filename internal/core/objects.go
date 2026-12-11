@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"strconv"
 )
@@ -84,6 +85,60 @@ type PolicySnapshot struct {
 
 func (PolicySnapshot) MsgType() MsgType  { return MsgPolicySnapshot }
 func (p PolicySnapshot) Network() string { return p.NetworkID }
+
+// PolicyView 是全量策略里与一台设备有关的那部分，由策略密钥签署，只发给这台设备（POL-07、ADR 0026）。
+// 头部取自全量策略（ParentDigest 为空：视图不成链），PolicyDigest 指向它所派生自的全量策略原文。
+// 只能由 NewPolicyView 构造；签名器与网关重算后逐字节比较。
+type PolicyView struct {
+	StateHeader
+	MembershipVersion uint64 `cbor:"7,keyasint"`
+	Rules             []Rule `cbor:"8,keyasint"`
+	DeviceID          string `cbor:"9,keyasint"`  // 适用设备
+	PolicyDigest      []byte `cbor:"10,keyasint"` // 全量策略原始字节的 SHA-256
+}
+
+func (PolicyView) MsgType() MsgType  { return MsgPolicyView }
+func (v PolicyView) Network() string { return v.NetworkID }
+
+// ViewRules 挑出与 device 有关的规则：来源或目的是它或 "*"。顺序与字段（含 RuleID、授权世代）不变。
+// 本机只会用到“自己是来源或目的”的规则，一对设备的全部候选规则两端的视图里都有，
+// 所以 MatchRule 在视图上与在全量上选出同一条（TestViewMatchesFull）。
+func ViewRules(rules []Rule, device string) []Rule {
+	var out []Rule
+	for _, r := range rules {
+		if r.SrcDeviceID == device || r.SrcDeviceID == AnyDevice || r.DstDeviceID == device || r.DstDeviceID == AnyDevice {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// NewPolicyView 从全量策略（已验签的内容与它的原始字节）构造一台设备的视图。
+func NewPolicyView(full *PolicySnapshot, fullRaw []byte, device string) PolicyView {
+	d := Digest(fullRaw)
+	return PolicyView{
+		StateHeader: StateHeader{NetworkID: full.NetworkID, Generation: full.Generation, Version: full.Version,
+			IssuedAt: full.IssuedAt, ExpiresAt: full.ExpiresAt},
+		MembershipVersion: full.MembershipVersion,
+		Rules:             ViewRules(full.Rules, device),
+		DeviceID:          device,
+		PolicyDigest:      d[:],
+	}
+}
+
+// SameView 报告 got 与按 full 重算的 device 视图逐字节相同（按规范编码比较）。
+func SameView(got *PolicyView, full *PolicySnapshot, fullRaw []byte, device string) bool {
+	want := NewPolicyView(full, fullRaw, device)
+	a, err1 := encMode.Marshal(got)
+	b, err2 := encMode.Marshal(want)
+	return err1 == nil && err2 == nil && bytes.Equal(a, b)
+}
+
+// Snapshot 把视图换成策略快照的形状，供只关心规则与版本的地方（端点的 World）使用。
+// 它不是签名对象，不能再编码去验签。
+func (v *PolicyView) Snapshot() PolicySnapshot {
+	return PolicySnapshot{StateHeader: v.StateHeader, MembershipVersion: v.MembershipVersion, Rules: v.Rules}
+}
 
 type MembershipSnapshot struct {
 	StateHeader

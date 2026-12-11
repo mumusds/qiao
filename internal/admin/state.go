@@ -43,6 +43,17 @@ create table policy_rules(id integer primary key check(id = 1), rules blob not n
 create table signer_state(id integer primary key check(id = 1), state blob not null) strict;
 `
 
+// migrationViews：每台设备的策略视图（POL-07、ADR 0026）。与全量策略在同一事务里由策略密钥签出，
+// 每个（版本，设备）只签一次、只插不改：同一版本出两份不同视图，端点会当作分叉而隔离。
+var migrationViews = `
+create table policy_views(
+  version   integer not null,
+  device_id text not null,
+  raw       blob not null,
+  primary key(version, device_id)
+) strict;
+`
+
 func latestState(ctx context.Context, tx *sql.Tx, kind string) (ver uint64, raw []byte, err error) {
 	err = tx.QueryRowContext(ctx, `select version, raw from state_objects where kind = ? order by version desc limit 1`, kind).Scan(&ver, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -253,18 +264,55 @@ func (a *Admin) signStateStep(ctx context.Context, tx *sql.Tx, desired *[]core.R
 			return nil, 0, fmt.Errorf("admin: 本地保存的当前策略验证失败: %w", err)
 		}
 		if bump == 0 && rulesEqual(p.Rules, rules) && p.MembershipVersion == memVer {
-			return cur, polVer, nil
+			// 没有新版本；补签缺的视图（这一版签出时还没有视图表的库）。
+			return cur, polVer, a.signViews(ctx, tx, &p, cur, now)
 		}
 	}
 	polVer += step
-	signed, err := core.Sign(a.policy, core.PolicySnapshot{StateHeader: hdr(polVer, parentOf(cur)), MembershipVersion: memVer, Rules: rules})
+	full := core.PolicySnapshot{StateHeader: hdr(polVer, parentOf(cur)), MembershipVersion: memVer, Rules: rules}
+	signed, err := core.Sign(a.policy, full)
 	if err != nil {
 		return nil, 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `insert into policies(version, raw, created_at) values(?,?,?)`, polVer, signed, now); err != nil {
 		return nil, 0, err
 	}
-	return signed, polVer, nil
+	return signed, polVer, a.signViews(ctx, tx, &full, signed, now)
+}
+
+// signViews 为登记簿里每台设备（在用的与已撤销的）签这一版策略的视图，已有的不重签（ADR 0026）。
+// 已撤销的设备也有：它靠自己的视图与证明及时得知被撤销；它的具名规则已不在策略里。
+func (a *Admin) signViews(ctx context.Context, tx *sql.Tx, full *core.PolicySnapshot, fullRaw []byte, now int64) error {
+	rows, err := tx.QueryContext(ctx, `select d.device_id from devices d
+		where not exists (select 1 from policy_views v where v.version = ? and v.device_id = d.device_id)
+		order by d.device_id`, full.Version)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		raw, err := core.Sign(a.policy, core.NewPolicyView(full, fullRaw, id))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `insert into policy_views(version, device_id, raw) values(?,?,?)`, full.Version, id, raw); err != nil {
+			return err
+		}
+	}
+	// 签名器只读当前版本的视图；旧版本的随之删去，表的大小只随设备数变化。全量策略的历史仍在 policies 里。
+	_, err = tx.ExecContext(ctx, `delete from policy_views where version < ?`, full.Version)
+	return err
 }
 
 // RefreshState 在登记簿变化之后把三份对象更新到一致。
@@ -498,10 +546,20 @@ func (s *Signer) catchUp(ctx context.Context) error {
 	return nil
 }
 
-// Issue 读取登记簿里的当前状态，核验并提交，把提交序号落盘，然后签发一份全网证明。
+// IssuedState 是签名器一轮签出的全部内容：全网的一组（网关、最新提交记录与检查点用），
+// 与每台设备的证明及其策略视图（网关转给各设备，ADR 0026）。
+type IssuedState struct {
+	freshness.Bundle
+	Views []freshness.ViewProof
+	// Missing 是登记簿里有、但当前策略版本没有视图的设备：不给它们签证明，由调用方报告。
+	Missing []string
+}
+
+// Issue 读取登记簿里的当前状态，核验并提交，把提交序号落盘，然后签发一份全网证明，
+// 并为每台设备核对它的策略视图、签一份只适用于它的证明。
 // 两轮之间有多个新版本时先按顺序逐个提交（catchUp）。
 // 返回可直接交给网关转发的整组对象。
-func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.Bundle, error) {
+func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*IssuedState, error) {
 	before := s.persisted
 	inStep := func(tx *sql.Tx) error {
 		if err := notRecovering(ctx, tx); err != nil {
@@ -554,9 +612,54 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*freshness.
 		return nil, err // 没落盘就不签；存储故障时 store.IsStorage(err) 为真
 	}
 	s.persisted = sv
-	proof, err := s.auth.Issue("*", lifetime)
+	proof, err := s.auth.Issue(lifetime)
 	if err != nil {
 		return nil, err
 	}
-	return &freshness.Bundle{Proof: proof, Policy: st.Policy, Membership: st.Membership, Revocation: st.Revocation}, nil
+	out := &IssuedState{Bundle: freshness.Bundle{Proof: proof, Policy: st.Policy, Membership: st.Membership, Revocation: st.Revocation}}
+	views, missing, err := s.views(ctx, st.Policy)
+	if err != nil {
+		return nil, err
+	}
+	out.Missing = missing
+	for _, v := range views {
+		// 签名器重算每份视图、逐字节比较之后才签；对不上的说明登记簿被改过，整轮不发（只紧不松）。
+		p, err := s.auth.IssueView(v.DeviceID, v.Policy, lifetime)
+		if err != nil {
+			return nil, err
+		}
+		v.Proof = p
+		out.Views = append(out.Views, v)
+	}
+	return out, nil
+}
+
+// views 读出当前策略版本的全部视图，以及登记簿里有、却没有视图的设备。
+func (s *Signer) views(ctx context.Context, polRaw []byte) (views []freshness.ViewProof, missing []string, err error) {
+	var pol core.PolicySnapshot
+	if err := core.Verify(polRaw, s.Trust.NetworkID, s.Trust.Resolver(), &pol); err != nil {
+		return nil, nil, err
+	}
+	err = s.db.View(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `select d.device_id, v.raw from devices d
+			left join policy_views v on v.device_id = d.device_id and v.version = ? order by d.device_id`, pol.Version)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var raw []byte
+			if err := rows.Scan(&id, &raw); err != nil {
+				return err
+			}
+			if raw == nil {
+				missing = append(missing, id)
+				continue
+			}
+			views = append(views, freshness.ViewProof{DeviceID: id, Policy: raw})
+		}
+		return rows.Err()
+	})
+	return views, missing, err
 }

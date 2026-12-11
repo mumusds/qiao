@@ -13,7 +13,8 @@ import (
 )
 
 // ExportState 把本机手里的签名对象导出成检查点格式（qiaoctl export-state），供签发端从备份恢复后核对（T10、ADR 0020）：
-// 本机最近接受的状态证明与三份内容对象、本机与成员目录里的设备绑定、本机隧道证书、显示名对象。
+// 本机最近接受的状态证明（只适用于本机）与本机的策略视图、成员快照、撤销状态，本机与成员目录里的设备绑定、
+// 本机隧道证书、显示名对象。策略视图里没有全网策略原文，所以它只能证明提交序号、成员与撤销，不能单独作为重建的基准（ADR 0026）。
 // 只有签名对象，没有任何密钥；签发端逐份验签，验不过的不用。
 func ExportState(dir string, trust *core.TrustBundle, now time.Time) (*checkpoint.File, error) {
 	var err error

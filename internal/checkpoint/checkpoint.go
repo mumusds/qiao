@@ -129,13 +129,18 @@ func Verify(f *File, trust *core.TrustBundle) (*Verified, error) {
 // Bundle 是验过签、互相匹配的一组状态对象。
 type Bundle struct {
 	Proof      core.FreshnessProof
-	Policy     core.PolicySnapshot
+	Policy     core.PolicySnapshot // 全网证据是全量策略；端点证据是由视图换算的规则与版本
 	Membership core.MembershipSnapshot
 	Revocation core.RevocationState
+	View       *core.PolicyView // 端点证据（证明适用于单台设备）时是它的策略视图；全网证据为 nil
+	// PolicyBasis 是全量策略原文的摘要：全网证据取策略原文的摘要，端点证据取视图里写的 PolicyDigest。
+	// 同一提交序号的证据据此比较，不论适用范围。
+	PolicyBasis [32]byte
 }
 
 // VerifyBundle 验一组状态对象：证明由状态签名密钥签署，三份内容对象由策略密钥签署且正是证明绑定的那几份，
 // 策略绑定的成员版本与成员快照一致。不看有效期：核对用的证据本来就是旧的。
+// 证明适用于 "*" 时策略须是全量策略；适用于单台设备时须是这台设备的策略视图（ADR 0026）。
 func VerifyBundle(trust *core.TrustBundle, proof, policy, membership, revocation []byte) (*Bundle, error) {
 	b := &Bundle{}
 	if err := core.Verify(proof, trust.NetworkID, trust.Resolver(), &b.Proof); err != nil {
@@ -144,6 +149,12 @@ func VerifyBundle(trust *core.TrustBundle, proof, policy, membership, revocation
 	if b.Proof.Generation != trust.Generation {
 		return nil, fmt.Errorf("%w: 状态证明的信任世代", ErrInvalid)
 	}
+	var polOut core.Payload = &b.Policy
+	polHdr := &b.Policy.StateHeader
+	if b.Proof.Scope != core.AnyDevice {
+		b.View = &core.PolicyView{}
+		polOut, polHdr = b.View, &b.View.StateHeader
+	}
 	for _, it := range []struct {
 		name string
 		raw  []byte
@@ -151,7 +162,7 @@ func VerifyBundle(trust *core.TrustBundle, proof, policy, membership, revocation
 		hdr  *core.StateHeader
 		ref  core.ContentRef
 	}{
-		{"策略", policy, &b.Policy, &b.Policy.StateHeader, b.Proof.Policy},
+		{"策略", policy, polOut, polHdr, b.Proof.Policy},
 		{"成员", membership, &b.Membership, &b.Membership.StateHeader, b.Proof.Membership},
 		{"撤销", revocation, &b.Revocation, &b.Revocation.StateHeader, b.Proof.Revocation},
 	} {
@@ -162,6 +173,15 @@ func VerifyBundle(trust *core.TrustBundle, proof, policy, membership, revocation
 		if it.hdr.Version != it.ref.Version || !bytes.Equal(d[:], it.ref.Digest) || it.hdr.Generation != trust.Generation {
 			return nil, fmt.Errorf("%w: %s对象与证明不匹配", ErrInvalid, it.name)
 		}
+	}
+	if b.View != nil {
+		if b.View.DeviceID != b.Proof.Scope || len(b.View.PolicyDigest) != 32 {
+			return nil, fmt.Errorf("%w: 策略视图与证明的适用设备不符", ErrInvalid)
+		}
+		b.Policy = b.View.Snapshot()
+		copy(b.PolicyBasis[:], b.View.PolicyDigest)
+	} else {
+		b.PolicyBasis = core.Digest(policy)
 	}
 	if b.Policy.MembershipVersion != b.Membership.Version {
 		return nil, fmt.Errorf("%w: 策略与成员版本不一致", ErrInvalid)

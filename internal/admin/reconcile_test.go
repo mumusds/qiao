@@ -85,7 +85,7 @@ func TestReconcileRebuildsFromEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mid := evidence(t, sg, midB) // 备份之后、撤销乙之前的一份（例如当天的独立检查点）
+	mid := evidence(t, sg, &midB.Bundle) // 备份之后、撤销乙之前的一份（例如当天的独立检查点）
 	if err := f.adm.Revoke(ctx, b); err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +103,11 @@ func TestReconcileRebuildsFromEvidence(t *testing.T) {
 	}
 	// 一台端点见过最新的一组：之后的证明对它不能是回退，也不能是同号异内容。
 	endpoint := f.verifier(freshness.HighWater{}, 0)
-	seen, err := endpoint.Accept(*latest)
+	seen, err := endpoint.Accept(latest.Bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev := evidence(t, sg, latest)
+	ev := evidence(t, sg, &latest.Bundle)
 
 	// 用旧备份恢复：恢复模式里签署、批准、撤销、发布与签发全部拒绝。
 	rdir, ra := f.restore(files, true)
@@ -163,7 +163,7 @@ func TestReconcileRebuildsFromEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("核对后签发: %v", err)
 	}
-	st, err := endpoint.Accept(*nb)
+	st, err := endpoint.Accept(nb.Bundle)
 	if err != nil {
 		t.Fatalf("见过最新状态的端点不接受核对后的一组: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestReconcileRebuildsFromEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := endpoint.Accept(*nb2); err != nil {
+	if _, err := endpoint.Accept(nb2.Bundle); err != nil {
 		t.Errorf("核对后再变化: %v", err)
 	}
 	// 再核对一次：已不在恢复模式。
@@ -250,7 +250,7 @@ func TestReconcileKeepsRecoveryWithoutEvidence(t *testing.T) {
 	if _, err := ra.Reconcile(ctx, nil, 0); !errors.Is(err, admin.ErrNoEvidence) {
 		t.Errorf("没有证据: %v", err)
 	}
-	bad := evidence(t, sg, latest)
+	bad := evidence(t, sg, &latest.Bundle)
 	bad.Proof = append([]byte{}, bad.Proof...)
 	bad.Proof[len(bad.Proof)-1] ^= 1
 	r, err := ra.Reconcile(ctx, []admin.Evidence{{Source: "改过的", File: bad, Current: true}}, 0)
@@ -258,7 +258,7 @@ func TestReconcileKeepsRecoveryWithoutEvidence(t *testing.T) {
 		t.Errorf("验不过的证据: %v %+v", err, r)
 	}
 	// 只有状态、没有丙的绑定：证据不全，保持恢复模式，报出缺的设备。
-	thin := evidence(t, sg, latest)
+	thin := evidence(t, sg, &latest.Bundle)
 	thin.Bindings, thin.Certs, thin.Names = nil, nil, nil
 	r, err = ra.Reconcile(ctx, []admin.Evidence{{Source: "最新提交记录", File: thin, Current: true}}, 0)
 	if !errors.Is(err, admin.ErrEvidenceMissing) || !slices.Equal(r.Missing, []string{c}) {
@@ -271,7 +271,7 @@ func TestReconcileKeepsRecoveryWithoutEvidence(t *testing.T) {
 		t.Errorf("证据不全后续证: %v", err)
 	}
 	// 补上丙的绑定（例如在丙上 qiaoctl export-state）：核对通过。
-	full := evidence(t, sg, latest)
+	full := evidence(t, sg, &latest.Bundle)
 	only := &checkpoint.File{Version: 1, NetworkID: full.NetworkID, Generation: full.Generation}
 	for _, raw := range full.Bindings {
 		var bd core.DeviceBinding
@@ -312,12 +312,77 @@ func TestReconcileRejectsForkedEvidence(t *testing.T) {
 		t.Fatalf("没有造出分叉: %d %d", p1.Sequence, p2.Sequence)
 	}
 	_, ra := f.restore(files, true)
-	_, err = ra.Reconcile(ctx, []admin.Evidence{{Source: "网关", File: evidence(t, sg, one), Current: true}, {Source: "副本", File: evidence(t, osg, two)}}, 0)
+	_, err = ra.Reconcile(ctx, []admin.Evidence{{Source: "网关", File: evidence(t, sg, &one.Bundle), Current: true}, {Source: "副本", File: evidence(t, osg, &two.Bundle)}}, 0)
 	if !errors.Is(err, admin.ErrEvidenceFork) {
 		t.Errorf("分叉的证据: %v", err)
 	}
+	// 副本那边的端点导出（策略视图）与全网的一组同序号不同状态：同样是分叉。
+	_, err = ra.Reconcile(ctx, []admin.Evidence{{Source: "网关", File: evidence(t, sg, &one.Bundle), Current: true}, {Source: "副本端点", File: viewEvidence(t, osg, two, two.Views[0].DeviceID)}}, 0)
+	if !errors.Is(err, admin.ErrEvidenceFork) {
+		t.Errorf("视图与全网的一组分叉: %v", err)
+	}
 	if rec, _ := ra.Recovery(ctx); !rec.Active {
 		t.Error("分叉时解除了恢复模式")
+	}
+}
+
+// viewEvidence 按端点 qiaoctl export-state 的样子组一份证据：这台设备的证明与策略视图，和登记的全部设备。
+func viewEvidence(t *testing.T, sg *admin.Signer, is *admin.IssuedState, device string) *checkpoint.File {
+	t.Helper()
+	f := evidence(t, sg, &is.Bundle)
+	for _, vp := range is.Views {
+		if vp.DeviceID == device {
+			f.Proof, f.Policy = vp.Proof, vp.Policy
+			return f
+		}
+	}
+	t.Fatalf("没有 %s 的视图", device)
+	return nil
+}
+
+// 端点导出（策略视图）作为证据（ADR 0026）：同序号时与全网的一组可比、可用；序号最高的只有视图时缺全网策略原文，
+// 保持恢复模式，给出更新的全网证据后通过。
+func TestReconcileWithEndpointViews(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.approve("甲", "10.77.0.2").DeviceID, f.approve("乙", "10.77.0.3").DeviceID
+	f.sign(admin.PolicyRule{Src: a, Dst: b, Proto: "tcp", Port: 22})
+	sg := f.signer(0)
+	if _, err := sg.Issue(ctx, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	files := f.backup()
+	f.approve("丙", "10.77.0.4")
+	latest, err := sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 同一序号：全网的一组与甲的视图状态相同，不算分叉；基准取全网的一组。
+	_, ra := f.restore(files, true)
+	r, err := ra.Reconcile(ctx, []admin.Evidence{{Source: "甲", File: viewEvidence(t, sg, latest, a)}, {Source: "网关", File: evidence(t, sg, &latest.Bundle), Current: true}}, 0)
+	if err != nil || r.Base != "网关" || !slices.Equal(r.Used, []string{"甲", "网关"}) {
+		t.Fatalf("视图与全网同序号: %v %+v", err, r)
+	}
+
+	// 2. 序号最高的只有视图（网关给的是旧一组）：缺全网策略原文，保持恢复模式。
+	f.approve("丁", "10.77.0.5")
+	newer, err := sg.Issue(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rb := f.restore(files, true)
+	stale := admin.Evidence{Source: "网关", File: evidence(t, sg, &latest.Bundle), Current: true}
+	if r, err := rb.Reconcile(ctx, []admin.Evidence{stale, {Source: "甲", File: viewEvidence(t, sg, newer, a)}}, 0); !errors.Is(err, admin.ErrNoFullPolicy) {
+		t.Fatalf("只有视图是最新的: %v %+v", err, r)
+	}
+	if rec, _ := rb.Recovery(ctx); !rec.Active {
+		t.Fatal("缺全网策略原文时解除了恢复模式")
+	}
+	// 补上最新提交记录（全网的一组）：通过，基准是它。
+	r, err = rb.Reconcile(ctx, []admin.Evidence{stale, {Source: "甲", File: viewEvidence(t, sg, newer, a)},
+		{Source: "最新提交记录", File: evidence(t, sg, &newer.Bundle), Current: true}}, 0)
+	if err != nil || r.Base != "最新提交记录" || r.BaseSeq != r.NewSeq-admin.DefaultReconcileMargin {
+		t.Fatalf("补上全网证据后: %v %+v", err, r)
 	}
 }
 

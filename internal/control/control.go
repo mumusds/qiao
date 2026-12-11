@@ -176,17 +176,34 @@ type AuditUploadResponse struct {
 // MaxAuditUploadBatches 是一次请求最多带多少份批次。
 const MaxAuditUploadBatches = 8
 
-// StateBundle 是状态签名器交给网关转发的整组对象：一份短期证明与它所绑定的策略、成员、撤销（POL-05、POL-07）。
-// 上传不需要调用凭据：每份对象都有签名，网关逐份验证，版本与提交序号不回退。
+// StateBundle 是状态签名器交给网关转发的整组对象：一份全网的短期证明与它所绑定的全量策略、成员、撤销，
+// 以及每台设备一份只适用于它的证明与它的策略视图（POL-05、POL-07、ADR 0026）。
+// 上传不需要调用凭据：每份对象都有签名，网关逐份验证，版本与提交序号不回退；任何一份视图不对，整包拒收。
 type StateBundle struct {
 	Proof      []byte `json:"proof"`
 	Policy     []byte `json:"policy"`
 	Membership []byte `json:"membership"`
 	Revocation []byte `json:"revocation"`
+	// Views 是每台设备的证明与策略视图。成员与撤销与全网的那一组相同。
+	Views []StateView `json:"views"`
 	// AuditHeads：签名器要写独立检查点时置位（AUD-03、ADR 0020）。网关只在这份证明严格新于它已有的一份时
 	// 在应答里给出各审计链的最新批次；重放旧证明拿不到。
 	AuditHeads bool `json:"audit_heads,omitempty"`
 }
+
+// StateView 是一台设备的证明（适用范围是这台设备）与它的策略视图（策略密钥签署，ADR 0026）。
+type StateView struct {
+	DeviceID string `json:"device_id"`
+	Proof    []byte `json:"proof"`
+	Policy   []byte `json:"policy"`
+}
+
+// MaxStateViews 是一次推送最多带多少份视图（每台登记的设备一份）。
+const MaxStateViews = 10000
+
+// MaxStateBody 是状态推送（POST /v1/state）的请求体上限。每台设备一份视图与证明，JSON 里约 0.9 KiB；
+// 1,000 台设备、100 条规则实测约 0.95 MiB（ADR 0026），这里留出约四倍余量。其他接口仍是 MaxBody。
+const MaxStateBody = 4 << 20
 
 // StateResult 是网关对状态推送的应答。AuditHeads 是各设备每条审计链最新一批的原文（设备的日志密钥签署）；
 // 网关没有给出时为 null，给出了但一条链也没有时为空表。
@@ -200,8 +217,8 @@ const MaxStateResult = 32 << 20
 // SyncResponse 是网关给一台设备的同步数据。全部是签名对象的原文，设备逐个验证，不信网关的转述。
 // Peers 只含与请求设备之间存在规则的对端的绑定（GW-02：只提供必要的信息）。
 //
-// Proof、Membership、Revocation 与 Policy 是签名器证明所绑定的同一组对象；没有证明时三者为空，
-// 设备此时不放行任何业务流量。
+// Proof 是只适用于请求设备的证明，Policy 是这台设备的策略视图（ADR 0026），Membership、Revocation 是全网的；
+// 四者是签名器证明所绑定的同一组对象。网关没有这台设备的证明与视图时四者都为空，设备此时不放行任何业务流量。
 type SyncResponse struct {
 	Policy     []byte   `json:"policy,omitempty"`
 	Peers      [][]byte `json:"peers"`

@@ -42,10 +42,14 @@ var (
 	ErrEvidenceFork    = errors.New("admin: 证据里同一提交序号有两份不同的内容：须人工处理（建立新信任世代）")
 	ErrEvidenceMissing = errors.New("admin: 证据不全：有设备找不到绑定，保持恢复模式")
 	ErrNotCurrent      = errors.New("admin: 缺少最新确认记录（签名器的最新提交记录，或不在恢复模式的网关的当前状态）：无法证明证据完整，保持恢复模式")
+	ErrNoFullPolicy    = errors.New("admin: 提交序号最高的证据只有端点的策略视图，缺少全网策略原文：请给出签名器的 latest.json 或检查点，保持恢复模式")
 )
 
 // Evidence 是一份证据，格式与独立检查点相同（网关导出、端点导出、检查点、最新提交记录）：一组状态对象（可缺）、
 // 设备绑定、隧道证书与显示名对象。来源只用于报告。Current 表示它是最新确认记录（见上），由调用方按来源判定。
+//
+// 端点导出里的是这台设备的策略视图与按设备的证明（ADR 0026）：它能证明提交序号、成员与撤销，提供绑定，
+// 但不含全网策略原文，不能作为重建的基准。基准只取全网证据（网关、检查点、最新提交记录）。
 type Evidence struct {
 	Source  string
 	File    *checkpoint.File
@@ -77,8 +81,9 @@ func (a *Admin) Reconcile(ctx context.Context, evs []Evidence, margin uint64) (*
 		margin = DefaultReconcileMargin
 	}
 	r := &ReconcileReport{}
-	// 1. 逐份验签，取提交序号最高的一组。同一序号内容不同：分叉，不能自动处理。
-	var base *evBundle
+	// 1. 逐份验签。top 是提交序号最高的一组（不论适用范围），base 是序号最高的全网一组。
+	// 同一序号内容不同：分叉，不能自动处理。比较按策略版本、全量策略摘要、成员与撤销引用，所以视图与全量可比。
+	var base, top *evBundle
 	for _, ev := range evs {
 		f := ev.File
 		if f == nil || f.NetworkID != a.Trust.NetworkID || f.Generation != a.Trust.Generation {
@@ -88,7 +93,7 @@ func (a *Admin) Reconcile(ctx context.Context, evs []Evidence, margin uint64) (*
 		if f.Proof == nil {
 			continue
 		}
-		// 证明的适用范围不论：全网的与单台端点的都由状态签名密钥签署，都是权威状态。
+		// 证明的适用范围不论：全网的与单台端点的都由状态签名密钥签署，都是权威状态（VerifyBundle 按范围验策略或视图）。
 		b, err := checkpoint.VerifyBundle(a.Trust, f.Proof, f.Policy, f.Membership, f.Revocation)
 		if err != nil {
 			r.Rejected = append(r.Rejected, ev.Source)
@@ -100,18 +105,23 @@ func (a *Admin) Reconcile(ctx context.Context, evs []Evidence, margin uint64) (*
 		}
 		cand := &evBundle{src: ev.Source, b: b, raw: [4][]byte{f.Proof, f.Policy, f.Membership, f.Revocation}}
 		switch {
-		case base == nil || b.Proof.Sequence > base.b.Proof.Sequence:
+		case top == nil || b.Proof.Sequence > top.b.Proof.Sequence:
+			top = cand
+		case b.Proof.Sequence == top.b.Proof.Sequence && !sameState(b, top.b):
+			return r, fmt.Errorf("%w（序号 %d：%s 与 %s）", ErrEvidenceFork, b.Proof.Sequence, ev.Source, top.src)
+		}
+		if b.View == nil && (base == nil || b.Proof.Sequence > base.b.Proof.Sequence) {
 			base = cand
-		case b.Proof.Sequence == base.b.Proof.Sequence && !sameContent(b.Proof, base.b.Proof):
-			return r, fmt.Errorf("%w（序号 %d：%s 与 %s）", ErrEvidenceFork, b.Proof.Sequence, ev.Source, base.src)
 		}
 	}
-	if base == nil {
+	if top == nil {
 		return r, ErrNoEvidence
 	}
 	if len(r.Current) == 0 {
 		return r, ErrNotCurrent
 	}
+	// 序号最高的只有视图：除非本机登记簿更新（事务里核对），否则缺少重建所需的全网策略原文。
+	needFull := base == nil || base.b.Proof.Sequence < top.b.Proof.Sequence
 	// 2. 证据里的绑定、证书与显示名：验签，绑定按摘要与设备索引，证书按指纹配给绑定。
 	certs := map[string]string{} // 证书指纹 → PEM
 	certInfo := map[string]*nebcert.Info{}
@@ -158,9 +168,9 @@ func (a *Admin) Reconcile(ctx context.Context, evs []Evidence, margin uint64) (*
 			}
 		}
 	}
-	bp := base.b.Proof
-	r.Base, r.BaseSeq = base.src, bp.Sequence
-	r.BaseVersions = [3]uint64{bp.Policy.Version, bp.Membership.Version, bp.Revocation.Version}
+	tp := top.b.Proof
+	r.Base, r.BaseSeq = top.src, tp.Sequence
+	r.BaseVersions = [3]uint64{tp.Policy.Version, tp.Membership.Version, tp.Revocation.Version}
 
 	err := a.db.Update(ctx, func(tx *sql.Tx) error {
 		rec, err := recovery.Load(ctx, tx)
@@ -175,17 +185,20 @@ func (a *Admin) Reconcile(ctx context.Context, evs []Evidence, margin uint64) (*
 			return err
 		}
 		switch {
-		case saved.Sequence > bp.Sequence:
+		case saved.Sequence > tp.Sequence:
 			// 本机登记簿比全部证据都新：证据里没有更新的状态，本机即基准，不重建。
 			r.Base, r.BaseSeq = "本机", saved.Sequence
 			r.BaseVersions = saved.Versions
-		case saved.Sequence == bp.Sequence && saved.Committed && !savedSame(saved, bp):
-			return fmt.Errorf("%w（序号 %d：本机与 %s）", ErrEvidenceFork, bp.Sequence, base.src)
+		case saved.Sequence == tp.Sequence && saved.Committed && !savedSame(saved, top.b):
+			return fmt.Errorf("%w（序号 %d：本机与 %s）", ErrEvidenceFork, tp.Sequence, top.src)
+		case needFull:
+			return fmt.Errorf("%w（序号 %d：%s）", ErrNoFullPolicy, tp.Sequence, top.src)
 		default:
+			r.Base = base.src
 			if err := a.rebuild(ctx, tx, base, pool, byDevice, names, margin, r); err != nil {
 				return err
 			}
-			saved = freshness.Saved{Sequence: bp.Sequence, Committed: true, Versions: r.BaseVersions}
+			saved = freshness.Saved{Sequence: tp.Sequence, Committed: true, Versions: r.BaseVersions}
 			for i := range saved.Digests {
 				d := core.Digest(base.raw[i+1])
 				saved.Digests[i] = d[:]
@@ -234,14 +247,22 @@ type nameObj struct {
 	n   core.DeviceName
 }
 
-func sameContent(x, y core.FreshnessProof) bool {
+// sameState 比较同一提交序号的两组证据是否是同一状态：策略版本与全量策略摘要（视图取它写的 PolicyDigest）、
+// 成员与撤销引用。视图与全量、两台设备的视图之间都可比。
+func sameState(x, y *checkpoint.Bundle) bool {
 	eq := func(a, b core.ContentRef) bool { return a.Version == b.Version && bytes.Equal(a.Digest, b.Digest) }
-	return eq(x.Policy, y.Policy) && eq(x.Membership, y.Membership) && eq(x.Revocation, y.Revocation)
+	return x.Proof.Policy.Version == y.Proof.Policy.Version && x.PolicyBasis == y.PolicyBasis &&
+		eq(x.Proof.Membership, y.Proof.Membership) && eq(x.Proof.Revocation, y.Proof.Revocation)
 }
 
-func savedSame(s freshness.Saved, p core.FreshnessProof) bool {
-	for i, ref := range []core.ContentRef{p.Policy, p.Membership, p.Revocation} {
-		if s.Versions[i] != ref.Version || !bytes.Equal(s.Digests[i], ref.Digest) {
+// savedSame 比较本机登记簿记下的已提交状态（全量策略摘要）与一组证据。
+func savedSame(s freshness.Saved, b *checkpoint.Bundle) bool {
+	p := b.Proof
+	if s.Versions[0] != p.Policy.Version || !bytes.Equal(s.Digests[0], b.PolicyBasis[:]) {
+		return false
+	}
+	for i, ref := range []core.ContentRef{p.Membership, p.Revocation} {
+		if s.Versions[i+1] != ref.Version || !bytes.Equal(s.Digests[i+1], ref.Digest) {
 			return false
 		}
 	}

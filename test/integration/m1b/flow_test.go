@@ -161,6 +161,8 @@ func (w *world) publish(rules ...admin.PolicyRule) (raw []byte, version uint64) 
 	if err := w.gw.PublishPolicy(ctx, w.adm, raw); err != nil {
 		w.t.Fatalf("发布策略: %v", err)
 	}
+	// 端点只经签名器的一组拿到自己的视图与证明（ADR 0026）：发布之后签名器跑一轮。
+	w.prove()
 	return raw, version
 }
 
@@ -214,7 +216,7 @@ func (w *world) curVer() uint64 {
 	return p.Version
 }
 
-// issue 模拟 qiao-admin 的状态签名器跑一轮：读登记簿里的当前状态，签一份全网证明。
+// issue 模拟 qiao-admin 的状态签名器跑一轮：读登记簿里的当前状态，签一份全网证明，并为每台设备签一份证明、附上它的视图。
 // 签名器用与管理端相同的口令解锁同一目录下的 freshness.key。
 func (w *world) issue() control.StateBundle {
 	w.t.Helper()
@@ -230,7 +232,24 @@ func (w *world) issue() control.StateBundle {
 	if err != nil {
 		w.t.Fatalf("签发状态证明: %v", err)
 	}
-	return control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation}
+	out := control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation}
+	for _, v := range b.Views {
+		out.Views = append(out.Views, control.StateView{DeviceID: v.DeviceID, Proof: v.Proof, Policy: v.Policy})
+	}
+	return out
+}
+
+// forDev 把签名器的一组换成网关给设备 n 的那一份：它自己的证明与策略视图，成员与撤销不变（ADR 0026）。
+func forDev(t *testing.T, b control.StateBundle, n *node) control.StateBundle {
+	t.Helper()
+	for _, v := range b.Views {
+		if v.DeviceID == n.id {
+			b.Proof, b.Policy, b.Views = v.Proof, v.Policy, nil
+			return b
+		}
+	}
+	t.Fatalf("这一组里没有 %s 的视图", n.id)
+	return b
 }
 
 // prove 签一份证明并经控制接口交给网关。
@@ -286,10 +305,19 @@ func peerIDs(l *endpoint.Loaded) []string {
 	return out
 }
 
-// expectWorld 核对一台设备重新验证出的中央状态：策略版本、对端（按地址排序）、策略里的规则全集。
+// expectWorld 核对一台设备重新验证出的中央状态：策略版本、对端（按地址排序）、它的策略视图里的规则。
+// want 是全量策略的规则；设备只收到其中来源或目的是它、或写了 * 的那些（ADR 0026），这里按同样的口径筛。
 // 对端只含与本机之间有规则的设备；World.Peers 与 Peers 必须是同一批设备。
 func expectWorld(t *testing.T, who string, l *endpoint.Loaded, version uint64, peers []string, want []rk) {
 	t.Helper()
+	self := l.World.Self.DeviceID
+	var mine []rk
+	for _, r := range want {
+		if r.src == self || r.dst == self || r.src == core.AnyDevice || r.dst == core.AnyDevice {
+			mine = append(mine, r)
+		}
+	}
+	want = mine
 	if l.PolicyVersion != version {
 		t.Errorf("%s: 策略版本 %d，预期 %d", who, l.PolicyVersion, version)
 	}
@@ -353,18 +381,17 @@ func TestPolicyPublishSyncFlow(t *testing.T) {
 	}
 	set1 := rules(allow(a, b, "tcp", 22), allow(a, b, "udp", 53))
 
-	// 网关给甲的数据：策略原文，以及只有乙的绑定。没有签名器的证明时，另外三项为空。
+	// 网关给甲的数据：甲自己的证明与策略视图（不是全量策略原文），以及只有乙的绑定。
 	respA := w.pull(a)
-	if !bytes.Equal(respA.Policy, raw1) || len(respA.Peers) != 1 || !bytes.Equal(respA.Peers[0], bindingOf(t, b)) {
+	if bytes.Equal(respA.Policy, raw1) || respA.Proof == nil || len(respA.Peers) != 1 || !bytes.Equal(respA.Peers[0], bindingOf(t, b)) {
 		t.Fatalf("网关给甲的数据不对: 对端 %d 个", len(respA.Peers))
 	}
-	if respA.Proof != nil || respA.Membership != nil || respA.Revocation != nil {
-		t.Error("没有签名器的证明，同步数据里却带了状态对象")
-	}
-	// 没有规则的丙：拿得到策略原文（它也要知道版本），但拿不到任何对端。
+	// 没有规则的丙：拿得到自己的视图（它也要知道版本），视图里没有甲→乙，也拿不到任何对端。
 	respC := w.pull(c)
-	if !bytes.Equal(respC.Policy, raw1) || respC.Peers == nil || len(respC.Peers) != 0 {
-		t.Errorf("网关给丙的数据不对: 对端 %d 个", len(respC.Peers))
+	var vc core.PolicyView
+	if err := core.Verify(respC.Policy, w.boot.Trust.NetworkID, w.boot.Trust.Resolver(), &vc); err != nil || vc.DeviceID != c.id || vc.Version != v1 || len(vc.Rules) != 0 ||
+		respC.Peers == nil || len(respC.Peers) != 0 {
+		t.Errorf("网关给丙的数据不对: 视图 %+v 对端 %d 个 %v", vc, len(respC.Peers), err)
 	}
 
 	la, lb, lc := w.sync(a), w.sync(b), w.sync(c)
@@ -383,9 +410,11 @@ func TestPolicyPublishSyncFlow(t *testing.T) {
 			t.Errorf("规则缺少编号或授权世代: %+v", r)
 		}
 	}
-	// 只发布了策略、签名器还没有出证明：对端可见（隧道与控制消息可以建立），业务一条都不放行。
+	// 发布之后签名器跑过一轮：三台设备的证明都可用。
 	for name, l := range map[string]*endpoint.Loaded{"甲": la, "乙": lb, "丙": lc} {
-		expectNoProof(t, name, l)
+		if l.ProofProblem != "" || l.World.ValidUntil.IsZero() {
+			t.Errorf("%s: 证明不可用: %q", name, l.ProofProblem)
+		}
 	}
 	if la.World.Self.DeviceID != a.id || la.World.NetworkID != w.boot.Trust.NetworkID {
 		t.Error("World 里的本机身份不对")
@@ -581,10 +610,11 @@ func TestUnauthorizedPublishRefused(t *testing.T) {
 		})
 	}
 
-	// 以上全部被拒之后，网关分发的仍是原来那一版，设备看到的规则没有变宽。
-	if resp := w.pull(a); !bytes.Equal(resp.Policy, base) {
-		t.Error("被拒绝的发布改动了网关的策略")
+	// 以上全部被拒之后，网关的仍是原来那一版，设备看到的规则没有变宽。
+	if v, err := w.syn.PublishedVersion(ctx); err != nil || v != baseVer {
+		t.Errorf("被拒绝的发布改动了网关的策略: 版本 %d %v", v, err)
 	}
+	_ = base
 	expectWorld(t, "乙", w.sync(b), baseVer, []string{a.id}, rules(allow(a, b, "tcp", 22)))
 	expectWorld(t, "甲", w.sync(a), baseVer, []string{b.id}, rules(allow(a, b, "tcp", 22)))
 
@@ -592,7 +622,7 @@ func TestUnauthorizedPublishRefused(t *testing.T) {
 	if err := w.gw.PublishPolicy(ctx, w.adm, validNext); err != nil {
 		t.Fatalf("真凭据发布有效策略: %v", err)
 	}
-	expectWorld(t, "甲（对照）", w.sync(a), baseVer+1, []string{b.id}, rules(allow(a, b, "tcp", 22), allow(b, a, "tcp", 22)))
+	// 设备拿到的版本跟着签名器的一组走（ADR 0026），这里不看；下面的回退被拒说明网关已收下这一版。
 	// 之后旧版本经真凭据也回不去。
 	if err := w.gw.PublishPolicy(ctx, w.adm, base); apiCode(err) != control.CodeStale {
 		t.Errorf("回退到旧版本: %v", err)
@@ -654,7 +684,7 @@ func TestSyncCredentialsOverHTTP(t *testing.T) {
 	if err := endpoint.Sync(ctx, a.dir, a.en, a.auth, w.gw, nil, w.now.Add(-time.Hour)); apiCode(err) != control.CodeDeviceAuth {
 		t.Errorf("时钟偏差过大的同步: %v", err)
 	}
-	after, err := endpoint.LoadWorld(a.dir, a.en, w.now)
+	after, err := endpoint.LoadWorld(a.dir, a.en, w.now.Add(-time.Hour)) // 与 before 同一时刻比较（证明有效期按时刻算）
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Errorf("失败的同步改动了本机状态: %v", err)
 	}
@@ -680,7 +710,8 @@ func (g tamperingGateway) SyncAck(ctx context.Context, auth, ack []byte) (*contr
 func TestDeviceRejectsTamperedSyncData(t *testing.T) {
 	w := newWorld(t)
 	a, b, c := w.enroll("甲"), w.enroll("乙"), w.enroll("丙")
-	raw1, _ := w.publish(admin.PolicyRule{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22})
+	w.publish(admin.PolicyRule{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22})
+	view1 := w.pull(a).Policy // 甲的第一版视图
 	w.sync(a)
 	_, v2 := w.publish(admin.PolicyRule{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22}, admin.PolicyRule{Src: "甲", Dst: "乙", Proto: "tcp", Port: 80})
 	want := w.sync(a) // 甲已接受第二版
@@ -689,8 +720,9 @@ func TestDeviceRejectsTamperedSyncData(t *testing.T) {
 	// 另一个网络的可信管理端签出的“策略”和“绑定”：签名本身有效，但不是本网络的信任根。
 	evil := newWorld(t)
 	ea, eb := evil.enroll("甲"), evil.enroll("乙")
-	evilPolicy, _ := evil.publish(admin.PolicyRule{Src: ea.id, Dst: eb.id, Proto: "tcp", Port: 22})
-	evilBinding := evil.pull(ea).Peers[0]
+	evil.publish(admin.PolicyRule{Src: ea.id, Dst: eb.id, Proto: "tcp", Port: 22})
+	evilResp := evil.pull(ea)
+	evilPolicy, evilBinding := evilResp.Policy, evilResp.Peers[0]
 	cBinding := bindingOf(t, c)
 
 	cases := []struct {
@@ -698,8 +730,8 @@ func TestDeviceRejectsTamperedSyncData(t *testing.T) {
 		mutate func(*control.SyncResponse)
 		want   error // nil 表示只要求报错
 	}{
-		{"换回旧版本策略", func(r *control.SyncResponse) { r.Policy = raw1 }, endpoint.ErrPolicyRollback},
-		{"声称没有策略", func(r *control.SyncResponse) { r.Policy = nil }, endpoint.ErrPolicyRollback},
+		{"换回旧版本策略", func(r *control.SyncResponse) { r.Policy = view1 }, endpoint.ErrPolicyRollback},
+		{"声称没有策略", func(r *control.SyncResponse) { r.Policy = nil }, endpoint.ErrNoState},
 		{"策略改一位", func(r *control.SyncResponse) { r.Policy[len(r.Policy)-1] ^= 0x01 }, nil},
 		{"换成别的网络签的策略", func(r *control.SyncResponse) { r.Policy = evilPolicy }, nil},
 	}
@@ -744,21 +776,28 @@ func bindingOf(t *testing.T, n *node) []byte {
 func TestStateProofFlow(t *testing.T) {
 	w := newWorld(t)
 	a, b, c := w.enroll("甲"), w.enroll("乙"), w.enroll("丙")
-	raw1, v1 := w.publish(admin.PolicyRule{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22}, admin.PolicyRule{Src: "丙", Dst: "甲", Proto: "tcp", Port: 443})
+	// 只签署并发布、签名器还没跑：端点拿不到任何策略（只收签名器为它签的视图，ADR 0026），业务一律拒绝。
+	raw1, v1, err := w.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{{Src: "甲", Dst: "乙", Proto: "tcp", Port: 22}, {Src: "丙", Dst: "甲", Proto: "tcp", Port: 443}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.gw.PublishPolicy(ctx, w.adm, raw1); err != nil {
+		t.Fatal(err)
+	}
 	set1 := rules(allow(a, b, "tcp", 22), allow(c, a, "tcp", 443))
-
-	// 签名器还没跑：策略与对端都有，业务一律拒绝。
 	l := w.sync(a)
-	expectWorld(t, "甲（无证明）", l, v1, []string{b.id, c.id}, set1)
 	expectNoProof(t, "甲（无证明）", l)
+	if l.PolicyVersion != 0 || l.World.Policy != nil || len(l.Peers) != 0 {
+		t.Errorf("签名器没跑就拿到了策略: 版本 %d 对端 %v", l.PolicyVersion, peerIDs(l))
+	}
 
-	// 签名器签发并上传。网关给设备的四份对象取自同一组。
+	// 签名器签发并上传。网关给设备的四份对象取自同一组：它自己的证明与视图，同一组的成员与撤销。
 	b1 := w.prove()
 	if !bytes.Equal(b1.Policy, raw1) {
 		t.Fatal("签名器证明的不是管理端当前的策略")
 	}
 	resp := w.pull(a)
-	if !bytes.Equal(resp.Proof, b1.Proof) || !bytes.Equal(resp.Policy, b1.Policy) || !bytes.Equal(resp.Membership, b1.Membership) || !bytes.Equal(resp.Revocation, b1.Revocation) {
+	if mine := forDev(t, b1, a); !bytes.Equal(resp.Proof, mine.Proof) || !bytes.Equal(resp.Policy, mine.Policy) || !bytes.Equal(resp.Membership, b1.Membership) || !bytes.Equal(resp.Revocation, b1.Revocation) {
 		t.Error("网关给设备的不是签名器交来的那一组对象")
 	}
 	if len(resp.Peers) != 2 {
@@ -851,7 +890,8 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 	evil := newWorld(t)
 	ea, eb := evil.enroll("甲"), evil.enroll("乙")
 	evil.publish(admin.PolicyRule{Src: ea.id, Dst: eb.id, Proto: "tcp", Port: 22})
-	e := evil.prove()
+	e := forDev(t, evil.prove(), ea)
+	a1, a2 := forDev(t, b1, a), forDev(t, b2, a) // 网关给甲的那一份
 
 	flip := func(raw []byte) []byte {
 		out := bytes.Clone(raw)
@@ -863,8 +903,11 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 		mutate func(*control.SyncResponse)
 		want   error // nil 表示只要求报错
 	}{
-		{"证明换成上一组的（绑定的是另一份策略）", func(r *control.SyncResponse) { r.Proof = b2.Proof }, freshness.ErrMismatch},
-		{"策略换成上一版、证明仍是新的", func(r *control.SyncResponse) { r.Policy = b2.Policy }, freshness.ErrMismatch},
+		{"证明换成上一组的（绑定的是另一份策略）", func(r *control.SyncResponse) { r.Proof = a2.Proof }, freshness.ErrMismatch},
+		{"策略换成上一版、证明仍是新的", func(r *control.SyncResponse) { r.Policy = a2.Policy }, freshness.ErrMismatch},
+		{"证明换成全网的", func(r *control.SyncResponse) { r.Proof = b3.Proof }, freshness.ErrWrongScope},
+		{"证明与视图换成乙的", func(r *control.SyncResponse) { m := forDev(t, b3, b); r.Proof, r.Policy = m.Proof, m.Policy }, nil},
+		{"视图换成全量策略", func(r *control.SyncResponse) { r.Policy = b3.Policy }, nil},
 		{"缺成员快照", func(r *control.SyncResponse) { r.Membership = nil }, freshness.ErrMismatch},
 		{"缺撤销状态", func(r *control.SyncResponse) { r.Revocation = nil }, freshness.ErrMismatch},
 		{"成员与撤销对调", func(r *control.SyncResponse) { r.Membership, r.Revocation = r.Revocation, r.Membership }, nil},
@@ -879,9 +922,9 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 		{"策略密钥签的对象冒充证明", func(r *control.SyncResponse) { r.Proof = r.Policy }, nil},
 		// 回退：旧的一组每份签名都有效、证明也没过期。第一组比现状更宽（乙→甲还开着）。
 		{"整组换回上一组（就是本机现有的那组之前的）", func(r *control.SyncResponse) {
-			r.Proof, r.Policy, r.Membership, r.Revocation = b1.Proof, b1.Policy, b1.Membership, b1.Revocation
+			r.Proof, r.Policy, r.Membership, r.Revocation = a1.Proof, a1.Policy, a1.Membership, a1.Revocation
 		}, endpoint.ErrPolicyRollback},
-		{"新策略配第一组的证明", func(r *control.SyncResponse) { r.Proof = b1.Proof }, freshness.ErrMismatch},
+		{"新策略配第一组的证明", func(r *control.SyncResponse) { r.Proof = a1.Proof }, freshness.ErrMismatch},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -909,7 +952,7 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 			t.Errorf("向网关上传%s的一组: %v", name, err)
 		}
 	}
-	if resp := w.pull(a); !bytes.Equal(resp.Proof, b3.Proof) || !bytes.Equal(resp.Policy, b3.Policy) {
+	if resp, a3 := w.pull(a), forDev(t, b3, a); !bytes.Equal(resp.Proof, a3.Proof) || !bytes.Equal(resp.Policy, a3.Policy) {
 		t.Error("被拒绝的上传改动了网关转发的对象")
 	}
 
@@ -924,7 +967,7 @@ func TestDeviceRejectsTamperedOrOldProof(t *testing.T) {
 			t.Fatalf("高水位文件: %v", err)
 		}
 		replay := tamperingGateway{w.gw, func(r *control.SyncResponse) {
-			r.Proof, r.Policy, r.Membership, r.Revocation = b1.Proof, b1.Policy, b1.Membership, b1.Revocation
+			r.Proof, r.Policy, r.Membership, r.Revocation = a1.Proof, a1.Policy, a1.Membership, a1.Revocation
 		}}
 		if err := endpoint.Sync(ctx, a.dir, a.en, a.auth, replay, nil, w.now); !errors.Is(err, freshness.ErrRollback) {
 			t.Errorf("得到 %v，预期 freshness.ErrRollback", err)
@@ -994,13 +1037,15 @@ func TestRevocationReachesDevices(t *testing.T) {
 		before := w.load(a)
 		cases := map[string]struct {
 			mutate func(*control.SyncResponse)
-			want   error // nil：同步本身可以成功
+			want   error // nil 表示只要求报错
 		}{
 			"整组换回撤销前的": {func(r *control.SyncResponse) {
-				r.Proof, r.Policy, r.Membership, r.Revocation = b1.Proof, b1.Policy, b1.Membership, b1.Revocation
+				a1 := forDev(t, b1, a)
+				r.Proof, r.Policy, r.Membership, r.Revocation = a1.Proof, a1.Policy, a1.Membership, a1.Revocation
 				r.Peers = append(r.Peers, bindingOf(t, c))
 			}, endpoint.ErrPolicyRollback},
-			"声称没有策略": {func(r *control.SyncResponse) { *r = control.SyncResponse{Peers: [][]byte{}} }, endpoint.ErrPolicyRollback},
+			"声称没有策略": {func(r *control.SyncResponse) { *r = control.SyncResponse{Peers: [][]byte{}} }, endpoint.ErrNoState},
+			// 没有证明的视图不用（ADR 0026）：整个同步被拒，塞回的绑定也不落盘。
 			"证明被扣下、对端里塞回丙的绑定": {func(r *control.SyncResponse) {
 				r.Proof, r.Membership, r.Revocation = nil, nil, nil
 				r.Peers = append(r.Peers, bindingOf(t, c))
@@ -1008,7 +1053,7 @@ func TestRevocationReachesDevices(t *testing.T) {
 		}
 		for name, tc := range cases {
 			err := endpoint.Sync(ctx, a.dir, a.en, a.auth, tamperingGateway{w.gw, tc.mutate}, nil, w.now)
-			if !errors.Is(err, tc.want) {
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
 				t.Errorf("%s: 得到 %v，预期 %v", name, err, tc.want)
 			}
 			l := w.load(a)

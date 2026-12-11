@@ -20,6 +20,7 @@ type MsgType string
 const (
 	MsgDeviceBinding     MsgType = "qiao.device-binding.v1"
 	MsgPolicySnapshot    MsgType = "qiao.policy-snapshot.v1"
+	MsgPolicyView        MsgType = "qiao.policy-view.v1"
 	MsgMembership        MsgType = "qiao.membership-snapshot.v1"
 	MsgRevocationState   MsgType = "qiao.revocation-state.v1"
 	MsgFreshnessProof    MsgType = "qiao.freshness-proof.v1"
@@ -38,6 +39,7 @@ const (
 var msgPurpose = map[MsgType]Purpose{
 	MsgDeviceBinding:     PurposeIdentityIssue,
 	MsgPolicySnapshot:    PurposePolicy,
+	MsgPolicyView:        PurposePolicy,
 	MsgMembership:        PurposePolicy,
 	MsgRevocationState:   PurposePolicy,
 	MsgFreshnessProof:    PurposeFreshness,

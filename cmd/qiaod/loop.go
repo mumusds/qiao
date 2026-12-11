@@ -554,6 +554,10 @@ func (d *daemon) startSync(ctx context.Context) {
 	}()
 }
 
+// syncNoState：网关答了，但没有给本机的证明与策略视图（签名器缺本机的视图，ADR 0026）。控制通路是通的，
+// 不算控制面离线；原因在 LastSyncError 里，证明换不新时签名器健康照常显示。
+const syncNoState = "no_state"
+
 func (d *daemon) onSynced(ctx context.Context, err error) {
 	d.syncBusy = false
 	if err != nil {
@@ -569,6 +573,8 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 			d.syncWhy = ipc.StorageGateway
 		case store.IsStorage(err):
 			d.syncWhy = ipc.StorageLocal
+		case errors.Is(err, endpoint.ErrNoState):
+			d.syncWhy = syncNoState
 		default:
 			d.syncWhy = ""
 		}

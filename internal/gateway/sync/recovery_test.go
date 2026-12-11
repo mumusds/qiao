@@ -43,7 +43,7 @@ func TestPushStateRejectsFork(t *testing.T) {
 	if _, err := w.syn.PushState(ctx, forged); !errors.Is(err, gwsync.ErrFork) {
 		t.Fatalf("同一序号不同内容: 得到 %v，预期 ErrFork", err)
 	}
-	if resp := w.sync(a); !sameBundle(resp, b1) || !w.syn.Allowed(a.ip, b.ip) {
+	if resp := w.sync(a); !sameBundle(resp, b1, a) || !w.syn.Allowed(a.ip, b.ip) {
 		t.Fatal("被拒的一组改动了网关状态")
 	}
 	// 正常的下一组照收。

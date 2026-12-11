@@ -192,10 +192,10 @@ func (w *world) sync(d *device) *control.SyncResponse {
 	return resp
 }
 
-// currentPolicy 经一次同步读出网关当前分发的策略原文。
-func (w *world) currentPolicy(d *device) []byte {
+// currentPolicy 读出网关当前的全量策略原文（发现过滤与网站用）。端点不再收到它（ADR 0026）。
+func (w *world) currentPolicy() []byte {
 	w.t.Helper()
-	return w.sync(d).Policy
+	return w.syn.PublishedRaw(ctx)
 }
 
 func flip(raw []byte, fromEnd int) []byte {
@@ -223,11 +223,11 @@ func hasPeers(resp *control.SyncResponse, want ...*device) bool {
 func TestPublishAcceptsPolicyKeySignature(t *testing.T) {
 	w := newWorld(t)
 	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
-	if got := w.currentPolicy(a); got != nil {
+	if got := w.currentPolicy(); got != nil {
 		t.Fatal("发布前网关就有策略")
 	}
 	raw := w.publish(1, rule(a, b, "tcp", 22))
-	if got := w.currentPolicy(a); !bytes.Equal(got, raw) {
+	if got := w.currentPolicy(); !bytes.Equal(got, raw) {
 		t.Error("网关分发的不是发布的原文")
 	}
 	// 重启（重新打开同一个库）后仍在。
@@ -235,9 +235,12 @@ func TestPublishAcceptsPolicyKeySignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, _, err := again.Sync(ctx, w.auth(a, nil))
-	if err != nil || !bytes.Equal(resp.Policy, raw) || !again.Allowed(a.ip, b.ip) {
-		t.Errorf("重新打开后策略丢失: %v", err)
+	if !bytes.Equal(again.PublishedRaw(ctx), raw) || !again.Allowed(a.ip, b.ip) {
+		t.Error("重新打开后策略丢失")
+	}
+	// 没有签名器的证明与视图时，端点收不到任何策略：不再下发没有证明的全量策略（ADR 0026）。
+	if resp := w.sync(a); resp.Policy != nil || resp.Proof != nil {
+		t.Error("没有证明时网关把策略发给了端点")
 	}
 }
 
@@ -287,7 +290,7 @@ func TestPublishRejectsInvalidPolicy(t *testing.T) {
 			if err := w.syn.Publish(ctx, tc.raw); !errors.Is(err, tc.want) {
 				t.Errorf("得到 %v，预期 %v", err, tc.want)
 			}
-			if got := w.currentPolicy(a); !bytes.Equal(got, good) {
+			if got := w.currentPolicy(); !bytes.Equal(got, good) {
 				t.Error("被拒绝的发布改动了网关保存的策略")
 			}
 			if !w.syn.Allowed(a.ip, b.ip) {
@@ -307,12 +310,12 @@ func TestPublishIdempotentAndMonotonic(t *testing.T) {
 			t.Fatalf("重复发布同一原文: %v", err)
 		}
 	}
-	if got := w.currentPolicy(a); !bytes.Equal(got, v1) {
+	if got := w.currentPolicy(); !bytes.Equal(got, v1) {
 		t.Error("重复发布后内容变了")
 	}
 	// 版本可以跳号，但只能向上。
 	v3 := w.publish(3, rule(a, c, "tcp", 22))
-	if got := w.currentPolicy(a); !bytes.Equal(got, v3) {
+	if got := w.currentPolicy(); !bytes.Equal(got, v3) {
 		t.Error("更高版本没有取代旧版本")
 	}
 	if w.syn.Allowed(a.ip, b.ip) || !w.syn.Allowed(a.ip, c.ip) {
@@ -324,7 +327,7 @@ func TestPublishIdempotentAndMonotonic(t *testing.T) {
 			t.Errorf("%s: 得到 %v，预期 ErrStale", name, err)
 		}
 	}
-	if got := w.currentPolicy(a); !bytes.Equal(got, v3) {
+	if got := w.currentPolicy(); !bytes.Equal(got, v3) {
 		t.Error("回退被拒绝后网关的策略变了")
 	}
 }
@@ -357,9 +360,10 @@ func TestSyncReturnsOnlyRelatedPeers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := w.sync(tc.who)
-			if !bytes.Equal(resp.Policy, raw) {
-				t.Error("没有拿到当前策略原文")
+			if resp.Policy != nil {
+				t.Error("没有证明时拿到了策略（端点只收自己的视图，ADR 0026）")
 			}
+			_ = raw
 			if resp.Peers == nil {
 				t.Error("Peers 为 nil：序列化后是 null 而不是空数组")
 			}
@@ -655,25 +659,17 @@ func TestConcurrentPublishSyncAllowed(t *testing.T) {
 					errs <- fmt.Errorf("并发同步: %w", err)
 					return
 				}
-				// 每次拿到的都是某一个完整版本：策略与对端来自同一份视图。
-				if resp.Policy == nil {
-					if len(resp.Peers) != 0 {
-						errs <- errors.New("没有策略却给出了对端")
-					}
-					continue
+				// 每次拿到的对端都来自某一个完整版本：要么只有乙，要么只有丙，不会两个都有。
+				// 发布的策略不经证明，端点收不到它（ADR 0026），所以这里只看对端。
+				if resp.Policy != nil {
+					errs <- errors.New("没有证明时给出了策略")
+					return
+				}
+				if len(resp.Peers) == 0 {
+					continue // 还没有发布
 				}
 				if len(resp.Peers) != 1 || (!bytes.Equal(resp.Peers[0], b.raw) && !bytes.Equal(resp.Peers[0], c.raw)) {
 					errs <- fmt.Errorf("并发同步拿到 %d 个对端", len(resp.Peers))
-					return
-				}
-				wantPeer := b.raw
-				for i, p := range policies {
-					if bytes.Equal(p, resp.Policy) && i%2 == 1 {
-						wantPeer = c.raw
-					}
-				}
-				if !bytes.Equal(resp.Peers[0], wantPeer) {
-					errs <- errors.New("策略版本与对端不属于同一份视图")
 					return
 				}
 			}

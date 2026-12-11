@@ -70,11 +70,12 @@ JSON
 }
 policy with9002
 sleep 4
-[ "$(ctl a rules --json | jget proof_valid_until)" = 0 ] && ok "签名器未运行：设备拿到了策略但没有状态证明，业务全部暂停" || bad "没有签名器却有证明"
-r="$(rc ctl a request --to "${DEV[b]}" --port 9000 --draft --json)"; DRAFT0="$(jget request_id <"$W/last.out" 2>/dev/null || true)"
+# 网关只把签名器核对过、带本机证明的视图发给设备（ADR 0026）：签名器从未运行时，设备既没有策略也没有证明
+[ "$(ctl a rules --json | jget proof_valid_until)" = 0 ] && [ "$(ctl a rules --json | jget policy_version)" = 0 ] && ok "签名器未运行：设备没有策略也没有状态证明，业务全部暂停" || bad "没有签名器却有策略或证明"
 start_signer
 for _ in $(seq 100); do [ "$(ctl a rules --json | jget proof_valid_until)" != 0 ] && [ "$(ctl b rules --json | jget proof_valid_until)" != 0 ] && [ "$(ctl c rules --json | jget proof_valid_until)" != 0 ] && break; sleep 0.2; done
-[ "$(ctl a rules --json | jget proof_valid_until)" != 0 ] && ok "签名器启动后设备取得状态证明" || bad "设备没有取得状态证明"
+[ "$(ctl a rules --json | jget proof_valid_until)" != 0 ] && ok "签名器启动后设备取得策略与状态证明" || bad "设备没有取得状态证明"
+r="$(rc ctl a request --to "${DEV[b]}" --port 9000 --draft --json)"; DRAFT0="$(jget request_id <"$W/last.out" 2>/dev/null || true)"
 wait_path a "${VIP[b]}" direct 20 >/dev/null || true
 
 say "== 1 申请 → 批准 → 生效回执 → 已允许（T05）"

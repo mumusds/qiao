@@ -1,7 +1,7 @@
 # qiao 控制接口 v1。
 # 规格第 9 节：每个接口标明认证方式、允许角色、幂等性、限制、错误码及审计事件。
 # 传输：TLS 1.3，客户端校验网关公钥等于引导文件登记的指纹；不走代理，不跟随重定向。
-# 请求体上限 128 KiB。秘密（邀请码、凭据）只在请求体内，不进 URL。
+# 请求体上限 128 KiB（/v1/state 例外，见该接口）。秘密（邀请码、凭据）只在请求体内，不进 URL。
 # 审计事件在 M1-E 接入，现阶段各接口只写服务日志（不含秘密）。
 # 恢复模式（ADR 0020）：网关从备份恢复后，直到状态签名器推来恢复之后签发的状态，入网（/v1/enroll）与
 # 写入类管理接口（签发、续证、改名、补交、发布）一律 409 recovering；网关恢复时刻之前签发的设备与管理调用凭据一律 401。
@@ -168,7 +168,8 @@ paths:
       summary: 设备拉取策略、状态证明与相关对端，并可顺带交上策略应用确认
       description: >
         认证：device-request（动作 sync，设备授权密钥签署，一次性，时间容许 ±2 分钟）。角色：已入网设备。
-        返回当前策略快照原文，以及与请求者有规则的对端的设备绑定原文；与请求者没有规则的成员不出现。
+        返回状态签名器为请求者签的那一份证明与策略视图（ADR 0026：只含来源或目的是本机或 * 的规则，不是全网策略），
+        以及与请求者有规则的对端的设备绑定原文；与请求者没有规则的成员不出现。网关没有这台设备的视图时不给策略与证明。
         设备须自行验证每个对象的签名，不以本接口的转述为依据。不返回任何真实网络地址。
         已被撤销的设备仍可调用本接口，但只得到状态签名器的那组对象（据此得知自己已被撤销），
         没有对端、目录、名称与在线提示；它调用其余设备接口一律 401。
@@ -203,7 +204,10 @@ paths:
       description: >
         认证：无调用凭据——四份对象各自带签名（证明：freshness 密钥；策略、成员、撤销：policy 密钥），
         网关逐份验签并核对证明里的版本与摘要和内容一致，只接受全网证明（适用范围 "*"），提交序号不得回退。
-        网关原样保存并经 /v1/sync 转发；它不能生成、延长或改写其中任何一份（POL-05、POL-07）。
+        views 是按设备的证明与策略视图（ADR 0026）：每份视图用 policy 密钥验签，并按全量策略重算、逐字节相同；
+        每份证明的适用范围是该设备、序号与全网证明相同、引用的正是这份视图。任何一份不对整包拒收（400）。
+        网关原样保存并经 /v1/sync 只把设备自己的那一份转发给它；它不能生成、延长或改写其中任何一份（POL-05、POL-07）。
+        请求体上限 4 MiB（control.MaxStateBody；1,000 台设备实测约 1 MB），视图最多 10,000 份。
         策略随之成为网关用于发现过滤的当前策略。
         网关已存的一组就是它的高水位（ADR 0020）：序号更低返回 rollback，同一序号内容不同返回 fork；重放旧状态包没有效果。
         幂等：同一组重复提交成功。证明签发于网关恢复时刻之后时解除恢复模式；撤销名单上的登记标为已撤销。
@@ -421,12 +425,12 @@ components:
     SyncResponse:
       type: object
       description: >
-        有签名器的证明时，policy、proof、membership、revocation 取自同一组（互相匹配）；没有证明时后三项为空，
-        设备此时不放行任何业务流量。
+        policy、proof、membership、revocation 取自签名器的同一组（互相匹配）。policy 与 proof 是本设备的那一份（ADR 0026）；
+        网关没有本设备的视图时四项都为空，设备沿用已接受的状态，到期后不放行任何业务流量。
       properties:
-        policy: {type: string, format: byte, description: 签名的策略快照原文；尚无策略时为空}
+        policy: {type: string, format: byte, description: 签名的 qiao.policy-view.v1（本设备的策略视图）；没有时为空}
         peers: {type: array, items: {type: string, format: byte}, description: 签名的设备绑定原文}
-        proof: {type: string, format: byte, description: 签名的 qiao.freshness-proof.v1}
+        proof: {type: string, format: byte, description: 签名的 qiao.freshness-proof.v1，适用范围是本设备，引用 policy 里的视图}
         membership: {type: string, format: byte, description: 签名的成员快照}
         revocation: {type: string, format: byte, description: 签名的撤销状态}
         directory:
@@ -504,6 +508,16 @@ components:
         policy: {type: string, format: byte}
         membership: {type: string, format: byte}
         revocation: {type: string, format: byte}
+        views:
+          type: array
+          description: 按设备的证明与策略视图（ADR 0026），每台在用或已撤销的设备一份；最多 10,000 份，设备编号不得重复
+          items:
+            type: object
+            required: [device_id, proof, policy]
+            properties:
+              device_id: {type: string}
+              proof: {type: string, format: byte, description: 适用范围为该设备的证明}
+              policy: {type: string, format: byte, description: 该设备的 qiao.policy-view.v1}
         audit_heads: {type: boolean, description: 签名器要写独立检查点时置位（AUD-03、ADR 0020）}
     StateResult:
       type: object

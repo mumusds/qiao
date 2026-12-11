@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +45,11 @@ func (w *world) issue(sg *admin.Signer) control.StateBundle {
 	if err != nil {
 		w.t.Fatalf("签发证明: %v", err)
 	}
-	return control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation}
+	out := control.StateBundle{Proof: b.Proof, Policy: b.Policy, Membership: b.Membership, Revocation: b.Revocation}
+	for _, v := range b.Views {
+		out.Views = append(out.Views, control.StateView{DeviceID: v.DeviceID, Proof: v.Proof, Policy: v.Policy})
+	}
+	return out
 }
 
 // adminPolicy 让可信管理端签一版规则（不经 Publish：由 PushState 带给网关）。
@@ -87,8 +93,14 @@ func (w *world) reproof(b control.StateBundle, k *keystore.Key, mutate func(*cor
 	return b
 }
 
-func sameBundle(resp *control.SyncResponse, b control.StateBundle) bool {
-	return bytes.Equal(resp.Proof, b.Proof) && bytes.Equal(resp.Policy, b.Policy) && bytes.Equal(resp.Membership, b.Membership) && bytes.Equal(resp.Revocation, b.Revocation)
+// sameBundle：同步给设备 d 的是这一组里它自己的证明与策略视图，以及同一组的成员与撤销（ADR 0026）。
+func sameBundle(resp *control.SyncResponse, b control.StateBundle, d *device) bool {
+	for _, v := range b.Views {
+		if v.DeviceID == d.id {
+			return bytes.Equal(resp.Proof, v.Proof) && bytes.Equal(resp.Policy, v.Policy) && bytes.Equal(resp.Membership, b.Membership) && bytes.Equal(resp.Revocation, b.Revocation)
+		}
+	}
+	return false
 }
 
 func (w *world) statusOf(d *device) gwsync.DeviceStatus {
@@ -135,7 +147,7 @@ func TestPushStateValidBundleIsDistributed(t *testing.T) {
 	}
 	// 四份对象取自同一组，原样转交。
 	ra, rc := w.sync(a), w.sync(c)
-	if !sameBundle(ra, bundle) || !sameBundle(rc, bundle) {
+	if !sameBundle(ra, bundle, a) || !sameBundle(rc, bundle, c) {
 		t.Error("同步给出的不是签名器交来的那一组对象")
 	}
 	// 证明带来的策略成为网关用于发现过滤的当前策略。
@@ -154,7 +166,7 @@ func TestPushStateValidBundleIsDistributed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp, _, err := again.Sync(ctx, w.auth(a, nil)); err != nil || !sameBundle(resp, bundle) {
+	if resp, _, err := again.Sync(ctx, w.auth(a, nil)); err != nil || !sameBundle(resp, bundle, a) {
 		t.Errorf("重新打开后这组对象丢失: %v", err)
 	}
 }
@@ -232,7 +244,7 @@ func TestPushStateRejectsInvalidBundle(t *testing.T) {
 			if errors.Is(err, gwsync.ErrStale) {
 				t.Errorf("验证不过的对象被报成了“旧”: %v", err)
 			}
-			if resp := w.sync(a); !sameBundle(resp, good) {
+			if resp := w.sync(a); !sameBundle(resp, good, a) {
 				t.Error("被拒绝的上传改动了网关转发的对象")
 			}
 			if w.syn.Allowed(b.ip, a.ip) != w.syn.Allowed(a.ip, b.ip) || !w.syn.Allowed(a.ip, b.ip) {
@@ -244,7 +256,7 @@ func TestPushStateRejectsInvalidBundle(t *testing.T) {
 	if _, err := w.syn.PushState(ctx, next); err != nil {
 		t.Fatalf("对照组: %v", err)
 	}
-	if resp := w.sync(a); !sameBundle(resp, next) {
+	if resp := w.sync(a); !sameBundle(resp, next, a) {
 		t.Error("对照组没有生效")
 	}
 }
@@ -277,7 +289,7 @@ func TestPushStateSequenceDoesNotGoBack(t *testing.T) {
 	if _, err := w.syn.PushState(ctx, b1); !errors.Is(err, gwsync.ErrStale) {
 		t.Errorf("序号回退: 得到 %v，预期 ErrStale", err)
 	}
-	if resp := w.sync(a); !sameBundle(resp, b2) || len(resp.Peers) != 0 || w.syn.Allowed(a.ip, b.ip) {
+	if resp := w.sync(a); !sameBundle(resp, b2, a) || len(resp.Peers) != 0 || w.syn.Allowed(a.ip, b.ip) {
 		t.Error("序号回退的上传改动了网关状态")
 	}
 	// 续签（同序号、更新的签发时间）接受；之后同序号更早的那份成为旧的。
@@ -287,7 +299,7 @@ func TestPushStateSequenceDoesNotGoBack(t *testing.T) {
 	if _, err := w.syn.PushState(ctx, b2); !errors.Is(err, gwsync.ErrStale) {
 		t.Errorf("同序号更早的证明: 得到 %v，预期 ErrStale", err)
 	}
-	if resp := w.sync(a); !sameBundle(resp, b2renew) {
+	if resp := w.sync(a); !sameBundle(resp, b2renew, a) {
 		t.Error("网关转发的不是最新的续签")
 	}
 	// 重新打开服务后水位仍在。
@@ -437,67 +449,115 @@ func TestStatusTriState(t *testing.T) {
 		}
 	}
 
-	// 发布了但谁也没同步：已发布前进，已送达不动。
-	w.publish(3, rule(a, b, "tcp", 22))
+	// 签名器交来一组但谁也没同步：已发布前进，已送达不动。
+	sg := w.signer()
+	v1 := w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+		t.Fatal(err)
+	}
 	for _, d := range []*device{a, b} {
-		if s := w.statusOf(d); s.Published != 3 || s.Delivered != 0 || s.AckVersion != 0 {
+		if s := w.statusOf(d); s.Published != v1 || s.Delivered != 0 || s.AckVersion != 0 {
 			t.Errorf("发布后同步前: %+v", s)
 		}
 	}
-	// 甲同步：只有甲的已送达前进；送达不等于生效。
+	// 甲同步：只有甲的已送达前进（取它的视图的版本）；送达不等于生效。
 	w.sync(a)
-	if s := w.statusOf(a); s.Published != 3 || s.Delivered != 3 || s.DeliveredAt != w.now.Unix() || s.AckVersion != 0 || s.AckApplied {
+	if s := w.statusOf(a); s.Published != v1 || s.Delivered != v1 || s.DeliveredAt != w.now.Unix() || s.AckVersion != 0 || s.AckApplied {
 		t.Errorf("甲同步后: %+v", s)
 	}
 	if s := w.statusOf(b); s.Delivered != 0 {
 		t.Errorf("乙没有同步，已送达却是 %d", s.Delivered)
 	}
 	// 甲确认已生效。
-	if err := w.syn.RecordAck(ctx, a.id, w.ack(a, func(p *core.PolicyAck) { p.PolicyVersion = 3 })); err != nil {
+	if err := w.syn.RecordAck(ctx, a.id, w.ack(a, func(p *core.PolicyAck) { p.PolicyVersion = v1 })); err != nil {
 		t.Fatal(err)
 	}
-	if s := w.statusOf(a); s.Published != 3 || s.Delivered != 3 || s.AckVersion != 3 || !s.AckApplied {
+	if s := w.statusOf(a); s.Published != v1 || s.Delivered != v1 || s.AckVersion != v1 || !s.AckApplied {
 		t.Errorf("甲确认后: %+v", s)
 	}
 	// 乙没同步过就先交了确认（确认与同步是两件事）：确认记下，已送达仍是 0。
-	if err := w.syn.RecordAck(ctx, b.id, w.ack(b, func(p *core.PolicyAck) { p.PolicyVersion = 3; p.Applied = false; p.Reason = "闸门未就绪" })); err != nil {
+	if err := w.syn.RecordAck(ctx, b.id, w.ack(b, func(p *core.PolicyAck) { p.PolicyVersion = v1; p.Applied = false; p.Reason = "闸门未就绪" })); err != nil {
 		t.Fatal(err)
 	}
-	if s := w.statusOf(b); s.Delivered != 0 || s.AckVersion != 3 || s.AckApplied || s.AckReason != "闸门未就绪" {
+	if s := w.statusOf(b); s.Delivered != 0 || s.AckVersion != v1 || s.AckApplied || s.AckReason != "闸门未就绪" {
 		t.Errorf("乙只交确认: %+v", s)
 	}
 
 	// 新版本发布：已发布前进，甲的已送达与确认停在旧版本，直到它再次同步、再次确认。
 	w.now = w.now.Add(time.Minute)
-	w.publish(4)
-	if s := w.statusOf(a); s.Published != 4 || s.Delivered != 3 || s.AckVersion != 3 || !s.AckApplied {
+	v2 := w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22}, admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "udp", Port: 53})
+	if _, err := w.syn.PushState(ctx, w.issue(sg)); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.statusOf(a); s.Published != v2 || s.Delivered != v1 || s.AckVersion != v1 || !s.AckApplied {
 		t.Errorf("新版本发布后: %+v", s)
 	}
 	w.sync(a)
-	if s := w.statusOf(a); s.Delivered != 4 || s.DeliveredAt != w.now.Unix() || s.AckVersion != 3 || !s.AckApplied {
+	if s := w.statusOf(a); s.Delivered != v2 || s.DeliveredAt != w.now.Unix() || s.AckVersion != v1 || !s.AckApplied {
 		t.Errorf("再次同步后确认被动了或已送达没前进: %+v", s)
 	}
 	// 乙同步：已送达前进，之前的“未应用”确认原样保留。
 	w.sync(b)
-	if s := w.statusOf(b); s.Delivered != 4 || s.AckVersion != 3 || s.AckApplied || s.AckReason != "闸门未就绪" {
+	if s := w.statusOf(b); s.Delivered != v2 || s.AckVersion != v1 || s.AckApplied || s.AckReason != "闸门未就绪" {
 		t.Errorf("乙同步后: %+v", s)
 	}
 
-	// 有签名器的证明时，已送达取证明那一组里的策略版本。
-	// 管理端自己的版本号从登记簿算起；让它高过上面手签的版本 4，证明带来的策略才会成为网关的当前策略。
-	var ver uint64
-	for port := 53; ver <= 4; port++ {
-		ver = w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "udp", Port: core.RulePort(port)})
-	}
-	if _, err := w.syn.PushState(ctx, w.issue(w.signer())); err != nil {
+	// 网关没有乙的视图（签名器这一轮没给它签）：乙什么状态对象都拿不到，已送达保持上次的，只记同步时刻。
+	w.now = w.now.Add(time.Minute)
+	nb := w.issue(sg)
+	nb.Views = slices.DeleteFunc(nb.Views, func(v control.StateView) bool { return v.DeviceID == b.id })
+	if _, err := w.syn.PushState(ctx, nb); err != nil {
 		t.Fatal(err)
 	}
-	w.sync(a)
-	if s := w.statusOf(a); s.Published != ver || s.Delivered != ver {
-		t.Errorf("证明带来的版本 %d: %+v", ver, s)
+	if resp := w.sync(b); resp.Proof != nil || resp.Policy != nil || resp.Membership != nil || resp.Revocation != nil {
+		t.Error("网关没有乙的视图，却给了状态对象")
 	}
-	if s := w.statusOf(b); s.Published != ver || s.Delivered != 4 {
-		t.Errorf("乙未再同步: %+v", s)
+	if s := w.statusOf(b); s.Delivered != v2 || s.DeliveredAt != w.now.Unix() {
+		t.Errorf("没有视图时的同步: %+v", s)
+	}
+	if resp := w.sync(a); !sameBundle(resp, nb, a) {
+		t.Error("其余设备照常拿到自己的一份")
+	}
+}
+
+// 状态推送不需要调用凭据（对象自带签名），所以视图份数与请求体都有上限：超过 MaxStateViews 份整包拒收，
+// 超过 MaxStateBody 的请求体不解析。上限远高于规模目标（50 个端点约 52 KB）。
+func TestPushStateLimits(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
+	w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
+	good := w.issue(w.signer())
+	many := good
+	many.Views = make([]control.StateView, control.MaxStateViews+1)
+	for i := range many.Views {
+		many.Views[i] = good.Views[0]
+		many.Views[i].DeviceID = fmt.Sprintf("d-%05d", i)
+	}
+	if _, err := w.syn.PushState(ctx, many); !errors.Is(err, gwsync.ErrBadPolicy) {
+		t.Errorf("%d 份视图：得到 %v，预期 ErrBadPolicy", len(many.Views), err)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mux := w.enr.Mux(log)
+	w.syn.Register(mux, log, w.enr.CheckAdmin)
+	post := func(body []byte) int {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, control.PathState, bytes.NewReader(body)))
+		return rec.Code
+	}
+	raw, err := json.Marshal(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 同一组有效对象，前面垫空白让请求体超过上限：不解析，拒收
+	if code := post(append(bytes.Repeat([]byte(" "), control.MaxStateBody), raw...)); code != http.StatusBadRequest {
+		t.Errorf("超过上限的请求体：%d，应为 400", code)
+	}
+	if resp := w.sync(a); resp.Policy != nil {
+		t.Error("被拒的推送生效了")
+	}
+	if code := post(raw); code != http.StatusOK {
+		t.Errorf("对照：原样的一组：%d", code)
 	}
 }
 
@@ -536,7 +596,7 @@ func TestHTTPStateAndSyncAck(t *testing.T) {
 	if code, _, body := do(http.MethodPost, control.PathState, enc(b2)); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"audit_heads":null}` {
 		t.Fatalf("上传有效的一组: %d %s", code, body)
 	}
-	if resp := w.sync(a); !sameBundle(resp, b2) {
+	if resp := w.sync(a); !sameBundle(resp, b2, a) {
 		t.Fatal("经 HTTP 上传的对象没有被转发")
 	}
 	if code, ae, _ := do(http.MethodPost, control.PathState, enc(b1)); code != http.StatusConflict || ae.Code != control.CodeRollback {
@@ -559,7 +619,7 @@ func TestHTTPStateAndSyncAck(t *testing.T) {
 	if code, _, _ := do(http.MethodGet, control.PathState, nil); code == http.StatusOK {
 		t.Error("GET /v1/state 被当成上传处理")
 	}
-	if resp := w.sync(a); !sameBundle(resp, b2) {
+	if resp := w.sync(a); !sameBundle(resp, b2, a) {
 		t.Error("被拒绝的上传改动了网关转发的对象")
 	}
 
@@ -567,7 +627,7 @@ func TestHTTPStateAndSyncAck(t *testing.T) {
 	ack := w.ack(a, func(p *core.PolicyAck) { p.PolicyVersion = ver2 })
 	code, _, body := do(http.MethodPost, control.PathSync, enc(control.SyncRequest{Auth: w.auth(a, nil), Ack: ack}))
 	var resp control.SyncResponse
-	if code != http.StatusOK || json.Unmarshal(body, &resp) != nil || !sameBundle(&resp, b2) {
+	if code != http.StatusOK || json.Unmarshal(body, &resp) != nil || !sameBundle(&resp, b2, a) {
 		t.Fatalf("带确认的同步: %d", code)
 	}
 	if s := w.statusOf(a); s.Delivered != ver2 || s.AckVersion != ver2 || !s.AckApplied {
@@ -575,7 +635,7 @@ func TestHTTPStateAndSyncAck(t *testing.T) {
 	}
 	// 确认无效（乙拿甲的确认来交）：同步本身照常成功，确认被忽略。
 	code, _, body = do(http.MethodPost, control.PathSync, enc(control.SyncRequest{Auth: w.auth(b, nil), Ack: ack}))
-	if code != http.StatusOK || json.Unmarshal(body, &resp) != nil || !sameBundle(&resp, b2) {
+	if code != http.StatusOK || json.Unmarshal(body, &resp) != nil || !sameBundle(&resp, b2, b) {
 		t.Errorf("确认无效时同步应照常成功: %d", code)
 	}
 	if s := w.statusOf(b); s.Delivered != ver2 || s.AckVersion != 0 || s.AckApplied {
@@ -794,5 +854,124 @@ func TestHTTPStorageUnavailable(t *testing.T) {
 	}
 	if f, err := w.syn.Freshness(ctx); err != nil || f.IssuedAt != w.now.Unix() || f.ExpiresAt <= f.IssuedAt {
 		t.Errorf("Freshness：%+v %v", f, err)
+	}
+}
+
+// 按端点的策略视图（POL-07、ADR 0026）：每台设备只拿到自己的证明与视图，与 A→B 无关的丙的视图里没有这条规则；
+// 一组里任何一份视图或它的证明不对，整包拒收，网关转发的仍是上一组。
+func TestPushStateViews(t *testing.T) {
+	w := newWorld(t)
+	a, b, c := w.enrollDevice("甲"), w.enrollDevice("乙"), w.enrollDevice("丙")
+	w.adminPolicy(admin.PolicyRule{Src: a.id, Dst: b.id, Proto: "tcp", Port: 22})
+	sg := w.signer()
+	good := w.issue(sg)
+	if len(good.Views) != 3 {
+		t.Fatalf("签名器给了 %d 份视图", len(good.Views))
+	}
+	if _, err := w.syn.PushState(ctx, good); err != nil {
+		t.Fatal(err)
+	}
+	var full core.PolicySnapshot
+	if err := core.Verify(good.Policy, w.trust.NetworkID, w.trust.Resolver(), &full); err != nil {
+		t.Fatal(err)
+	}
+	var ab string
+	for _, r := range full.Rules {
+		if r.SrcDeviceID == a.id && r.DstDeviceID == b.id {
+			ab = r.RuleID
+		}
+	}
+	if ab == "" {
+		t.Fatal("全量策略里没有甲→乙")
+	}
+	for _, d := range []*device{a, b, c} {
+		resp := w.sync(d)
+		if !sameBundle(resp, good, d) {
+			t.Errorf("%s 拿到的不是自己的那一份", d.id)
+		}
+		if bytes.Equal(resp.Policy, good.Policy) {
+			t.Errorf("%s 拿到了全量策略", d.id)
+		}
+		// 规则编号在 CBOR 里是明文：丙的视图里按字节也找不到甲→乙。
+		if has := bytes.Contains(resp.Policy, []byte(ab)); has != (d != c) {
+			t.Errorf("%s 的视图里有没有甲→乙: %v", d.id, has)
+		}
+	}
+
+	w.now = w.now.Add(time.Minute)
+	next := w.issue(sg) // 同一序号续签的一组，用来造各种坏的
+	view := func(bd control.StateBundle, id string) int {
+		for i, v := range bd.Views {
+			if v.DeviceID == id {
+				return i
+			}
+		}
+		t.Fatalf("没有 %s 的视图", id)
+		return -1
+	}
+	ia, ib := view(next, a.id), view(next, b.id)
+	clone := func(mut func(*control.StateBundle)) control.StateBundle {
+		bd := next
+		bd.Views = slices.Clone(next.Views)
+		mut(&bd)
+		return bd
+	}
+	fk := w.freshnessKey()
+	cases := map[string]control.StateBundle{
+		"视图签名被改": clone(func(bd *control.StateBundle) { bd.Views[ia].Policy = flip(bd.Views[ia].Policy, 1) }),
+		"两台设备的视图对调": clone(func(bd *control.StateBundle) {
+			bd.Views[ia].Policy, bd.Views[ib].Policy = bd.Views[ib].Policy, bd.Views[ia].Policy
+		}),
+		"两台设备的证明对调": clone(func(bd *control.StateBundle) {
+			bd.Views[ia].Proof, bd.Views[ib].Proof = bd.Views[ib].Proof, bd.Views[ia].Proof
+		}),
+		"全量策略放在视图的位置": clone(func(bd *control.StateBundle) { bd.Views[ia].Policy = bd.Policy }),
+		"视图配全网证明":     clone(func(bd *control.StateBundle) { bd.Views[ia].Proof = bd.Proof }),
+		"同一设备两份":      clone(func(bd *control.StateBundle) { bd.Views = append(bd.Views, bd.Views[ia]) }),
+		"设备编号为 *":     clone(func(bd *control.StateBundle) { bd.Views[ia].DeviceID = core.AnyDevice }),
+		"设备编号与视图不符":   clone(func(bd *control.StateBundle) { bd.Views[ia].DeviceID = c.id }),
+		"证明的序号不是这一轮": clone(func(bd *control.StateBundle) {
+			var p core.FreshnessProof
+			if err := core.Verify(bd.Views[ia].Proof, w.trust.NetworkID, w.trust.Resolver(), &p); err != nil {
+				t.Fatal(err)
+			}
+			p.Sequence--
+			raw, err := core.Sign(fk, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bd.Views[ia].Proof = raw
+		}),
+		"策略密钥另签的视图多一条规则": clone(func(bd *control.StateBundle) {
+			var v core.PolicyView
+			if err := core.Verify(bd.Views[ia].Policy, w.trust.NetworkID, w.trust.Resolver(), &v); err != nil {
+				t.Fatal(err)
+			}
+			v.Rules = append(v.Rules, core.Rule{RuleID: "r-extra", GrantGeneration: 1, SrcDeviceID: a.id, DstDeviceID: c.id, Proto: "tcp", DstPort: 80})
+			raw, err := core.Sign(w.policy, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bd.Views[ia].Policy = raw
+		}),
+	}
+	for name, bd := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := w.syn.PushState(ctx, bd); !errors.Is(err, gwsync.ErrBadPolicy) {
+				t.Errorf("得到 %v，预期 ErrBadPolicy", err)
+			}
+			for _, d := range []*device{a, b, c} {
+				if resp := w.sync(d); !sameBundle(resp, good, d) {
+					t.Errorf("被拒的一组改动了 %s 拿到的对象", d.id)
+				}
+			}
+		})
+	}
+	// 对照：原样的一组照常接受。
+	if _, err := w.syn.PushState(ctx, next); err != nil {
+		t.Fatalf("对照组: %v", err)
+	}
+	if resp := w.sync(c); !sameBundle(resp, next, c) {
+		t.Error("对照组没有生效")
 	}
 }
