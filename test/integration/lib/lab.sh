@@ -95,6 +95,18 @@ start_qiaod() { # 节点
 }
 stop_qiaod() { kill "${QPID[$1]}" 2>/dev/null || true; wait "${QPID[$1]}" 2>/dev/null || true; }
 publish() { "${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$1" >>"$LOG"; }
+# 发布策略，等所列节点都按这一版执行并持有证明，打印版本号。申请与批准绑定在规则编号上：
+# 端点先拿到旧版（例如默认的通配规则）时就申请，新版到达后旧规则删除，这条授权按规定失效（T30）。
+publish_wait() { # 策略文件 节点…
+  local v n ok; v="$("${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$1" | tee -a "$LOG" | sed -n 's/^策略第 \([0-9]*\) 版已签署.*/\1/p')"; shift
+  [ -n "$v" ] || return 1
+  for _ in $(seq 150); do
+    ok=1; for n in "$@"; do ctl "$n" rules --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin); sys.exit(0 if str(d.get("policy_version"))==sys.argv[1] and d.get("proof_valid_until") else 1)' "$v" 2>/dev/null || { ok=0; break; }; done
+    [ $ok = 1 ] && { echo "$v"; return 0; }; sleep 0.2
+  done
+  echo "$v"; return 1
+}
 
 send() { in_ns "${NSOF[$1]}" python3 "$LIB/tcp.py" send "$2" "$3" "$4" "${5:-2}"; }  # 节点 目的 端口 内容 [超时]
 path() { ctl "$1" peers --json 2>/dev/null | python3 -c 'import json,sys

@@ -26,8 +26,7 @@ start_signer
 cat >"$W/policy.json" <<JSON
 {"rules":[{"src":"${DEV[a]}","dst":"${DEV[b]}","proto":"tcp","port":9000}]}
 JSON
-publish "$W/policy.json"
-for _ in $(seq 100); do [ "$(ctl a rules --json 2>/dev/null | jget proof_valid_until)" != 0 ] && [ "$(ctl b rules --json | jget proof_valid_until)" != 0 ] && break; sleep 0.2; done
+publish_wait "$W/policy.json" a b >/dev/null || bad "策略没有按新版送达A、B"
 ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" 9000 & PIDS+=($!)
 GID="$(grant a b 9000)" && ok "A→B:9000 授权已生效" || bad "授权未生效"
 [ "$(wait_send a "${VIP[b]}" 9000 20)" != -1 ] && ok "A 经隧道访问到 B 的服务" || bad "A 访问不到 B"
