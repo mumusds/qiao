@@ -5,7 +5,9 @@
       在当前命名空间用 AF_PACKET 抓该接口上收到的 源地址:端口 → 目的地址:端口 的 UDP 包（抓在本机防火墙之前），
       每个包的整份 IP 报文写一行十六进制，收到 SIGTERM 退出。
   wire.py inject <文件> <方式> [行号…]
-      在当前命名空间用原始套接字把文件里的报文原样发出（源地址照抄）。方式：
+      在当前命名空间用原始套接字把文件里的报文发出（源地址照抄）。抓到的 UDP 校验和是发送方交给网卡卸载的部分和
+      （veth 不补全），原样发出会被接收方内核当作坏包丢掉，到不了隧道；所以发出前一律按 RFC 768 重算校验和，
+      其余字节按方式处理。方式：
         asis     不改
         flip     把密文最后一个字节改一位（认证标签对不上）
         counter  把隧道头里的消息计数器改成 2^64-1（计数器是认证数据的一部分）
@@ -62,6 +64,19 @@ def tunnel_header(pkt):
     return u[0] & 0x0F, u[1], struct.unpack(">Q", u[8:16])[0]
 
 
+def udp_checksum(b, h):
+    """按 RFC 768 就地重算 IPv4 报文 b（IP 头长 h）里的 UDP 校验和。"""
+    ulen = struct.unpack(">H", b[h + 4:h + 6])[0]
+    b[h + 6:h + 8] = b"\x00\x00"
+    data = bytes(b[12:20]) + b"\x00\x11" + struct.pack(">H", ulen) + bytes(b[h:h + ulen])
+    if len(data) % 2:
+        data += b"\x00"
+    s = sum(struct.unpack(">%dH" % (len(data) // 2), data))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    b[h + 6:h + 8] = struct.pack(">H", (~s & 0xFFFF) or 0xFFFF)
+
+
 def inject(path, how, lines):
     pkts = [bytes.fromhex(l.strip()) for l in open(path) if l.strip()]
     if lines:
@@ -75,8 +90,7 @@ def inject(path, how, lines):
             b[-1] ^= 0x01
         elif how == "counter":
             b[h + 8 + 8:h + 8 + 16] = b"\xff" * 8
-        if how != "asis":
-            b[h + 6:h + 8] = b"\x00\x00"  # IPv4 的 UDP 校验和可为 0（不校验）；改过的报文不重算
+        udp_checksum(b, h)  # 改过的报文也重算：让它过了接收方内核的检查、交到隧道，由隧道自己的认证拒绝
         dst = socket.inet_ntoa(bytes(b[16:20]))
         s.sendto(bytes(b), (dst, 0))
         print(f"counter={ctr} type={t} len={len(b)}")

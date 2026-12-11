@@ -157,7 +157,8 @@ note "端点之间的会话密钥只在两端的握手里派生（上游 Noise I
 say "== 2 隧道报文（X01）：扣留、重放、窗口边界、篡改、不受信的根"
 got() { grep -cx "$1" "$W/sink.txt" || true; }
 hold() { # 标记：在 B 上丢掉 A 发来的外层包，同时在丢之前抓下来；A 发一个内容为“标记-1”的 UDP 包
-  in_ns "$B" python3 "$LIB/wire.py" capture eth0 "$AIP" "$BIP" 4242 "$W/hold-$1.hex" >"$W/cap.out" & local cp=$!
+  # 直接用 ip netns exec（它 exec 成 python）：$! 就是抓包进程，kill 才停得下来；套一层 in_ns 函数会只杀掉外面的子 shell。
+  ip netns exec "$B" python3 "$LIB/wire.py" capture eth0 "$AIP" "$BIP" 4242 "$W/hold-$1.hex" >"$W/cap.out" & local cp=$!
   for _ in $(seq 50); do grep -q READY "$W/cap.out" && break; sleep 0.1; done
   in_ns "$B" nft -f - <<NFT
 table ip lab_hold {
@@ -231,11 +232,26 @@ GO
 ( cd "$DK/ctx" && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -o rootfs/srv srv.go ) 2>>"$W/docker-build.log"
 tar -C "$DK/ctx/rootfs" -cf "$DK/rootfs.tar" .
 export DOCKER_HOST="unix://$DK/sock"
-ip netns exec "$B" dockerd --data-root "$DK/data" --exec-root "$DK/exec" --pidfile "$DK/pid" -H "$DOCKER_HOST" \
-  --ip6tables=false --ipv6=false >"$W/dockerd.log" 2>&1 & DPID=$!   # 不进 PIDS：清理时先正常停掉，免得留下容器进程
+# ip netns exec 给进程挂一份新的 /sys，宿主 /sys/fs/cgroup 下的 cgroup 挂载不跟过来，dockerd 会报“Devices cgroup isn't mounted”。
+# 所以在它自己的挂载命名空间里照宿主重新挂上同样的层级再启动（只影响这一棵进程树）。
+# DPID 不进 PIDS：清理时先正常停掉，免得留下容器进程。
+CGROUPS="$(awk '$2 == "/sys/fs/cgroup" && $3 == "cgroup2" {print "v2"}
+  $3 == "cgroup" && index($2, "/sys/fs/cgroup/") == 1 {n = split($4, o, ","); s = ""
+    for (i = 1; i <= n; i++) if (o[i] != "rw" && o[i] != "relatime") s = s (s == "" ? "" : ",") o[i]
+    if (s ~ /^name=/) s = "none," s; print $2, s}' /proc/self/mounts)"
+start_dockerd() { # 日志文件 [dockerd 附加参数…]
+  local log="$1"; shift
+  ip netns exec "$B" sh -c 'if [ "$1" = v2 ]; then mount -t cgroup2 cgroup2 /sys/fs/cgroup || exit 1
+    else mount -t tmpfs -o mode=755 cgroup /sys/fs/cgroup || exit 1
+      printf "%s\n" "$1" | while read -r d o; do mkdir -p "$d" && mount -t cgroup -o "$o" cgroup "$d" || exit 1; done || exit 1; fi
+    shift; exec dockerd "$@"' sh "$CGROUPS" \
+    --data-root "$DK/data" --exec-root "$DK/exec" --pidfile "$DK/pid" -H "$DOCKER_HOST" --ip6tables=false --ipv6=false "$@" >"$log" 2>&1 &
+  DPID=$!
+}
+start_dockerd "$W/dockerd.log"
 for _ in $(seq 150); do docker info >/dev/null 2>&1 && break; sleep 0.2; done
 docker info >/dev/null 2>&1 && note "B 的命名空间里起了 dockerd（$(docker version --format '{{.Server.Version}}')，默认配置：用户态端口代理开启）" || bad "dockerd 没起来：$(tail -3 "$W/dockerd.log")"
-docker import -q "$DK/rootfs.tar" qiaolab/srv:1 >/dev/null
+docker import "$DK/rootfs.tar" qiaolab/srv:1 >/dev/null
 docker run -d -q --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/docker-run.err" || bad "容器起不来：$(tail -2 "$W/docker-run.err")"
 for _ in $(seq 50); do reach a "$BIP" 9100 && break; sleep 0.2; done
 reach a "$BIP" 9100 && ok "容器把 80 发布到 B 的 9100：A 不经组网，直接连 B 的底层地址 $BIP:9100 连得上（这就是旁路）" || bad "从底层连不上容器发布的端口"
@@ -249,8 +265,7 @@ docker rm -f web >/dev/null
 
 say "== 4 容器发布入口，关掉用户态代理（T14）：只有地址转换，没有监听"
 kill "$DPID" 2>/dev/null || true; wait "$DPID" 2>/dev/null || true; DPID=""
-ip netns exec "$B" dockerd --data-root "$DK/data" --exec-root "$DK/exec" --pidfile "$DK/pid" -H "$DOCKER_HOST" \
-  --ip6tables=false --ipv6=false --userland-proxy=false >"$W/dockerd2.log" 2>&1 & DPID=$!
+start_dockerd "$W/dockerd2.log" --userland-proxy=false
 for _ in $(seq 150); do docker info >/dev/null 2>&1 && break; sleep 0.2; done
 docker info >/dev/null 2>&1 && note "dockerd 换成 --userland-proxy=false 重启" || bad "dockerd 没起来：$(tail -3 "$W/dockerd2.log")"
 docker run -d -q --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/docker-run.err" || bad "容器起不来：$(tail -2 "$W/docker-run.err")"
