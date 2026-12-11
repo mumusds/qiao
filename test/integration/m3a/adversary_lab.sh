@@ -41,7 +41,7 @@ docker_cleanup() {
 trap 'exec 2>>"$W/cleanup.err"; docker_cleanup; lab_cleanup' EXIT
 
 reach() { in_ns "${NSOF[$1]}" timeout 2 bash -c "exec 3<>/dev/tcp/$2/$3" 2>/dev/null; }   # 节点 目的 端口
-st() { ctl "$1" peers --json 2>/dev/null | jget "$2"; }                                   # 节点 字段
+st() { ctl "$1" peers --json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get(sys.argv[1],""))' "$2"; }   # 节点 字段（为空的字段 qiaod 不输出，记为空）
 pv() { ctl "$1" rules --json | jget policy_version; }
 pub() { # 策略文件 → 等 A、B、C 都按这一版执行，打印版本
   local v; v="$("${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$1" | tee -a "$LOG" | sed -n 's/^策略第 \([0-9]*\) 版已签署.*/\1/p')"
