@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,9 @@ func TestConfigureTUNAddsOnlyOverlayRoute(t *testing.T) {
 	ifc, err := net.InterfaceByName(name)
 	if err != nil || ifc.MTU != DefaultMTU || ifc.Flags&net.FlagUp == 0 {
 		t.Fatalf("接口状态: %+v %v", ifc, err)
+	}
+	if q, err := os.ReadFile("/sys/class/net/" + name + "/tx_queue_len"); err != nil || strings.TrimSpace(string(q)) != strconv.Itoa(TxQueueLen) {
+		t.Fatalf("发送队列长度: %q %v，应为上游默认 %d", q, err, TxQueueLen)
 	}
 	addrs, _ := ifc.Addrs()
 	if len(addrs) != 1 || addrs[0].String() != "10.213.7.9/24" {

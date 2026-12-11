@@ -9,7 +9,26 @@ BIN="$W/bin"
 SOCKS="$(mktemp -d /tmp/qlab.XXXXXX)"; chmod 755 "$SOCKS"   # 本机接口套接字：目录对所有账户可进入，鉴权靠内核凭据
 QIAOD_ARGS=(${QIAOD_ARGS:-})
 export GOTOOLCHAIN=auto
-for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
+# 程序默认从当前源码编译。给了 QIAO_DIST（签名的发行目录，test/integration/lib/candidate.sh 生成）与 QIAO_RELEASE_FP
+# （发布根指纹）时改用候选包：先按清单里的摘要取出网关包里的安装器，再由它核对发布根、清单签名与每个文件，
+# 把三个组件装进暂存根，程序取自那里（M3-A 第九批起）。
+if [ -n "${QIAO_DIST:-}" ]; then
+  : "${QIAO_RELEASE_FP:?给 QIAO_DIST 时须同时给发布根指纹 QIAO_RELEASE_FP}"
+  _v="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$QIAO_DIST/release.json")"
+  _pkg="qiao-gateway_${_v}_linux-$(go env GOARCH).tar.gz"
+  _want="$(python3 -c 'import json,sys;print([f["sha256"] for f in json.load(open(sys.argv[1]))["files"] if f["name"]==sys.argv[2]][0])' "$QIAO_DIST/release.json" "$_pkg")"
+  [ "$(sha256sum "$QIAO_DIST/$_pkg" | cut -d' ' -f1)" = "$_want" ] || { echo "候选包 $_pkg 与清单不符" >&2; exit 1; }
+  mkdir -p "$W/pkg"; tar -xzf "$QIAO_DIST/$_pkg" -C "$W/pkg"
+  for _c in qiao-gateway qiao-client qiao-admin; do
+    "$W/pkg/${_pkg%.tar.gz}/bin/qiao-install" install --root "$W/pkgroot" --component "$_c" --release-root-fingerprint "$QIAO_RELEASE_FP" "$QIAO_DIST" >>"$W/pkg.log" 2>&1 \
+      || { cat "$W/pkg.log" >&2; echo "候选包 $_c 装不上" >&2; exit 1; }
+  done
+  BIN="$W/pkgroot/usr/local/bin"
+  QIAO_BUILT="候选包 $_v（$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"][:12])' "$QIAO_DIST/release.json")），发布根 $QIAO_RELEASE_FP"
+else
+  for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
+  QIAO_BUILT="当前源码编译（$(git rev-parse --short=12 HEAD 2>/dev/null || echo 未知提交)）"
+fi
 
 G="$(lab_ns g)"; S="$(lab_ns s)"; A="$(lab_ns a)"; B="$(lab_ns b)"; C="$(lab_ns c)"
 GIP="$(lab_ip g)"; AIP="$(lab_ip a)"; BIP="$(lab_ip b)"; CIP="$(lab_ip c)"
@@ -17,6 +36,7 @@ declare -A NSOF=([a]="$A" [b]="$B" [c]="$C") DEV VIP QPID UNLOCKOF LISTENOF   # 
 PIDS=()
 FAILS=0
 SYNC_INTERVAL="${SYNC_INTERVAL:-3s}"
+PROBE_INTERVAL="${PROBE_INTERVAL:-1s}"   # 产品默认 5s；实验网默认 1s 以缩短等待
 SIGNER_ARGS=(${SIGNER_ARGS:-})
 APPROVE_ARGS=(${APPROVE_ARGS:-})   # 批准入网时的附加参数，如 --cert-lifetime 6m
 say() { echo "$*" | tee -a "$LOG"; }
@@ -87,7 +107,7 @@ enroll() { # 节点 [名称]
 }
 start_qiaod() { # 节点
   local n="$1" ns="${NSOF[$1]}"
-  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>>"$W/$n.qiaod.log" >/dev/null &
+  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>>"$W/$n.qiaod.log" >/dev/null &
   QPID[$n]=$!; PIDS+=(${QPID[$n]}); echo "${QPID[$n]}" >"$W/$n.pid"
   for _ in $(seq 50); do in_ns "$ns" ip link show qiao0 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
 }

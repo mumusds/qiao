@@ -15,6 +15,10 @@ const (
 	MaxMTU = 9000
 	// DefaultMTU 给底层 1500 的链路留出隧道头部开销。
 	DefaultMTU = 1300
+	// TxQueueLen 是隧道接口的发送队列长度，取上游 tun.tx_queue 的默认值（overlay/tun_linux.go）。
+	// 隧道接口由本包创建，不经上游，内核给的默认只有 500：应用突发发包时，上游来不及读的包在这里就被丢掉
+	// （M3-A 第九批规模实验：每台 500 个 UDP 包同时发出时，约一半丢在发送方的这个队列与接收方的套接字上）。
+	TxQueueLen = 5000
 )
 
 // ErrBadAddr 表示给隧道接口的地址不在组网网段内，或网段不是 IPv4。
@@ -45,7 +49,7 @@ func ioctl(fd int, req uint, arg unsafe.Pointer) error {
 	return nil
 }
 
-// ConfigureTUN 给隧道接口配上本机的组网地址与掩码、设置 MTU 并启用。
+// ConfigureTUN 给隧道接口配上本机的组网地址与掩码、设置 MTU 与发送队列长度并启用。
 //
 // 启用后内核只会产生一条指向该接口的组网网段直连路由。这里不添加默认路由，
 // 不改 DNS，不碰其他接口（CL-01：互联网、DNS、IPv6 默认路由维持原路径）。
@@ -88,6 +92,10 @@ func ConfigureTUN(name string, addr netip.Addr, overlay netip.Prefix, mtu int) e
 	m.val = int32(mtu)
 	if err := ioctl(fd, unix.SIOCSIFMTU, unsafe.Pointer(&m)); err != nil {
 		return fmt.Errorf("hostnet: 设置 %s MTU: %w", name, err)
+	}
+	m.val = TxQueueLen
+	if err := ioctl(fd, unix.SIOCSIFTXQLEN, unsafe.Pointer(&m)); err != nil {
+		return fmt.Errorf("hostnet: 设置 %s 发送队列长度: %w", name, err)
 	}
 	var f ifreqFlags
 	copy(f.name[:], name)

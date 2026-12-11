@@ -176,12 +176,17 @@ if [ -n "$GPY" ]; then
     GSK_RENDERER=cairo GTK_A11Y=none exec xvfb-run -a -s '-screen 0 1280x800x24' '$GPY' -I -c \"import sys; sys.path.insert(0, '$TLIB'); from qiao_tray.__main__ import main; sys.exit(main())\" --socket '$SOCKS/a.sock' --no-tray
   " >"$W/tray.out" 2>&1 & TRAYPID=$!; PIDS+=($TRAYPID); disown "$TRAYPID"   # 结束时由本脚本杀掉，不要作业提示
   sleep 5
+  TP="$(pgrep -f 'qiao_tray.__main__' | head -1 || true)"   # 托盘进程本身（不含虚拟显示、会话总线与通知服务）
+  T0=$(ms)
   RID="$(request b "${DEV[a]}" 7000)"
   wait_row a in "$RID" state pending 15 || bad "A 没收到 B 的申请"
   NOTES="$W/desk/notes.txt"
-  for _ in $(seq 100); do [ "$(grep -vc READY "$NOTES" 2>/dev/null || true)" -ge 1 ] && break; sleep 0.2; done
+  for _ in $(seq 500); do [ "$(grep -vc READY "$NOTES" 2>/dev/null || true)" -ge 1 ] && break; sleep 0.05; done
+  T1=$(ms)
   [ "$(grep -vc READY "$NOTES" 2>/dev/null || true)" -ge 1 ] && kill -0 "$TRAYPID" 2>/dev/null \
     && ok "B 向 A 申请 tcp/7000，A 上桌面账户的托盘发出通知：$(grep -v READY "$NOTES" | head -1 | cut -f1)" || bad "托盘没有发出通知：$(tail -3 "$W/tray.out")"
+  # NFR-02 的桌面部分：托盘增量（托盘进程的常驻内存）与弹窗延迟（B 发出申请到通知服务收到通知）。虚拟显示里的数，真实桌面归真机
+  note "托盘：常驻内存 $( [ -n "$TP" ] && awk '/^VmRSS/{printf "%.1f MiB", $2/1024}' "/proc/$TP/status" 2>/dev/null || echo 未取到)；B 发出申请到通知送达 $(( T1 - T0 ))ms（含申请经隧道送到 A、qiaod 推给托盘、托盘发通知）"
   kill_tree "$TRAYPID"
 else
   note "托盘阶段未执行（没有 GTK 4、xvfb 或 dbus）"
