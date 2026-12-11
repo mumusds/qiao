@@ -484,13 +484,15 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 		return nil, "", err
 	}
 	if err := s.db.Update(ctx, func(tx *sql.Tx) error {
-		// 在线提示：网关记录的各设备最近一次通过认证的同步时间。
-		for _, id := range visible {
-			p := control.Presence{DeviceID: id}
-			if e := tx.QueryRowContext(ctx, `select delivered_at from policy_status where device_id = ?`, id).Scan(&p.LastSync); e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return e
+		// 在线提示：网关记录的各设备最近一次通过认证的同步时间。一次读出整张表（一台一行），不逐台查询。
+		if len(visible) > 0 {
+			last, err := lastSyncs(ctx, tx)
+			if err != nil {
+				return err
 			}
-			resp.Presence = append(resp.Presence, p)
+			for _, id := range visible {
+				resp.Presence = append(resp.Presence, control.Presence{DeviceID: id, LastSync: last[id]})
+			}
 		}
 		var err error
 		if resp.AuditReceived, err = auditReceived(ctx, tx, who.deviceID); err != nil {
@@ -508,6 +510,25 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 	return resp, who.deviceID, nil
 }
 
+// lastSyncs 读出各设备最近一次通过认证的同步时刻（policy_status.delivered_at）。
+func lastSyncs(ctx context.Context, tx *sql.Tx) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, `select device_id, delivered_at from policy_status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	last := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var at int64
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		last[id] = at
+	}
+	return last, rows.Err()
+}
+
 // PushState 接收状态签名器的一组对象。逐份验签、核对证明与内容的绑定；与网关已存的那一组比较，
 // 回退（ErrStale）与同一版本不同内容（ErrFork）都拒绝（ADR 0020）。网关只存最近接受的一组，它就是网关的高水位。
 // 每台设备的视图按全量策略重算、逐字节比较，它的证明用设备模式验证、序号须与全网证明相同；任何一份不对，整包拒收（ADR 0026）。
@@ -522,8 +543,11 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 		if err != nil {
 			return err
 		}
+		// 一组里各台设备的成员快照、撤销状态与全网的是同样的字节：同一个 Memo 里只验一次签、解一次码，
+		// 其余核对（版本、摘要、世代、到期、序号）每台照做（耗时见 M3-A 第十五批）。
+		memo := freshness.NewMemo()
 		v, err := freshness.NewVerifier(freshness.Config{NetworkID: s.trust.NetworkID, Generation: s.trust.Generation,
-			DeviceID: core.AnyDevice, Keys: s.trust.Resolver(), Now: s.now}, hw)
+			DeviceID: core.AnyDevice, Keys: s.trust.Resolver(), Now: s.now, Memo: memo}, hw)
 		if err != nil {
 			return err
 		}
@@ -542,7 +566,7 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 		if have && st.Proof.Sequence == seq && st.Proof.IssuedAt < issued {
 			return fmt.Errorf("%w: 证明比网关已有的旧", ErrStale)
 		}
-		if err := s.checkViews(b, st); err != nil {
+		if err := s.checkViews(b, st, memo); err != nil {
 			return err
 		}
 		newer := !have || st.Proof.Sequence > seq || st.Proof.IssuedAt > issued
@@ -600,7 +624,7 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 
 // checkViews 核对一组里每台设备的证明与视图：设备编号不重复、不是 "*"；视图等于按全量策略为它重算的那份；
 // 证明用这台设备的校验器验（只适用于它、绑定它的视图与同一组成员、撤销），序号与全网证明相同。
-func (s *Service) checkViews(b control.StateBundle, full *freshness.State) error {
+func (s *Service) checkViews(b control.StateBundle, full *freshness.State, memo *freshness.Memo) error {
 	if len(b.Views) > control.MaxStateViews {
 		return fmt.Errorf("%w: 视图过多", ErrBadPolicy)
 	}
@@ -610,18 +634,18 @@ func (s *Service) checkViews(b control.StateBundle, full *freshness.State) error
 			return fmt.Errorf("%w: 视图的设备编号为空、为 * 或重复", ErrBadPolicy)
 		}
 		seen[vp.DeviceID] = true
-		var pv core.PolicyView
-		if err := core.Verify(vp.Policy, s.trust.NetworkID, s.trust.Resolver(), &pv); err != nil || !core.SameView(&pv, &full.Policy, b.Policy, vp.DeviceID) {
-			return fmt.Errorf("%w: %s 的策略视图与全量策略不符", ErrBadPolicy, vp.DeviceID)
-		}
 		v, err := freshness.NewVerifier(freshness.Config{NetworkID: s.trust.NetworkID, Generation: s.trust.Generation,
-			DeviceID: vp.DeviceID, Keys: s.trust.Resolver(), Now: s.now}, freshness.HighWater{})
+			DeviceID: vp.DeviceID, Keys: s.trust.Resolver(), Now: s.now, Memo: memo}, freshness.HighWater{})
 		if err != nil {
 			return err
 		}
+		// Accept 验了这份视图的签名、它适用于这台设备、它就是证明绑定的那一份；再核对它等于按全量策略重算的结果。
 		st, err := v.Accept(freshness.Bundle{Proof: vp.Proof, Policy: vp.Policy, Membership: b.Membership, Revocation: b.Revocation})
 		if err != nil {
 			return fmt.Errorf("%w: %s 的证明: %v", ErrBadPolicy, vp.DeviceID, err)
+		}
+		if !core.SameView(st.View, &full.Policy, b.Policy, vp.DeviceID) {
+			return fmt.Errorf("%w: %s 的策略视图与全量策略不符", ErrBadPolicy, vp.DeviceID)
 		}
 		if st.Proof.Sequence != full.Proof.Sequence {
 			return fmt.Errorf("%w: %s 的证明与全网证明不是同一轮", ErrBadPolicy, vp.DeviceID)

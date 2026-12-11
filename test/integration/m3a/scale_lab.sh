@@ -7,6 +7,8 @@
 # 拓扑与负载（NFR-05：50 个在线端点、100 条策略、1,000 个并发业务流）：
 #   - 端点排成一个环，每台向下一台访问 tcp/9000 与 udp/9001。中央策略恰好是这 2×SCALE_N 条规则；
 #     每台向下一台申请这两项、由对方批准，共 2×SCALE_N 条授权。
+#   - SCALE_RULES=wildcard 时中央策略只有一条 * → * any/*（ADR 0016 的默认规则），申请与授权不变。
+#     每台都把其余 SCALE_N-1 台当对端，但只探测、保活有授权往来的两台（下一台、上一台），其余显示 idle。
 #   - 每台一个 lib/mesh.py：向下一台开 SCALE_TCP 条 TCP、SCALE_UDP 条 UDP 流，每条每秒 SCALE_RATE 条、每条约 200 字节，
 #     收方逐条核对序号；每隔 BURST_EVERY 分钟所有流同时突发 SCALE_BURST 条。
 #   - 时长参数单位为分钟；服务参数取产品默认（同步 15 秒、路径探测 5 秒、证明寿命 15 分钟，dev/10）。
@@ -25,7 +27,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 OUT="${1:-$(mktemp -d)}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 LOG="$OUT/scale_lab.txt"; : >"$LOG"
-SCALE_N="${SCALE_N:-50}"; SCALE_TCP="${SCALE_TCP:-10}"; SCALE_UDP="${SCALE_UDP:-10}"
+SCALE_RULES="${SCALE_RULES:-named}"; SCALE_N="${SCALE_N:-50}"; SCALE_TCP="${SCALE_TCP:-10}"; SCALE_UDP="${SCALE_UDP:-10}"
 SCALE_RATE="${SCALE_RATE:-10}"; SCALE_BURST="${SCALE_BURST:-50}"
 IDLE_WARM="${IDLE_WARM:-10}"; IDLE_MEASURE="${IDLE_MEASURE:-30}"
 FLOW_MIN="${FLOW_MIN:-60}"; BURST_EVERY="${BURST_EVERY:-10}"; RESTART_AT="${RESTART_AT:-5}"; SAMPLE="${SAMPLE:-10}"
@@ -76,7 +78,12 @@ rej = [r["node"] for r in ok if r["d"]["audit"].get("rejected")]
 drops = {k: sum(r["d"][k] for r in ok) for k in ("drop_out_dst", "drop_out_src", "drop_in_src")}
 problems = [f'{r["node"]}：{r["d"].get("proof_problem") or r["d"].get("halt") or r["d"].get("unfinished")}' for r in ok
             if r["d"].get("proof_problem") or r["d"].get("halt") or r["d"].get("unfinished")]
-print(f"答复 {len(ok)}/{len(rows)}；控制面在线 {on}；证明序号 {seqs}；到下一台直连 {direct}；"
+paths = {}
+for r in ok:
+    for p in r["d"]["peers"]:
+        paths[p.get("path") or "空"] = paths.get(p.get("path") or "空", 0) + 1
+json.dump(paths, open(sys.argv[1][:-len(".jsonl")] + ".paths.json", "w"))
+print(f"答复 {len(ok)}/{len(rows)}；控制面在线 {on}；证明序号 {seqs}；对端路径 {dict(sorted(paths.items()))}；到下一台直连 {direct}；"
       f"未传审计批 {unsent}；拒收 {len(rej)}；闸门丢弃 {drops}；问题 {problems or '无'}"
       + (f"；没答复：{bad}" if bad else ""))
 PY
@@ -108,7 +115,8 @@ for r in c.execute(sys.argv[2], sys.argv[3:]): print(*r)
 PY
 }
 
-say "== 0 搭建：网关、签名器、$SCALE_N 台端点；中央策略 $(( 2 * SCALE_N )) 条"
+[ "$SCALE_RULES" = named ] || [ "$SCALE_RULES" = wildcard ] || { echo "SCALE_RULES 只能是 named 或 wildcard" >&2; exit 2; }
+say "== 0 搭建：网关、签名器、$SCALE_N 台端点；中央策略$([ "$SCALE_RULES" = wildcard ] && echo "一条 * → * any/*" || echo " $(( 2 * SCALE_N )) 条")"
 note "参数：每台 TCP $SCALE_TCP 条、UDP $SCALE_UDP 条流（合计 $(( SCALE_N * (SCALE_TCP + SCALE_UDP) )) 条），每流每秒 $SCALE_RATE 条；突发每流 $SCALE_BURST 条、每 $BURST_EVERY 分钟一次；空闲预热 $IDLE_WARM + 测量 $IDLE_MEASURE 分钟，业务 $FLOW_MIN 分钟；同步 $SYNC_INTERVAL、路径探测 $PROBE_INTERVAL；授权时长 $GRANT_FOR"
 note "主机：$(nproc) 核，内存 $(free -m | awk '/^Mem:/{print $2}') MiB，内核 $(uname -r)；所有命名空间共用这台机器的 CPU 与内存"
 for i in "${!NODES[@]}"; do ns_up "${NODES[$i]}" "192.0.2.$((101 + i))"; done
@@ -118,9 +126,11 @@ for n in "${NODES[@]}"; do enroll "$n"; done
 note "$SCALE_N 台入网（邀请、申请、管理员批准、领取身份，逐台）：$(( $(ms) - t0 ))ms"
 for n in "${NODES[@]}"; do start_qiaod "$n"; done
 start_signer
-{ echo '{"rules":['; first=1; for n in "${NODES[@]}"; do m="$(nxt "$n")"
+if [ "$SCALE_RULES" = wildcard ]; then echo '{"rules":[{"src":"*","dst":"*","proto":"any","port":"*"}]}' >"$W/policy.json"
+else { echo '{"rules":['; first=1; for n in "${NODES[@]}"; do m="$(nxt "$n")"
     for pp in "tcp 9000" "udp 9001"; do set -- $pp; [ $first = 1 ] || echo ','; first=0
       printf '{"src":"%s","dst":"%s","proto":"%s","port":%s}' "${DEV[$n]}" "${DEV[$m]}" "$1" "$2"; done; done; echo ']}'; } >"$W/policy.json"
+fi
 t0=$(ms); publish "$W/policy.json"
 for _ in $(seq 120); do set -- $(applied); [ "$1" = "$SCALE_N" ] && break; sleep 1; done
 set -- $(applied)
@@ -138,6 +148,13 @@ cp "$W/last.out" "$OUT/idle-report.txt"
 sed -n '/^按类/,$p' "$W/last.out" | sed 's/^/  /' | tee -a "$LOG" >/dev/null
 [ "$r" = 0 ] && ok "无头端 qiaod 空闲常驻内存 ≤80 MiB、CPU ≤单核 1%；网关 $SCALE_N 个在线端点无业务时 ≤300 MiB（idle-report.txt）" || bad "空闲资源超限（idle-report.txt）"
 survey idle | sed 's/^/  记录  /' | tee -a "$LOG" >/dev/null
+# paths_are 标签 期望（JSON）：survey 记下的对端路径分布与期望完全相同
+paths_are() { python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])) != json.loads(sys.argv[2]))' "$W/survey-$1.paths.json" "$2"; }
+if [ "$SCALE_RULES" = wildcard ]; then
+  paths_are idle "{\"idle\": $(( SCALE_N * (SCALE_N - 1) ))}" \
+    && ok "通配规则、没有授权时：每台把其余 $(( SCALE_N - 1 )) 台都当对端，全部不探测（idle），端点之间没有隧道（ADR 0016）" \
+    || bad "通配规则、没有授权时的对端路径：$(cat "$W/survey-idle.paths.json")"
+fi
 
 say "== 2 授权：$(( 2 * SCALE_N )) 条"
 declare -A RQ
@@ -201,6 +218,11 @@ done
 [ -n "$RESTARTED" ] || note "业务段短于 $RESTART_AT 分钟，没有做控制面重启"
 F1=$(date +%s)
 survey flows | sed 's/^/  记录  /' | tee -a "$LOG" >"$OUT/survey-flows.txt"
+if [ "$SCALE_RULES" = wildcard ]; then
+  paths_are flows "{\"direct\": $(( 2 * SCALE_N )), \"idle\": $(( SCALE_N * (SCALE_N - 3) ))}" \
+    && ok "通配规则、业务结束时：每台只与有授权往来的两台（上一台、下一台）直连，其余 $(( SCALE_N - 3 )) 台仍不探测（idle）" \
+    || bad "通配规则、业务结束时的对端路径：$(cat "$W/survey-flows.paths.json")"
+fi
 cp "$W/survey-flows.jsonl" "$OUT/survey-flows.jsonl" 2>/dev/null || true
 G1="$(guard_drops)"
 # UDP 丢在哪里：各端的套接字接收队列溢出（ss 的 skmem d：隧道监听 :4242、业务 :9001），qiao0 的收发丢弃，内核 UDP 计数。
@@ -298,6 +320,31 @@ for l in open(sys.argv[1]):
 sys.exit(1 if bad else 0)
 PY
 note "网关在业务期间的常驻内存与 CPU 见 flows-report.txt 的 gw 一行"
+# 稳态日志量：业务段里各进程每小时写多少行、写的是什么（周期性的重复行应当没有；状态变化与告警照常记）。
+python3 - "$W" "$F0" "$F1" >"$OUT/log-volume.txt" <<'PY'
+import collections, datetime, glob, os, re, sys
+w, f0, f1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+hours = (f1 - f0) / 3600
+groups = {"网关": [w + "/gw.log"], "签名器": [w + "/signer.log"], "qiaod": sorted(glob.glob(w + "/*.qiaod.log"))}
+print(f"业务段 {(f1 - f0) // 60} 分钟内的日志行数（含控制面重启那一段）")
+for name, files in groups.items():
+    n, kinds, levels = 0, collections.Counter(), collections.Counter()
+    for f in files:
+        if not os.path.exists(f):
+            continue
+        for l in open(f, errors="replace"):
+            m = re.match(r'time=(\S+) level=(\S+) msg=("[^"]*"|\S+)', l)
+            if not m:
+                continue
+            t = datetime.datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).timestamp()
+            if f0 <= t <= f1:
+                n += 1; levels[m.group(2)] += 1; kinds[m.group(3).strip('"')] += 1
+    per = f"，每台每小时 {n / len(files) / hours:.1f} 行" if len(files) > 1 else ""
+    print(f"{name}（{len(files)} 个进程）：{n} 行，每小时 {n / hours:.1f} 行{per}；级别 " + "，".join(f"{k} {v}" for k, v in sorted(levels.items())))
+    for k, v in kinds.most_common(8):
+        print(f"  {v:6d}  {k}")
+PY
+grep -v '^  ' "$OUT/log-volume.txt" | sed 's/^/  记录  /' | tee -a "$LOG" >/dev/null
 
 say "== 5 签名器一轮：$SCALE_N 台设备的按设备证明与推送体积"
 stop_signer

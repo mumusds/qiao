@@ -1,0 +1,18 @@
+goos: linux
+goarch: amd64
+pkg: github.com/mumusds/qiao/internal/gateway/sync
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkPushState/devices=50-4         	      42	  32943784 ns/op	 2621850 B/op	   23326 allocs/op
+BenchmarkPushState/devices=50-4         	      40	  36367911 ns/op	 2619923 B/op	   23323 allocs/op
+BenchmarkPushState/devices=900-4        	       1	1029666707 ns/op	372558136 B/op	 1908671 allocs/op
+BenchmarkPushState/devices=900-4        	       2	 949587544 ns/op	360498908 B/op	 1907605 allocs/op
+BenchmarkDeviceSync/devices=50-4        	    1384	   1099514 ns/op	   70234 B/op	    1152 allocs/op
+BenchmarkDeviceSync/devices=50-4        	    1210	    933558 ns/op	   70191 B/op	    1152 allocs/op
+BenchmarkDeviceSync/devices=900-4       	     177	   7055265 ns/op	 1031970 B/op	   17311 allocs/op
+BenchmarkDeviceSync/devices=900-4       	     183	   6496373 ns/op	 1031789 B/op	   17310 allocs/op
+BenchmarkViewAccept/devices=50-4        	    5074	    254467 ns/op	   28664 B/op	     221 allocs/op
+BenchmarkViewAccept/devices=50-4        	    4968	    276076 ns/op	   28689 B/op	     221 allocs/op
+BenchmarkViewAccept/devices=900-4       	    1411	    795706 ns/op	  393050 B/op	    1913 allocs/op
+BenchmarkViewAccept/devices=900-4       	    1522	    774870 ns/op	  396664 B/op	    1913 allocs/op
+PASS
+ok  	github.com/mumusds/qiao/internal/gateway/sync	150.351s

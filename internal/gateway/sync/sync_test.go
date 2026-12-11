@@ -39,7 +39,7 @@ type device struct {
 }
 
 type world struct {
-	t      *testing.T
+	t      testing.TB
 	trust  *core.TrustBundle
 	adm    *admin.Admin
 	policy *keystore.Key // 可信管理端的策略密钥：测试直接用它签各种版本的快照
@@ -52,6 +52,12 @@ type world struct {
 }
 
 func newWorld(t *testing.T) *world {
+	t.Helper()
+	return newWorldOn(t, overlay)
+}
+
+// newWorldOn 用给定的虚拟网段建一个网关与可信管理端；基准测试用 /16 放下上千台设备。
+func newWorldOn(t testing.TB, overlay netip.Prefix) *world {
 	t.Helper()
 	w := &world{t: t, now: time.Now().Truncate(time.Second)}
 	clock := func() time.Time { return w.now }
@@ -170,7 +176,7 @@ func (w *world) auth(d *device, mutate func(*core.DeviceRequest)) []byte {
 var nonceCounter uint64
 
 // nonce 给出互不相同的 16 字节随机数（测试里不需要不可预测，只需要不重复）。
-func nonce(t *testing.T) []byte {
+func nonce(t testing.TB) []byte {
 	t.Helper()
 	nonceCounter++
 	n := make([]byte, 16)

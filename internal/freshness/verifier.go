@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -78,6 +79,43 @@ type Config struct {
 	Now              func() time.Time
 	MaxProofLifetime time.Duration
 	ClockSkew        time.Duration
+	// Memo 可选：网关核对一组状态时，各台设备的成员快照、撤销状态是同样的字节，只验一次（见 Memo）。
+	Memo *Memo
+}
+
+// Memo 记下一批核对里已经验过签、解过码的内容对象（策略、视图、成员、撤销；不含证明）。
+// 同样的字节在同一个网络编号、同一组公钥下验签与解码的结果必然相同，所以只验一次不放宽任何检查；
+// 版本、摘要、世代、到期与高水位的核对每次照做。只在一次调用里用（例如网关的 PushState），
+// 共用它的各个校验器须配同一个网络编号与公钥；不跨批保留，不能并发使用。
+type Memo struct {
+	m map[memoKey]core.Payload
+}
+
+type memoKey struct {
+	digest [32]byte
+	typ    reflect.Type
+}
+
+// NewMemo 返回一个空的 Memo。
+func NewMemo() *Memo { return &Memo{m: map[memoKey]core.Payload{}} }
+
+// verify 等同 core.Verify；有 Memo 时，同样的字节、同样的类型第二次起直接给出第一次的结果（浅拷贝，调用方只读）。
+func (c *Config) verify(raw []byte, out core.Payload) error {
+	if c.Memo == nil {
+		return core.Verify(raw, c.NetworkID, c.Keys, out)
+	}
+	k := memoKey{core.Digest(raw), reflect.TypeOf(out)}
+	if v, ok := c.Memo.m[k]; ok {
+		reflect.ValueOf(out).Elem().Set(reflect.ValueOf(v).Elem())
+		return nil
+	}
+	if err := core.Verify(raw, c.NetworkID, c.Keys, out); err != nil {
+		return err
+	}
+	cp := reflect.New(k.typ.Elem())
+	cp.Elem().Set(reflect.ValueOf(out).Elem())
+	c.Memo.m[k] = cp.Interface().(core.Payload)
+	return nil
 }
 
 // Verifier 是端点侧的状态证明校验器。
@@ -170,7 +208,7 @@ func (v *Verifier) Accept(b Bundle) (*State, error) {
 		if len(it.raw) == 0 {
 			return nil, fmt.Errorf("%w: 缺少%s对象", ErrMismatch, it.name)
 		}
-		if err := core.Verify(it.raw, c.NetworkID, c.Keys, it.out); err != nil {
+		if err := c.verify(it.raw, it.out); err != nil {
 			return nil, fmt.Errorf("%s对象: %w", it.name, err)
 		}
 		d := core.Digest(it.raw)

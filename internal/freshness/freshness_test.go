@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -481,5 +482,61 @@ func TestPerDeviceViews(t *testing.T) {
 	}
 	if _, err := g.IssueView(devA, f.view[1], 0); err != nil {
 		t.Errorf("同一状态再次提交后: %v", err)
+	}
+}
+
+// Memo（网关核对一组视图时用）：同样的字节只验一次，结果与不用 Memo 时相同；不同的字节照验；
+// 验不过的不记下；命中之后，版本、摘要与到期的核对照做。
+func TestMemo(t *testing.T) {
+	f := newFixture(t)
+	f.build(1)
+	p1 := f.commitAndIssue(1)
+	memo := NewMemo()
+	withMemo := func() *Verifier {
+		v, err := NewVerifier(Config{NetworkID: netID, Generation: gen, DeviceID: devA, Keys: f.keys, Now: func() time.Time { return f.now }, Memo: memo}, HighWater{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	want, err := f.verifier(HighWater{}).Accept(Bundle{p1, f.view[1], f.mem[1], f.rev[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		got, err := withMemo().Accept(Bundle{p1, f.view[1], f.mem[1], f.rev[1]})
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("第 %d 次：%v，结果与不用 Memo 时不同：%+v", i+1, err, got)
+		}
+	}
+	if len(memo.m) != 3 {
+		t.Fatalf("Memo 里有 %d 份，应为视图、成员、撤销各一份", len(memo.m))
+	}
+
+	// 改过一个字节的成员快照：不是同样的字节，照验，验不过；验不过的不记下，再来一次同样拒绝。
+	bad := bytes.Clone(f.mem[1])
+	bad[len(bad)-1] ^= 1
+	for range 2 {
+		if _, err := withMemo().Accept(Bundle{p1, f.view[1], bad, f.rev[1]}); err == nil {
+			t.Fatal("改过的成员快照被接受")
+		}
+	}
+	if len(memo.m) != 3 {
+		t.Errorf("验不过的对象记进了 Memo：%d 份", len(memo.m))
+	}
+
+	// 命中之后照样核对它是不是证明绑定的那一份：第 2 版的证明配 Memo 里第 1 版的成员快照，拒绝。
+	f.build(2)
+	p2 := f.commitAndIssue(2)
+	if _, err := withMemo().Accept(Bundle{p2, f.view[2], f.mem[1], f.rev[2]}); !errors.Is(err, ErrMismatch) {
+		t.Errorf("第 2 版的证明配第 1 版的成员快照：%v", err)
+	}
+	if _, err := withMemo().Accept(Bundle{p2, f.view[2], f.mem[2], f.rev[2]}); err != nil {
+		t.Errorf("第 2 版整组：%v", err)
+	}
+	// 到期照判。
+	f.now = f.now.Add(DefaultMaxProofLifetime)
+	if _, err := withMemo().Accept(Bundle{p2, f.view[2], f.mem[2], f.rev[2]}); !errors.Is(err, ErrExpired) {
+		t.Errorf("到期后：%v", err)
 	}
 }
