@@ -1,0 +1,7 @@
+counter=77 type=1 len=95
+counter=77 type=1 len=95
+counter=178 type=1 len=95
+counter=178 type=1 len=95
+counter=178 type=1 len=95
+counter=8801 type=1 len=94
+counter=200 type=1 len=95

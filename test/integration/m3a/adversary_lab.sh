@@ -18,6 +18,9 @@
 #     （本机的 Docker 29 由 dockerd 自己占住），doctor 不通过。再造一个只有地址转换、没有任何监听的发布：照 Docker 的
 #     写法加两条 DNAT（外来的与本机发出的），把 9101 转给容器的 80。A 连得上，监听清单里没有 9101；doctor 从本机试连
 #     声明的端口，不通过并写明经哪个地址连得上
+#   5 被攻破的成员报告假中继：攻击者用 C 的身份起隧道节点（test/tools/rogue），向网关报告“C 的中继是 B”。A↔C 直连在两端入口丢弃，
+#     A 申请访问 C 时向网关问 C 的地址与中继：名单（qiao.relay_allow，只有网关）外的 B 不用，A 的日志记下警告；A 与 C 之间
+#     只出现经网关的中继（C 按 A 报告的中继回连），没有经 B 的。A↔B 照常直连。对照：C 改报“网关与 B”，A 经网关中继连上 C
 #
 # 用法：test/integration/m3a/adversary_lab.sh [证据输出目录]
 set -euo pipefail
@@ -39,6 +42,8 @@ docker_cleanup() {
   for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
   in_ns "$B" iptables -P FORWARD ACCEPT 2>/dev/null || true
   in_ns "$B" ip link del docker0 2>/dev/null || true
+  in_ns "$A" nft delete table ip lab_relay 2>/dev/null || true
+  in_ns "$C" nft delete table ip lab_relay 2>/dev/null || true
   umount -R "$DK" 2>/dev/null || true
 }
 trap 'exec 2>>"$W/cleanup.err"; docker_cleanup; lab_cleanup' EXIT
@@ -285,17 +290,17 @@ assert c["status"] == "fail" and "9100" in c["detail"], c
 PY
 # 只有地址转换、没有任何监听：照 Docker 不占宿主端口时的写法，外来的（prerouting）与本机发出的（output）各一条 DNAT，
 # 只转发往本机地址的连接。手写的端口转发、不占宿主端口的容器运行时都是这样；读监听清单看不出来。
-CIP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' web)"
+KIP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' web)"   # 容器地址（CIP 是 C 的底层地址，别覆盖）
 in_ns "$B" nft -f - <<NFT
 table ip lab_dnat {
-  chain pre { type nat hook prerouting priority -100; fib daddr type local tcp dport 9101 dnat to $CIP:80; }
-  chain out { type nat hook output priority -100; ip daddr != 127.0.0.0/8 fib daddr type local tcp dport 9101 dnat to $CIP:80; }
+  chain pre { type nat hook prerouting priority -100; fib daddr type local tcp dport 9101 dnat to $KIP:80; }
+  chain out { type nat hook output priority -100; ip daddr != 127.0.0.0/8 fib daddr type local tcp dport 9101 dnat to $KIP:80; }
 }
 NFT
 for _ in $(seq 50); do reach a "$BIP" 9101 && break; sleep 0.2; done
 in_ns "$B" ss -ltnpH >"$OUT/listen-nat-only.txt"
 reach a "$BIP" 9101 && ! grep -q ':9101 ' "$OUT/listen-nat-only.txt" \
-  && ok "只有地址转换：B 上没有任何进程监听 9101（listen-nat-only.txt），A 直接连 B 的底层地址 $BIP:9101 连得上（转给容器 $CIP 的 80）" \
+  && ok "只有地址转换：B 上没有任何进程监听 9101（listen-nat-only.txt），A 直接连 B 的底层地址 $BIP:9101 连得上（转给容器 $KIP 的 80）" \
   || bad "只有地址转换的发布没造出来：A→$BIP:9101 $(reach a "$BIP" 9101 && echo 通 || echo 不通)，监听 $(grep -c ':9101 ' "$OUT/listen-nat-only.txt" || true) 个"
 r="$(rc ctl b doctor --mesh-only 9101 --json)"; cp "$W/last.out" "$OUT/doctor-nat-only.json"
 python3 - "$OUT/doctor-nat-only.json" "$BIP" <<'PY' && [ "$r" = 1 ] && ok "声明 9101 仅组网可达：qiaoctl doctor 不通过，写明 TCP 9101 经 $BIP 连得上（本机自测）" || bad "doctor 没有指出只靠地址转换的发布入口（退出码 $r）：$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-nat-only.json" 2>/dev/null | trunc 120)"
@@ -306,6 +311,67 @@ PY
 note "本机自测只看得到对本机发出的连接也生效的转换（Docker 的写法就是这样）；只对外来连接生效的转换，本机试连连不上，须从别的主机核对（dev/16 T14）"
 in_ns "$B" nft delete table ip lab_dnat
 docker rm -f web >/dev/null
+
+say "== 5 被攻破的成员报告假中继（NET-01：中继只用自有网关）"
+start_qiaod a
+GVIP="${VIP[a]%.*}.1"   # 网关的组网地址：网段的第一个地址
+path_of() { ctl "$1" peers --json | python3 -c 'import json,sys
+d=json.load(sys.stdin); print(next((p.get("path","") for p in d.get("peers") or [] if p["device_id"]==sys.argv[1]), "?"))' "$2"; }   # 节点 对端设备 → 路径
+sed 's/"port":9300}/"port":9300},\n {"src":"'"${DEV[a]}"'","dst":"'"${DEV[c]}"'","proto":"tcp","port":22}/' "$W/p2.json" >"$W/p3.json"
+V3="$(pub "$W/p3.json")"
+note "第 $V3 版加一条 A→C tcp/22，A 才会去连 C（只探测有规则、有往来的对端，ADR 0016）"
+stop_qiaod c
+in_ns "$C" nft delete table inet qiao_guard 2>/dev/null || true
+for pair in "$A $CIP" "$C $AIP"; do set -- $pair; in_ns "$1" nft -f - <<NFT
+table ip lab_relay {
+  chain in { type filter hook input priority -5; ip saddr $2 ip protocol udp drop; }
+}
+NFT
+done
+touch "$W/rogue-relay.log"
+rogue_c() { # 向网关报告的中继…；R0 记下这一次之前日志的行数，之后只看新的行
+  local args=(); for r in "$@"; do args+=(--relay "$r"); done
+  R0=$(wc -l <"$W/rogue-relay.log")
+  ip netns exec "$C" "$BIN/rogue" --dir "$W/c" --unlock-file "$W/unlock" --listen "$CIP:4242" --tun rogue2 \
+    --lighthouse "$GVIP=$GIP:4242" "${args[@]}" >>"$W/rogue-relay.log" 2>&1 & RG=$!; PIDS+=($RG)
+  for _ in $(seq 50); do tail -n +$((R0 + 1)) "$W/rogue-relay.log" | grep -q READY && break; sleep 0.1; done
+}
+L0=$(wc -l <"$W/a.qiaod.log")
+rogue_c "${VIP[b]}"
+RQC="$(request a "${DEV[c]}" 22 --for 1h)" || true
+# A 先前与真 C 建过的隧道要等连接检查判定失效才拆；拆掉之后重新握手，才向网关问 C 的地址与中继。
+warned=no
+for _ in $(seq 120); do
+  tail -n +$((L0 + 1)) "$W/a.qiaod.log" | grep -q "relay not in relay_allow ignored.*relay=${VIP[b]}" && { warned=yes; break; }
+  sleep 0.5
+done
+tail -n +$((L0 + 1)) "$W/a.qiaod.log" | grep "relay_allow" | head -3 >"$OUT/fake-relay-a.log" || true
+# 之后 10 秒里 A 到 C 的路径。C 可以按 A 自己报告的中继（网关）回连 A（网关的打洞通知触发），所以“经网关中继”也是对的；
+# 要核对的是没有经过 B：C 发起的中继请求与经中继到达的握手都只经网关（rogue-relay.log 里是 C 一侧的上游日志）。
+seen=""; for _ in $(seq 20); do seen+=" $(path_of a "${DEV[c]}")"; sleep 0.5; done
+paths="$(tr -s ' ' '\n' <<<"$seen" | sed '/^$/d' | sort -u | paste -sd' ')"
+viab="$( { grep "send CreateRelayRequest" "$W/rogue-relay.log" | grep "relay=${VIP[b]}$"; grep "from=\"$BIP:[0-9]* (relayed)\"" "$W/rogue-relay.log"; } | wc -l || true)"
+viag="$(grep -c "from=\"$GIP:4242 (relayed)\"" "$W/rogue-relay.log" || true)"
+[ "$warned" = yes ] && [ -z "$(tr ' ' '\n' <<<"$paths" | grep -vx 'none\|relay')" ] && [ "$viab" = 0 ] \
+  && ok "C 向网关报告“我的中继是 B”：A 丢掉名单外的 B，日志记警告（fake-relay-a.log）；之后 10 秒 A 到 C 的路径只有 $paths，经中继到达 C 的握手 $viag 次都经网关、经 B 的 0 次（rogue-relay.log）" \
+  || bad "假中继：警告 $warned，A 到 C 的路径 $paths，经 B 的中继 $viab 次"
+reach a "${VIP[b]}" 22 && [ "$(path_of a "${DEV[b]}")" = direct ] && ok "A↔B 照常直连，A→B:22 连得上" || bad "A↔B 受影响：$(path_of a "${DEV[b]}")"
+kill "$RG" 2>/dev/null || true; wait "$RG" 2>/dev/null || true
+# 对照之前先等 A 拆掉到上一个 C 的隧道，否则看到的“经中继”是旧隧道。
+pc=""; for _ in $(seq 120); do pc="$(path_of a "${DEV[c]}")"; [ "$pc" = none ] && break; sleep 0.5; done
+[ "$pc" = none ] || bad "对照之前 A 到上一个 C 的隧道没有拆掉：$pc"
+rogue_c "$GVIP" "${VIP[b]}"
+newg=0; for _ in $(seq 120); do
+  pc="$(path_of a "${DEV[c]}")"
+  newg="$(tail -n +$((R0 + 1)) "$W/rogue-relay.log" | grep -c "from=\"$GIP:4242 (relayed)\"" || true)"
+  [ "$pc" = relay ] && [ "$newg" -ge 1 ] && break; sleep 0.5
+done
+newb="$(tail -n +$((R0 + 1)) "$W/rogue-relay.log" | { grep "send CreateRelayRequest" | grep "relay=${VIP[b]}$"; grep "from=\"$BIP:[0-9]* (relayed)\""; } | wc -l || true)"
+[ "$pc" = relay ] && [ "$newg" -ge 1 ] && [ "$newb" = 0 ] \
+  && ok "对照：C 改报“网关与 B”，A 与新起的 C 经网关中继连上（rogue-relay.log 后半：经网关的中继握手 $newg 次，经 B 的 0 次）" \
+  || bad "对照：A 到 C 的路径 $pc，经网关的中继握手 $newg 次，经 B 的 $newb 次"
+kill "$RG" 2>/dev/null || true; wait "$RG" 2>/dev/null || true
+cp "$W/rogue-relay.log" "$OUT/rogue-relay.log" 2>/dev/null || true
 
 say ""
 [ "$FAILS" = 0 ] && say "结果：全部通过" || say "结果：$FAILS 项未通过"

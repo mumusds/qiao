@@ -13,6 +13,9 @@
 //	                                    即攻击者改了自己的程序
 //	[--foreign-ca]                     不用网络的根证书：自己生成一张同名、同网段的根，给 A 的编号、地址与隧道公钥另签一张证书，
 //	                                    用来检查对端不接受不受信根签的证书（X01）
+//	[--lighthouse 组网地址=底层地址:端口 …]  向这个灯塔（网关）报告本机的候选地址与中继，和真的端点一样
+//	[--relay 组网地址 …]               向灯塔报告“本机的中继是这些”：被攻破的成员报一个名单外的中继，
+//	                                    用来检查别的端点只用名单里的中继（qiao.relay_allow，只有自有网关）
 package main
 
 import (
@@ -53,14 +56,18 @@ func main() {
 	var rs peers
 	flag.Var(&rs, "route", "经对端转送：前缀=经由的组网地址，可重复")
 	foreign := flag.Bool("foreign-ca", false, "用自己生成的根另签一张证书（不受信的根）")
+	var lhs peers
+	flag.Var(&lhs, "lighthouse", "灯塔：组网地址=底层地址:端口，可重复")
+	var relays peers
+	flag.Var(&relays, "relay", "向灯塔报告的本机中继（组网地址），可重复")
 	flag.Parse()
-	if err := run(*dir, *unlock, *listen, *tun, ps, rs, *foreign); err != nil {
+	if err := run(*dir, *unlock, *listen, *tun, ps, rs, lhs, relays, *foreign); err != nil {
 		fmt.Fprintln(os.Stderr, "rogue:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dir, unlockFile, listen, tun string, ps, rs peers, foreign bool) error {
+func run(dir, unlockFile, listen, tun string, ps, rs, lhs, relays peers, foreign bool) error {
 	secret, _, err := cli.Unlock(dir, unlockFile, false)
 	if err != nil {
 		return err
@@ -99,6 +106,15 @@ func run(dir, unlockFile, listen, tun string, ps, rs peers, foreign bool) error 
 		}
 		hosts[vip] = []string{under}
 	}
+	lighthouses := []string{} // 不写时为空列表：上游不接受 null
+	for _, p := range lhs {
+		vip, under, ok := strings.Cut(p, "=")
+		if !ok {
+			return fmt.Errorf("--lighthouse 须为 组网地址=底层地址:端口：%s", p)
+		}
+		hosts[vip] = []string{under}
+		lighthouses = append(lighthouses, vip)
+	}
 	var routes []any
 	for _, r := range rs {
 		pfx, via, ok := strings.Cut(r, "=")
@@ -114,7 +130,8 @@ func run(dir, unlockFile, listen, tun string, ps, rs peers, foreign bool) error 
 		"listen":          map[string]any{"host": ln.Addr().String(), "port": int(ln.Port())},
 		"tun":             map[string]any{"dev": tun, "mtu": 1300, "unsafe_routes": routes},
 		"static_host_map": hosts,
-		"lighthouse":      map[string]any{"am_lighthouse": false},
+		"lighthouse":      map[string]any{"am_lighthouse": false, "hosts": lighthouses, "interval": 10},
+		"relay":           map[string]any{"relays": append([]string{}, relays...), "use_relays": true, "am_relay": false},
 		"punchy":          map[string]any{"punch": true, "respond": true},
 		"logging":         map[string]any{"level": "info", "format": "text"},
 		"firewall":        map[string]any{"inbound_action": "drop", "outbound_action": "drop", "inbound": open, "outbound": open},
