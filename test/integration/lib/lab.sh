@@ -99,7 +99,7 @@ publish() { "${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --fi
 send() { in_ns "${NSOF[$1]}" python3 "$LIB/tcp.py" send "$2" "$3" "$4" "${5:-2}"; }  # 节点 目的 端口 内容 [超时]
 path() { ctl "$1" peers --json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin)
-print(next((p["path"] for p in d["peers"] if p["ip"]==sys.argv[1]), "absent"))' "$2" 2>/dev/null || echo "error"; }  # 节点 对端地址
+print(next((p.get("path") or "absent" for p in d["peers"] if p["ip"]==sys.argv[1]), "absent"))' "$2" 2>/dev/null || echo "error"; }  # 节点 对端地址
 wait_path() { # 节点 对端地址 期望 最长秒 → 打印耗时毫秒
   local t0; t0=$(ms)
   for _ in $(seq $(( $4 * 5 ))); do [ "$(path "$1" "$2")" = "$3" ] && { echo $(( $(ms) - t0 )); return 0; }; sleep 0.2; done

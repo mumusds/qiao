@@ -70,7 +70,7 @@ bad = [r["node"] for r in rows if r["d"] is None]
 ok = [r for r in rows if r["d"] is not None]
 on = sum(r["d"]["control"] == "online" for r in ok)
 seqs = sorted({r["d"]["proof_sequence"] for r in ok})
-direct = sum(any(p["ip"] == r["next"] and p["path"] == "direct" for p in r["d"]["peers"]) for r in ok)
+direct = sum(any(p["ip"] == r["next"] and p.get("path") == "direct" for p in r["d"]["peers"]) for r in ok)
 unsent = sum(r["d"]["audit"]["unsent"] for r in ok)
 rej = [r["node"] for r in ok if r["d"]["audit"].get("rejected")]
 drops = {k: sum(r["d"][k] for r in ok) for k in ("drop_out_dst", "drop_out_src", "drop_in_src")}

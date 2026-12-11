@@ -119,7 +119,7 @@ sleep 0.5
 send() { in_ns "$1" python3 "$LIB/tcp.py" send "$2" "$3" "$4" "${5:-2}"; }  # ns 目的 端口 内容 [超时]
 path() { in_ns "$1" "$BIN/qiaoctl" peers --dir "$W/$2" --json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin)
-print(next((p["path"] for p in d["peers"] if p["ip"]==sys.argv[1]), "absent"))' "$3" 2>/dev/null || echo "error"; }
+print(next((p.get("path") or "absent" for p in d["peers"] if p["ip"]==sys.argv[1]), "absent"))' "$3" 2>/dev/null || echo "error"; }
 wait_path() { # ns 名称 对端地址 期望 最长秒 → 打印耗时毫秒
   local t0; t0=$(ms)
   for _ in $(seq $(( $5 * 5 ))); do [ "$(path "$1" "$2" "$3")" = "$4" ] && { echo $(( $(ms) - t0 )); return 0; }; sleep 0.2; done
@@ -145,7 +145,8 @@ NFT
 unblock_ab() { in_ns "$A" nft delete table inet m1b_block; }
 
 say "== 没有策略时（默认拒绝）"
-[ "$(path "$A" a "${VIP[b]}")" = absent ] && ok "没有规则：A 的对端表为空" || bad "没有规则却出现对端"
+# 成员目录里的设备只列出身份，没有数据路径（qiaod 不输出 path）；与本机有规则的对端才有路径。
+[ "$(path "$A" a "${VIP[b]}")" = absent ] && ok "没有规则：A 与 B 之间没有数据路径（B 至多作为成员目录里的一项出现）" || bad "没有规则却有到 B 的数据路径：$(path "$A" a "${VIP[b]}")"
 send "$A" "${VIP[b]}" 8080 x 1 >/dev/null 2>&1 && bad "没有策略却连通" || ok "没有策略：A 访问不了 B"
 
 cat >"$W/policy.json" <<JSON
