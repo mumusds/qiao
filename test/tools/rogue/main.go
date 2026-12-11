@@ -11,9 +11,13 @@
 //	                                    上游在发送一侧就会丢掉内层目的不在对端证书网络里的包；要让包真的送到对端，
 //	                                    构建时用 go build -overlay 换一份去掉出站检查的 firewall.go（见 m2b/interrupt_lab.sh），
 //	                                    即攻击者改了自己的程序
+//	[--foreign-ca]                     不用网络的根证书：自己生成一张同名、同网段的根，给 A 的编号、地址与隧道公钥另签一张证书，
+//	                                    用来检查对端不接受不受信根签的证书（X01）
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -21,10 +25,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 	nebula "github.com/mumusds/qiao/third_party/nebula"
 	"github.com/mumusds/qiao/third_party/nebula/cert"
 	"github.com/mumusds/qiao/third_party/nebula/config"
@@ -46,14 +52,15 @@ func main() {
 	flag.Var(&ps, "peer", "静态对端：组网地址=底层地址:端口，可重复")
 	var rs peers
 	flag.Var(&rs, "route", "经对端转送：前缀=经由的组网地址，可重复")
+	foreign := flag.Bool("foreign-ca", false, "用自己生成的根另签一张证书（不受信的根）")
 	flag.Parse()
-	if err := run(*dir, *unlock, *listen, *tun, ps, rs); err != nil {
+	if err := run(*dir, *unlock, *listen, *tun, ps, rs, *foreign); err != nil {
 		fmt.Fprintln(os.Stderr, "rogue:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dir, unlockFile, listen, tun string, ps, rs peers) error {
+func run(dir, unlockFile, listen, tun string, ps, rs peers, foreign bool) error {
 	secret, _, err := cli.Unlock(dir, unlockFile, false)
 	if err != nil {
 		return err
@@ -73,6 +80,12 @@ func run(dir, unlockFile, listen, tun string, ps, rs peers) error {
 	var boot core.Bootstrap
 	if err := json.Unmarshal(raw, &boot); err != nil {
 		return err
+	}
+	caPEM := boot.Trust.CACertPEM
+	if foreign {
+		if certPEM, caPEM, err = foreignCert(certPEM, caPEM); err != nil {
+			return err
+		}
 	}
 	ln, err := netip.ParseAddrPort(listen)
 	if err != nil {
@@ -96,7 +109,7 @@ func run(dir, unlockFile, listen, tun string, ps, rs peers) error {
 	}
 	open := []any{map[string]any{"port": "any", "proto": "any", "host": "any"}}
 	cfg := map[string]any{
-		"pki":             map[string]any{"ca": boot.Trust.CACertPEM, "cert": string(certPEM), "key": string(cert.MarshalPrivateKeyToPEM(cert.Curve_CURVE25519, key.PrivateForTunnel()))},
+		"pki":             map[string]any{"ca": caPEM, "cert": string(certPEM), "key": string(cert.MarshalPrivateKeyToPEM(cert.Curve_CURVE25519, key.PrivateForTunnel()))},
 		"cipher":          "aes",
 		"listen":          map[string]any{"host": ln.Addr().String(), "port": int(ln.Port())},
 		"tun":             map[string]any{"dev": tun, "mtu": 1300, "unsafe_routes": routes},
@@ -129,4 +142,41 @@ func run(dir, unlockFile, listen, tun string, ps, rs peers) error {
 	fmt.Println("READY")
 	go ctrl.ShutdownBlock()
 	return ctrl.Wait()
+}
+
+// foreignCert 生成一张与网络根同名、同网段的自签根，用它给原证书的编号、地址与公钥另签一张证书。
+// 返回新证书与“新根 + 网络根”：本节点两张根都信，对端只信网络根。
+func foreignCert(certPEM []byte, caPEM string) ([]byte, string, error) {
+	real, _, err := cert.UnmarshalCertificateFromPEM(certPEM)
+	if err != nil {
+		return nil, "", err
+	}
+	netCA, _, err := cert.UnmarshalCertificateFromPEM([]byte(caPEM))
+	if err != nil {
+		return nil, "", err
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, "", err
+	}
+	sign := func(tbs []byte) ([]byte, error) { return ed25519.Sign(priv, tbs), nil }
+	now := time.Now()
+	ca, err := nebcert.NewCA(netCA.Name(), netCA.Networks()[0], pub, now.Add(-time.Hour), now.Add(24*time.Hour), sign)
+	if err != nil {
+		return nil, "", err
+	}
+	c, err := nebcert.Issue(ca, sign, nebcert.Request{DeviceID: real.Name(), VirtualIP: real.Networks()[0].Addr(),
+		TunnelPublicKey: real.PublicKey(), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(12 * time.Hour)})
+	if err != nil {
+		return nil, "", err
+	}
+	cp, err := c.MarshalPEM()
+	if err != nil {
+		return nil, "", err
+	}
+	fp, err := ca.MarshalPEM()
+	if err != nil {
+		return nil, "", err
+	}
+	return cp, string(fp) + caPEM, nil
 }

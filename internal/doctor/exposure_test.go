@@ -1,8 +1,11 @@
 package doctor
 
 import (
+	"context"
+	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -59,5 +62,55 @@ func TestExposureFindings(t *testing.T) {
 	fail, warn, info = exposureFindings(ls, self, nil, nil, 4243)
 	if len(fail) != 0 || len(warn) != 0 || strings.Join(info, ",") != "22,443" {
 		t.Errorf("无声明：%v %v %v", fail, warn, info)
+	}
+}
+
+func TestProbeMeshOnly(t *testing.T) {
+	// 9100 只有地址转换、没有监听（关掉用户态代理的容器发布）：只有试连看得出来。
+	open := map[netip.AddrPort]bool{netip.MustParseAddrPort("192.0.2.20:9100"): true, netip.MustParseAddrPort("[2001:db8::20]:9100"): true}
+	var mu sync.Mutex
+	var tried []string
+	dial := func(_ context.Context, ap netip.AddrPort) bool {
+		mu.Lock()
+		tried = append(tried, ap.String())
+		mu.Unlock()
+		return open[ap]
+	}
+	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.20"), netip.MustParseAddr("2001:db8::20"), netip.MustParseAddr("172.17.0.1")}
+	got := probeMeshOnly(context.Background(), addrs, []uint16{9100, 22}, dial)
+	want := []string{"TCP 9100 经 192.0.2.20 连得上（本机自测）", "TCP 9100 经 2001:db8::20 连得上（本机自测）"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %v", got)
+	}
+	if len(tried) != 6 {
+		t.Errorf("每个端口在每个地址上都应试连：%v", tried)
+	}
+	if got := probeMeshOnly(context.Background(), addrs, nil, dial); len(got) != 0 {
+		t.Errorf("没有声明时不试连：%v", got)
+	}
+}
+
+func TestProbeAddrsSkipsLoopbackAndOverlay(t *testing.T) {
+	// 回环接口与组网段的地址不在其中；不论本机有哪些接口，结果里都不该出现它们。
+	overlay := netip.MustParsePrefix("10.77.0.0/24")
+	for _, a := range probeAddrs("qiao0", overlay) {
+		if a.IsLoopback() || a.IsLinkLocalUnicast() || overlay.Contains(a) {
+			t.Errorf("不该试连 %s", a)
+		}
+	}
+}
+
+func TestDialProbe(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	ap := netip.MustParseAddrPort(ln.Addr().String())
+	if !dialProbe(context.Background(), ap) {
+		t.Error("有监听时应连得上")
+	}
+	ln.Close()
+	if dialProbe(context.Background(), ap) {
+		t.Error("监听关掉后不应连得上")
 	}
 }

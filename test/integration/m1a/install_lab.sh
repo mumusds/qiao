@@ -26,7 +26,7 @@ LOG="$OUT/install_lab.txt"
 W="$(mktemp -d)"
 BIN="$W/bin"
 export GOTOOLCHAIN=auto
-for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
+source test/integration/lib/bin.sh   # BIN、QIAO_BUILT：源码编译或签名的候选包
 
 G="$(lab_ns g)"; S="$(lab_ns s)"; A="$(lab_ns a)"; B="$(lab_ns b)"; C="$(lab_ns c)"
 GIP="$(lab_ip g)"
@@ -35,6 +35,7 @@ FAILS=0
 say() { echo "$*" | tee -a "$LOG"; }
 ok() { say "  通过  $*"; }
 bad() { say "  未通过 $*"; FAILS=$((FAILS + 1)); }
+say "  程序：$QIAO_BUILT"
 check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
 in_ns() { local ns="$1"; shift; ip netns exec "$ns" "$@"; }
 rc() { set +e; "$@" >"$W/last.out" 2>&1; local r=$?; set -e; echo $r; }

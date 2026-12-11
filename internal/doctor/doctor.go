@@ -141,7 +141,7 @@ func Run(ctx context.Context, o Options) *Report {
 	r.checkDataPath(live)
 	r.checkProof(live, o.Now)
 	r.checkAudit(live)
-	r.checkExposure(live, ip, o.MeshOnly, peerctl.DefaultPort)
+	r.checkExposure(ctx, live, ip, o.MeshOnly, peerctl.DefaultPort, probeAddrs(o.Tun, overlay))
 	return r.finish()
 }
 

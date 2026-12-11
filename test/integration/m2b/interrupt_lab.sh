@@ -28,7 +28,8 @@ LOG="$OUT/interrupt_lab.txt"
 : >"$LOG"
 ROUNDS="${ROUNDS:-100}"
 source test/integration/lib/lab.sh
-go build -tags qiaofault -o "$BIN/qiaod" ./cmd/qiaod
+mkdir -p "$W/fault"; go build -tags qiaofault -o "$W/fault/qiaod" ./cmd/qiaod; cp "$W/fault/qiaod" "$BIN/qiaod"
+note "qiaod 换成故障注入构建（当前源码 $(git rev-parse --short=12 HEAD 2>/dev/null)，-tags qiaofault）；其余程序照上"
 # 失陷的 A 改了自己的程序：上游在发送一侧就会丢掉内层目的不在对端证书网络里的包（firewall.go 的 Drop，出站方向），
 # 那样包根本到不了 B，测不到 B 一侧。构建测试工具时用 -overlay 换一份去掉出站检查的 firewall.go；third_party 不动，qiaod 不受影响。
 python3 - third_party/nebula/firewall.go "$W/rogue-firewall.go" <<'PY'
