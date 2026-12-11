@@ -132,7 +132,7 @@ ip netns exec "$B" /usr/sbin/sshd -D -e -p 22 -o "ListenAddress=${VIP[b]}" -h "$
 SSH=(in_ns "$A" ssh -i "$W/ssh/id" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5
   -o ServerAliveInterval=2 -o ServerAliveCountMax=15 -o LogLevel=ERROR "root@${VIP[b]}")
 for _ in $(seq 30); do [ "$("${SSH[@]}" 'echo qiao-ssh-ok' 2>/dev/null)" = qiao-ssh-ok ] && break; sleep 0.5; done
-( "${SSH[@]}" 'while true; do date +%s%3N; sleep 0.2; done' 2>/dev/null >"$W/ssh.stream" ) & SSHLONG=$!; PIDS+=($SSHLONG)
+( "${SSH[@]}" 'while date +%s%3N; do sleep 0.2; done' 2>/dev/null >"$W/ssh.stream" ) & SSHLONG=$!; PIDS+=($SSHLONG)
 sleep 3
 [ "$(wc -l <"$W/ssh.stream")" -gt 5 ] && ok "A→B 的 SSH 长会话在输出" || bad "SSH 长会话没有输出"
 send a "${VIP[c]}" 22 x 1 >/dev/null 2>&1 && bad "A 没有授权却连上了 C" || ok "A 往 C 的组网地址发包（没有授权）：连不上"
