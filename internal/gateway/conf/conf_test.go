@@ -29,3 +29,15 @@ func TestLoadRejectsUnknownSettings(t *testing.T) {
 		}
 	}
 }
+
+// 隧道套接字缓冲：不写取默认；负数与超过上限的值拒绝，不静默截断。
+func TestValidateTunnelBuffer(t *testing.T) {
+	base := Config{Listen: "127.0.0.1:8443", TunnelListen: "0.0.0.0:4242", TunnelPublic: "198.51.100.1:4242"}
+	for v, ok := range map[int]bool{0: true, 1 << 20: true, MaxTunnelBuffer: true, -1: false, MaxTunnelBuffer + 1: false} {
+		c := base
+		c.TunnelBuffer = v
+		if err := c.Validate(); (err == nil) != ok {
+			t.Errorf("tunnel_buffer=%d：%v", v, err)
+		}
+	}
+}

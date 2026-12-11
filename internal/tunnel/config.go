@@ -35,6 +35,11 @@ type Tuning struct {
 	IdleTimeout time.Duration
 	// RelayRate：每个节点每秒可经网关中继转发的字节数，超出的包丢弃（GW-02“中继按已认证节点设置速率”）。网关用。
 	RelayRate int64
+	// SocketBuffer：隧道 UDP 套接字的收、发缓冲各多少字节（上游 listen.read_buffer、write_buffer）。
+	// 系统默认（net.core.rmem_default，通常约 208 KiB）放不下突发，多出的包在套接字上就丢了（NFR-05 突发）。
+	// 有 CAP_NET_ADMIN（qiaod）时不受 net.core.rmem_max 限制；没有（网关）时内核按 rmem_max、wmem_max 截断，上游记一条警告。
+	// 0 取默认值；负数表示不设、用系统默认。
+	SocketBuffer int
 }
 
 // 默认值（docs/dev/10）。
@@ -45,6 +50,9 @@ const (
 	DefaultIdleTimeout        = 10 * time.Minute
 	DefaultRelayRate          = 100_000_000 / 8 // 每节点 100 Mbit/s，高于 NFR-04 的中继目标 50 Mbit/s
 	MinRelayRate              = 1_000_000 / 8   // 1 Mbit/s
+	// DefaultSocketBuffer 取值见 M3-A 第十三批的突发丢包对比（dev/10）。
+	DefaultSocketBuffer = 4 << 20
+	MaxSocketBuffer     = 64 << 20
 )
 
 func (t Tuning) withDefaults() Tuning {
@@ -78,6 +86,9 @@ func (t Tuning) withDefaults() Tuning {
 	if t.RelayRate == 0 {
 		t.RelayRate = DefaultRelayRate
 	}
+	if t.SocketBuffer == 0 {
+		t.SocketBuffer = DefaultSocketBuffer
+	}
 	return t
 }
 
@@ -103,6 +114,8 @@ func (t Tuning) check() error {
 		return fmt.Errorf("tunnel: 空闲回收不能少于 1 分钟：%s", t.IdleTimeout)
 	case t.RelayRate < MinRelayRate:
 		return fmt.Errorf("tunnel: 中继限速不能低于 1 Mbit/s：%d 字节/秒", t.RelayRate)
+	case t.SocketBuffer > MaxSocketBuffer:
+		return fmt.Errorf("tunnel: 套接字缓冲不能超过 %d MiB：%d 字节", MaxSocketBuffer>>20, t.SocketBuffer)
 	}
 	return nil
 }
@@ -131,10 +144,14 @@ type renderInput struct {
 // 调试 SSH、DNS 应答、统计上报、本机信息接口在裁剪时已删除，写了也不存在。
 func render(in renderInput) (string, error) {
 	t := in.tun.withDefaults()
+	listen := map[string]any{"host": in.listen.Addr().String(), "port": int(in.listen.Port())}
+	if t.SocketBuffer > 0 {
+		listen["read_buffer"], listen["write_buffer"] = t.SocketBuffer, t.SocketBuffer
+	}
 	cfg := map[string]any{
 		"pki":    map[string]any{"ca": in.ca, "cert": in.cert, "key": in.key},
 		"cipher": cipherOr(in.cipher),
-		"listen": map[string]any{"host": in.listen.Addr().String(), "port": int(in.listen.Port())},
+		"listen": listen,
 		"tun": map[string]any{
 			"drop_local_broadcast": true,
 			"drop_multicast":       true,

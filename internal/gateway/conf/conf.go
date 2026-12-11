@@ -41,6 +41,9 @@ type Config struct {
 	TunnelIdle string `json:"tunnel_idle,omitempty"`
 	// RelayRateMbit：每台设备经网关中继转发的速率上限（Mbit/s），超出的包丢弃（GW-02）。默认 100，范围 1～100000。
 	RelayRateMbit int `json:"relay_rate_mbit,omitempty"`
+	// TunnelBuffer：隧道 UDP 套接字的收、发缓冲各多少字节（上游 listen.read_buffer、write_buffer），接住中继的突发。
+	// 不写取默认 4 MiB，上限 64 MiB（dev/10）。网关不以特权运行，内核按主机的 net.core.rmem_max、wmem_max 截断（dev/17 第 3.2 节）。
+	TunnelBuffer int `json:"tunnel_buffer,omitempty"`
 	// Directory、Presence 见各自的说明；nil 取默认。
 	Directory *Directory `json:"directory,omitempty"`
 	Presence  *Presence  `json:"presence,omitempty"`
@@ -184,6 +187,9 @@ func Dur(v string, def time.Duration) time.Duration {
 	return def
 }
 
+// MaxTunnelBuffer 与 tunnel.MaxSocketBuffer 相同（64 MiB）；这里另写一份，配置包不依赖隧道包。
+const MaxTunnelBuffer = 64 << 20
+
 // RelayEnabled 返回是否提供中继。
 func (c *Config) RelayEnabled() bool { return c.Relay == nil || *c.Relay }
 
@@ -219,6 +225,9 @@ func (c *Config) Validate() error {
 	}
 	if c.RelayRateMbit < 0 || c.RelayRateMbit > 100000 {
 		return fmt.Errorf("conf: relay_rate_mbit 须在 1 与 100000 之间（不写取默认 100），实际 %d", c.RelayRateMbit)
+	}
+	if c.TunnelBuffer < 0 || c.TunnelBuffer > MaxTunnelBuffer {
+		return fmt.Errorf("conf: tunnel_buffer 须在 1 与 %d 字节之间（不写取默认 4 MiB），实际 %d", MaxTunnelBuffer, c.TunnelBuffer)
 	}
 	if c.Devices != nil && c.Devices.CertWarnBefore != "" {
 		if d, err := time.ParseDuration(c.Devices.CertWarnBefore); err != nil || d <= 0 {

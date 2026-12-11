@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -354,12 +355,14 @@ func startTunnel(dir, unlockFile string, cfg *conf.Config, trust *core.TrustBund
 	}
 	t, err := tunnel.Start(tunnel.Config{Gateway: true, CAPEM: []byte(trust.CACertPEM), CertPEM: crt, Key: key,
 		Self: preflight.GatewayAddr(trust.Prefix()), Overlay: trust.Prefix(), Listen: listen, Relay: cfg.RelayEnabled(), Logger: log,
-		Tuning: tunnel.Tuning{IdleTimeout: conf.Dur(cfg.TunnelIdle, tunnel.DefaultIdleTimeout), RelayRate: cfg.RelayRate(tunnel.DefaultRelayRate)}})
+		Tuning: tunnel.Tuning{IdleTimeout: conf.Dur(cfg.TunnelIdle, tunnel.DefaultIdleTimeout), RelayRate: cfg.RelayRate(tunnel.DefaultRelayRate),
+			SocketBuffer: cfg.TunnelBuffer}})
 	if err != nil {
 		return nil, err
 	}
 	t.SetQueryFilter(syn.Allowed)
-	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled(), "relay_rate_mbit", cfg.RelayRate(tunnel.DefaultRelayRate)*8/1_000_000)
+	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled(), "relay_rate_mbit", cfg.RelayRate(tunnel.DefaultRelayRate)*8/1_000_000,
+		"tunnel_buffer", cmp.Or(cfg.TunnelBuffer, tunnel.DefaultSocketBuffer))
 	return t, nil
 }
 

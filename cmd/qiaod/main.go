@@ -57,6 +57,7 @@ type options struct {
 	certOverlap, certWarn        time.Duration
 	promoteCool, promoteMax      time.Duration
 	retryMax                     time.Duration
+	tunBuf                       int
 }
 
 func main() {
@@ -91,6 +92,7 @@ func main() {
 	fs.DurationVar(&o.promoteCool, "promote-cooldown", tunnel.DefaultPromoteCooldown, "直连失效后这么久之内不探测直连、留在中继上（NET-01 回切冷却）")
 	fs.DurationVar(&o.promoteMax, "promote-interval-max", tunnel.DefaultPromoteIntervalMax, "冷却之后探测直连的间隔上限：从 5 秒（不超过上限）起每次翻倍（NET-01、规格“限制探测频率”）")
 	fs.DurationVar(&o.retryMax, "retry-interval-max", 8*time.Second, "到对端没有可用数据路径时自动重试的间隔上限：从 --probe-interval 起每次翻倍（规格 L328 退避重试；受 NFR-04 网络恢复后 10 秒内重连约束）")
+	fs.IntVar(&o.tunBuf, "tunnel-buffer", tunnel.DefaultSocketBuffer, "隧道 UDP 套接字的收、发缓冲各多少字节，接住突发（NFR-05）；0 = 用系统默认")
 	fs.Parse(os.Args[1:])
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if o.staleAfter <= 0 {
@@ -101,6 +103,12 @@ func main() {
 	}
 	if o.probeEvery < time.Second || o.retryMax < time.Second || o.promoteCool < time.Second || o.promoteMax < time.Second {
 		cli.Die(program, cli.ExitUsage, errors.New("--probe-interval、--retry-interval-max、--promote-cooldown、--promote-interval-max 都不能少于 1 秒"))
+	}
+	if o.tunBuf < 0 || o.tunBuf > tunnel.MaxSocketBuffer {
+		cli.Die(program, cli.ExitUsage, fmt.Errorf("--tunnel-buffer 须在 0～%d 之间", tunnel.MaxSocketBuffer))
+	}
+	if o.tunBuf == 0 {
+		o.tunBuf = -1 // 不设，用系统默认
 	}
 	if o.requestTTL < grants.MinPendingTTL || o.requestTTL > grants.MaxPendingTTL {
 		cli.Die(program, cli.ExitUsage, fmt.Errorf("--request-ttl 须在 %s～%s 之间（现为 %s）", grants.MinPendingTTL, grants.MaxPendingTTL, o.requestTTL))
@@ -189,7 +197,7 @@ func run(o options) error {
 	tn, err := tunnel.Start(tunnel.Config{CAPEM: []byte(boot.Trust.CACertPEM), CertPEM: en.CertPEM, Key: tunKey,
 		Self: ip, Overlay: overlay, Listen: listen, GatewayUnderlay: boot.GatewayTunnel,
 		TunName: o.tun, Tun: f, MTU: o.mtu, ControlPort: uint16(o.controlPort), Logger: log,
-		Tuning: tunnel.Tuning{PromoteCooldown: o.promoteCool, PromoteIntervalMax: o.promoteMax, PromoteInterval: min(tunnel.DefaultPromoteInterval, o.promoteMax)}})
+		Tuning: tunnel.Tuning{PromoteCooldown: o.promoteCool, PromoteIntervalMax: o.promoteMax, PromoteInterval: min(tunnel.DefaultPromoteInterval, o.promoteMax), SocketBuffer: o.tunBuf}})
 	if err != nil {
 		f.Close()
 		return err

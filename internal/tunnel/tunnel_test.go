@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -280,7 +281,8 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 		t.Errorf("重复或不合规的规则没有被去掉: %s", a)
 	}
 	for _, want := range []string{`"relays":["10.77.0.1"]`, `"relay_allow":["10.77.0.1"]`, `"hosts":["10.77.0.1"]`, `"inbound_action":"drop"`, `"outbound_action":"drop"`, `"cipher":"aes"`,
-		`"promote_cooldown":"30s"`, `"promote_interval":"5s"`, `"promote_interval_max":"20s"`} {
+		`"promote_cooldown":"30s"`, `"promote_interval":"5s"`, `"promote_interval_max":"20s"`,
+		fmt.Sprintf(`"read_buffer":%d`, DefaultSocketBuffer), fmt.Sprintf(`"write_buffer":%d`, DefaultSocketBuffer)} {
 		if !strings.Contains(a, want) {
 			t.Errorf("缺少 %s", want)
 		}
@@ -291,6 +293,14 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 			t.Errorf("网关配置缺少 %s", want)
 		}
 	}
+	if !strings.Contains(gw, fmt.Sprintf(`"read_buffer":%d`, DefaultSocketBuffer)) {
+		t.Error("网关的套接字缓冲没有设")
+	}
+	sys := in
+	sys.tun.SocketBuffer = -1
+	if c, _ := render(sys); strings.Contains(c, "_buffer") {
+		t.Error("套接字缓冲为负时应当不设、用系统默认")
+	}
 	if strings.Contains(gw, "promote_") || strings.Contains(a, "drop_inactive") {
 		t.Error("回切冷却只给端点，空闲回收只给网关")
 	}
@@ -299,7 +309,7 @@ func TestRenderIsFixedAndMinimal(t *testing.T) {
 	}
 	// 超出范围的值被拒绝，不静默截断。
 	for _, bad := range []Tuning{{AliveInterval: 1500 * time.Millisecond}, {PendingDeletion: 500 * time.Millisecond}, {PromoteCooldown: time.Millisecond},
-		{PromoteInterval: 10 * time.Second, PromoteIntervalMax: 5 * time.Second}, {IdleTimeout: 30 * time.Second}} {
+		{PromoteInterval: 10 * time.Second, PromoteIntervalMax: 5 * time.Second}, {IdleTimeout: 30 * time.Second}, {SocketBuffer: MaxSocketBuffer + 1}} {
 		if bad.withDefaults().check() == nil {
 			t.Errorf("%+v 应被拒绝", bad)
 		}
