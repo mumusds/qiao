@@ -9,10 +9,10 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT)
 CMDS    := qiao-gateway qiaod qiaoctl qiao-admin qiao-install
 
 # 本项目自己的包。third_party/ 下是提取的上游代码，单独测试、不重新排版。
-OWN      := ./cmd/... ./internal/... ./test/...
+OWN      := ./cmd/... ./internal/... ./test/... ./desktop/... ./scripts/...
 UPSTREAM := ./third_party/nebula/...
 
-.PHONY: all build test race lint fmt check-env lab-up lab-down lab-status docs-check clean upstream-check upstream-test tray-test tray-gui-test
+.PHONY: all build test race lint fmt check-env lab-up lab-down lab-status docs-check clean upstream-check upstream-test tray-test tray-gui-test release rebuild-check
 
 all: lint test tray-test build
 
@@ -39,12 +39,12 @@ race: ## 带竞争检测的测试（需要 cgo 与 C 编译器）
 	CGO_ENABLED=1 go test -race $(OWN)
 
 lint: ## gofmt 与 go vet
-	@out=$$(gofmt -l cmd internal test desktop deploy); if [ -n "$$out" ]; then echo "需要 gofmt:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l cmd internal test desktop deploy scripts); if [ -n "$$out" ]; then echo "需要 gofmt:"; echo "$$out"; exit 1; fi
 	go vet ./...
 	go vet -tags qiaofault ./cmd/qiaod
 
 fmt:
-	gofmt -w cmd internal test
+	gofmt -w cmd internal test desktop deploy scripts
 
 # 托盘（Python，ADR 0006）。单元测试只用标准库；界面冒烟需要系统 Python 的 GTK 4 绑定、xvfb 与 dbus。
 TRAY_PY ?= /usr/bin/python3
@@ -56,6 +56,13 @@ tray-test: ## 托盘的单元测试（接口客户端与显示逻辑，不需要
 tray-gui-test: ## 在虚拟显示里建出管理窗与卡片并截图（apt-get install -y python3-gi gir1.2-gtk-4.0 xvfb dbus-x11）
 	cd desktop && GSK_RENDERER=cairo GTK_A11Y=none dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24" \
 		$(TRAY_PY) -m qiao_tray.tests.gui_smoke $(TRAY_SHOTS)
+
+# 发行构建（M3-A；SC-01、SC-02）：静态、去路径、时间取提交时间，产物只由提交决定。工作区须干净。
+release: ## 发行构建到 dist/：三个组件包、SBOM、第三方许可证、离线构建材料（RELEASE_VERSION=v1.0.0-rc.1）
+	RELEASE_VERSION=$(RELEASE_VERSION) scripts/release/build.sh
+
+rebuild-check: ## 在两份全新克隆里各做一次发行构建并逐个比较 SHA-256（第二次离线、换用户与路径；需 root）
+	RELEASE_VERSION=$(RELEASE_VERSION) scripts/release/rebuild.sh
 
 check-env: ## 检查本机开发依赖
 	@scripts/check-env.sh

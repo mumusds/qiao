@@ -18,3 +18,16 @@ jobs:
       - run: make docs-check
       - run: make upstream-check
       - run: make upstream-test
+  release:
+    # 发行构建与独立重建比较（SC-02），不签名。乙在断网的命名空间里以 nobody 账户只用离线材料构建，需要 sudo。
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make release RELEASE_VERSION=v0.0.0-ci
+      - run: sudo env "PATH=$PATH" RELEASE_VERSION=v0.0.0-ci scripts/release/rebuild.sh HEAD rebuild.txt
+      - run: cat rebuild.txt
+        if: always()

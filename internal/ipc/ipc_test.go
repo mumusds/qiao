@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -161,6 +163,52 @@ func TestRoleOf(t *testing.T) {
 	empty := &Authorizer{SelfUID: 777, Groups: func(uint32) ([]string, error) { return []string{""}, nil }}
 	if empty.RoleOf(1000) != RoleNone {
 		t.Error("空组名不应授予任何权限")
+	}
+}
+
+// TestSystemGroups 核对查系统账户库的结果与 /etc/passwd、/etc/group 的原文一致。发行构建关掉 cgo，
+// 账户与组改由纯 Go 读这两个文件（看不到 LDAP、SSSD 里的账户与组，见 docs/evidence/M3-A 的限度），
+// scripts/release/build.sh 用 CGO_ENABLED=0 跑这一项。
+func TestSystemGroups(t *testing.T) {
+	uid := os.Getuid()
+	passwd, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		t.Skip("没有 /etc/passwd")
+	}
+	name, gid := "", ""
+	for _, l := range strings.Split(string(passwd), "\n") {
+		if f := strings.Split(l, ":"); len(f) >= 4 && f[2] == fmt.Sprint(uid) {
+			name, gid = f[0], f[3]
+			break
+		}
+	}
+	if name == "" {
+		t.Skip("当前账户不在 /etc/passwd 里")
+	}
+	group, err := os.ReadFile("/etc/group")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, l := range strings.Split(string(group), "\n") {
+		f := strings.Split(l, ":")
+		if len(f) < 4 {
+			continue
+		}
+		if f[2] == gid || slices.Contains(strings.Split(f[3], ","), name) {
+			want[f[0]] = true
+		}
+	}
+	got, err := systemGroups(uint32(uid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, g := range got {
+		have[g] = true
+	}
+	if !maps.Equal(have, want) {
+		t.Errorf("账户 %s 的组：查得 %v，/etc/group 里是 %v", name, got, want)
 	}
 }
 
