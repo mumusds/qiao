@@ -288,18 +288,30 @@ func serve(dir, unlockFile, installRoot string) error {
 		return err
 	}
 	log.Info("网关控制服务已启动", "listen", cfg.Listen, "network", trust.NetworkID, "tls_pin", pin)
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+	return serveUntil(ctx, func() error { return srv.ServeTLS(ln, "", "") }, func(sctx context.Context) {
 		if site != nil {
 			site.Shutdown(sctx)
 		}
 		srv.Shutdown(sctx)
+	})
+}
+
+// serveUntil 运行 serve，直到 ctx 取消后关停；返回前等 shutdown 做完（在途请求答完或 5 秒到）。
+// http.Server 的 Serve 在关停一开始就返回 ErrServerClosed：不等的话，调用方随即关库，
+// 在途的请求（包括关停时被叫醒的状态提示）就会读到已关闭的库。
+func serveUntil(ctx context.Context, serve func() error, shutdown func(context.Context)) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutdown(sctx)
 	}()
-	if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
+	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-done
 	return nil
 }
 
