@@ -738,8 +738,11 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			return err
 		}
 		if *asJSON {
-			return json.NewEncoder(os.Stdout).Encode(map[string]any{"policy_version": st.PolicyVersion, "proof_valid_until": st.ProofValidUntil,
-				"proof_problem": st.ProofProblem, "unfinished": st.Unfinished, "halt": st.Halt, "outbound": st.Outbound, "inbound": st.Inbound})
+			// 生效策略摘要（POL-06）：版本与证明、与本机有关的中央规则、两个方向的授权及各自的生效理由。
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{"updated_at": st.UpdatedAt, "policy_version": st.PolicyVersion,
+				"proof_sequence": st.ProofSequence, "proof_valid_until": st.ProofValidUntil,
+				"proof_problem": st.ProofProblem, "unfinished": st.Unfinished, "halt": st.Halt, "central_rules": st.CentralRules,
+				"outbound": st.Outbound, "inbound": st.Inbound})
 		}
 		fmt.Printf("策略版本 %d；", st.PolicyVersion)
 		if st.ProofValidUntil == 0 || st.ProofProblem != "" {
@@ -761,6 +764,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		printRows("出口策略 · 我可访问谁", st.Outbound, "→", st.PendingOut)
 		printRows("入口策略 · 谁可访问我", st.Inbound, "←", st.PendingIn)
+		printCentralRules(st)
 		fmt.Println("“✓ 已允许”表示本机此刻放行。只显示与本机有关的规则；服务是否在运行另见 qiaoctl check。")
 	case "simulate":
 		// 与真实判定用的是同一份结果：qiaod 对每一行调用同一个判定函数（X05）。
@@ -771,29 +775,16 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err := scopeArgs(); err != nil {
 			return err
 		}
-		rows := st.Outbound
-		if *direction == "in" {
-			rows = st.Inbound
-		} else if *direction != "out" {
-			return usageErr("--direction 须为 out 或 in")
-		}
-		res := map[string]any{"allowed": false, "reason": "没有对应的申请记录（先由来源端 qiaoctl request）"}
-		for _, r := range rows {
-			if (r.Peer == *peer || r.PeerIP == *peer || (r.PeerName != "" && r.PeerName == *peer)) && r.Proto == wantProto && int(r.Port) == wantPort {
-				res = map[string]any{"allowed": r.Effective, "reason": r.Reason, "request_id": r.RequestID, "state": r.State, "stage": r.Stage}
-				if r.Effective {
-					break
-				}
-			}
+		res, err := simulate(st, *direction, *peer, wantProto, wantPort)
+		if err != nil {
+			return err
 		}
 		if *asJSON {
 			json.NewEncoder(os.Stdout).Encode(res)
-		} else if res["allowed"] == true {
-			fmt.Println("放行（本机一侧）。")
 		} else {
-			fmt.Printf("不放行：%s\n", res["reason"])
+			printSim(res)
 		}
-		if res["allowed"] != true {
+		if !res.Allowed {
 			os.Exit(cli.ExitFailed)
 		}
 	}

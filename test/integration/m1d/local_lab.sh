@@ -197,6 +197,25 @@ has() { grep -qaF "$2" "$W/$1/policy.cbor"; }
 has a "$RAB" && has b "$RAB" && ! has c "$RAB" && ok "A→B:22 的规则（$RAB）在 A、B 的策略视图里，不在 C 的里" || bad "A→B:22 的规则在各端视图里的分布不对"
 has b "$RBC" && has c "$RBC" && ! has a "$RBC" && ok "B→C:8443 的规则（$RBC）在 B、C 的策略视图里，不在 A 的里" || bad "B→C:8443 的规则在各端视图里的分布不对"
 grep -qaF "qiao.policy-view.v1" "$W/c/policy.cbor" && ! grep -qaF "qiao.policy-snapshot.v1" "$W/c/policy.cbor" && ok "C 落盘的是 qiao.policy-view.v1，不是全网策略" || bad "C 落盘的策略类型不对"
+# 生效策略摘要与模拟判定（POL-06、X05）：rules --json 带版本、证明、与本机有关的中央规则；simulate 标明时刻、版本、证明与本机看不到的对端状态。
+ctl c rules --json >"$OUT/c-rules.json"; ctl a rules --json >"$OUT/a-rules.json"
+python3 - "$OUT/a-rules.json" "$OUT/c-rules.json" "$RAB" "$RBC" <<'PY' && ok "rules --json 有策略版本、证明序号与中央规则：A 的有 A→B:22、没有 B→C:8443；C 的反之" || bad "rules --json 的中央规则不对"
+import json, sys
+a, c = (json.load(open(f)) for f in sys.argv[1:3])
+ids = lambda s: {r["rule_id"] for r in s["central_rules"]}
+assert a["policy_version"] > 0 and a["proof_sequence"] > 0 and a["updated_at"] > 0, a
+assert sys.argv[3] in ids(a) and sys.argv[4] not in ids(a), ids(a)
+assert sys.argv[4] in ids(c) and sys.argv[3] not in ids(c), ids(c)
+PY
+r="$(xc ctl a simulate --direction out --peer "${VIP[b]}" --port 22 --json)"; cp "$W/last.out" "$OUT/a-simulate.json"
+python3 - "$OUT/a-simulate.json" "$(date +%s)" "$r" <<'PY' && ok "simulate 标明判定时刻、策略版本、证明序号与有效期，并列出本机看不到的对端状态；退出码与结论一致（a-simulate.json）" || bad "simulate 的标注不对（退出码 $r）"
+import json, sys
+s, now = json.load(open(sys.argv[1])), int(sys.argv[2])
+assert s["allowed"] == (sys.argv[3] == "0") and abs(s["judged_at"] - now) < 30 and s["policy_version"] > 0 and s["proof_sequence"] > 0 and s["proof_valid_until"] > now, s
+assert any("对端本机的授权表" in u for u in s["unknown"]), s
+PY
+ctl a simulate --direction out --peer "${VIP[b]}" --port 22 >"$OUT/a-simulate.txt" 2>&1 || true
+grep -q "^判定时刻 .*依据策略第 [0-9]* 版；中央状态证明序号" "$OUT/a-simulate.txt" && grep -q "本机看不到" "$OUT/a-simulate.txt" && ok "文字输出同样带这些标注（a-simulate.txt）" || bad "simulate 文字输出缺标注"
 
 say "== 9 对外暴露诊断（T14、CL-04）"
 ip netns exec "$B" python3 "$LIB/tcp.py" serve 0.0.0.0 9001 & PIDS+=($!)

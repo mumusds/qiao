@@ -143,6 +143,13 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 	}
 	st.PendingIn, st.PendingOut = 0, 0
 	st.Outbound, st.Inbound = rows(outs, false), rows(ins, true)
+	st.CentralRules = []ipc.CentralRule{}
+	if w.Policy != nil {
+		for _, r := range w.Policy.Rules {
+			st.CentralRules = append(st.CentralRules, ipc.CentralRule{RuleID: r.RuleID, GrantGeneration: r.GrantGeneration,
+				Src: r.SrcDeviceID, Dst: r.DstDeviceID, Proto: r.Proto, Port: r.DstPort, MaxSeconds: r.MaxSeconds})
+		}
+	}
 	st.EventSeq, _ = d.book.EventSeq(ctx)
 	st.DropOutDst, st.DropOutSrc, st.DropInSrc, _ = d.tn.Drops()
 	if st.Audit, err = d.auditState(ctx); err != nil {

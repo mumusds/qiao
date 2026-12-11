@@ -154,7 +154,7 @@ const (
 var (
 	ErrNotFound = errors.New("grants: 没有这条记录")
 	ErrState    = errors.New("grants: 当前状态不允许这个操作")
-	ErrNoRule   = errors.New("grants: 中央策略没有覆盖这次访问的规则")
+	ErrNoRule   = errors.New("grants: 中央策略没有覆盖这次访问的规则：待管理员在中央策略里加上")
 	ErrNoPeer   = errors.New("grants: 对端身份未知或无效")
 	ErrNotForMe = errors.New("grants: 对象不是发给本机的，或签名者与内容不符")
 	ErrStale    = errors.New("grants: 对象已过期或是旧版本")
@@ -1543,10 +1543,10 @@ func judgeCentral(w *World, src, dst string, r *Row, now time.Time) (bool, strin
 	}
 	rule := w.rule(src, dst, r.Proto, r.Port)
 	if rule == nil {
-		return false, "中央策略没有覆盖这次访问的规则"
+		return false, "中央策略没有覆盖这次访问的规则：待管理员在中央策略里加上"
 	}
 	if rule.RuleID != r.RuleID || rule.GrantGeneration != r.GrantGen {
-		return false, "中央规则已删除后重建（授权世代不同），须重新申请"
+		return false, "中央规则已删除后重建（授权世代不同）：待来源端重新申请"
 	}
 	return true, ""
 }
@@ -1560,6 +1560,21 @@ func window(r *Row, now time.Time) (bool, string) {
 		return false, "批准已到期"
 	}
 	return true, ""
+}
+
+// 已结束的行不放行的理由，写明还要不要、由谁再做什么（T22）。
+var (
+	endedOut = map[string]string{StDenied: "对端已拒绝：如仍需要，由本机重新申请", StWithdrawn: "对端已撤回：如仍需要，由本机重新申请",
+		StCancelled: "本机已取消这条申请", StExpired: "对端没有在期限内处理，申请已过期：如仍需要，由本机重新申请"}
+	endedIn = map[string]string{StDenied: "本机已拒绝", StWithdrawn: "本机已撤回",
+		StCancelled: "对端已取消这条申请", StExpired: "本机没有在期限内处理，申请已过期：如仍需要，由对端重新申请"}
+)
+
+func endedWhy(m map[string]string, state string) string {
+	if why, ok := m[state]; ok {
+		return why
+	}
+	return "这条申请已结束（" + state + "）"
 }
 
 // JudgeOut 判定一条出口行现在是否放行，并给出不放行的理由。
@@ -1582,7 +1597,7 @@ func (b *Book) judgeOut(w *World, r *Row, now time.Time, checkSync bool) (bool, 
 	case StRequested:
 		return false, "等待对端批准"
 	default:
-		return false, "对端已拒绝或撤回，或申请已取消、过期"
+		return false, endedWhy(endedOut, r.State)
 	}
 	if ok, why := window(r, now); !ok {
 		return false, why
@@ -1609,7 +1624,7 @@ func (b *Book) JudgeIn(w *World, r *Row, now time.Time) (bool, string) {
 	case StPending:
 		return false, "等待本机批准"
 	default:
-		return false, "本机已拒绝或撤回，或申请已取消、过期"
+		return false, endedWhy(endedIn, r.State)
 	}
 	return window(b.cutRow(r), now)
 }

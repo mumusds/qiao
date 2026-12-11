@@ -119,6 +119,18 @@ type Row struct {
 	Service    *Service `json:"service,omitempty"`
 }
 
+// CentralRule 是一条中央规则。Src、Dst 是设备编号或 "*"（任意设备）；Port 为 0 时，tcp/udp 表示该协议任意单个端口，
+// any 表示可申请全部端口（ADR 0016）。MaxSeconds 是单次批准的上限，0 表示可永久。
+type CentralRule struct {
+	RuleID          string `json:"rule_id"`
+	GrantGeneration uint64 `json:"grant_generation"`
+	Src             string `json:"src"`
+	Dst             string `json:"dst"`
+	Proto           string `json:"proto"`
+	Port            uint16 `json:"port"`
+	MaxSeconds      uint64 `json:"max_seconds"`
+}
+
 // Status 是本机服务的运行状态。CLI、托盘使用同一份字段。不含秘密，不含真实地址。
 type Status struct {
 	UpdatedAt int64  `json:"updated_at"`
@@ -150,6 +162,9 @@ type Status struct {
 	Storage  string `json:"storage,omitempty"`
 	Outbound []Row  `json:"outbound"`
 	Inbound  []Row  `json:"inbound"`
+	// CentralRules 是本机策略视图里的中央规则：来源或目的是本机或“任意设备”的那些（POL-06、ADR 0026）。
+	// 它们决定本机可以申请、可以批准什么；真正放行还要两端同意（Outbound、Inbound）。
+	CentralRules []CentralRule `json:"central_rules"`
 	// 待办数：入口待本机处理的、出口仍在等对端的。
 	PendingIn  int `json:"pending_in"`
 	PendingOut int `json:"pending_out"`

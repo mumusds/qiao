@@ -1,0 +1,12 @@
+time=2026-12-11T07:52:46.252Z level=INFO msg=状态签名器已启动 network=net-ecda673ae3d5115b lifetime=15m0s interval=5m0s
+time=2026-12-11T07:52:46.266Z level=INFO msg=已写独立检查点 file=/tmp/tmp.gdiz9jNZBc/s/checkpoints/checkpoint-20261211T075246Z.json chains=0
+time=2026-12-11T07:52:46.266Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-11T07:56:14.972Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-11T07:56:15.171Z level=INFO msg=状态签名器已启动 network=net-ecda673ae3d5115b lifetime=20s interval=5s
+time=2026-12-11T07:56:15.181Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-11T07:56:23.314Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-11T07:56:46.139Z level=INFO msg=状态签名器已启动 network=net-ecda673ae3d5115b lifetime=15m0s interval=5m0s
+time=2026-12-11T07:56:46.150Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-11T07:56:52.147Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-11T07:56:56.149Z level=INFO msg=已为新的权威状态签发证明
+time=2026-12-11T07:57:04.153Z level=INFO msg=已为新的权威状态签发证明

@@ -44,6 +44,30 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+// TestClassifyWhoActs：T22 各情形下界面上的阶段文字写明在等谁（与 grants 的 TestT22WhoActs 对照）。
+func TestClassifyWhoActs(t *testing.T) {
+	cases := []struct {
+		name    string
+		inbound bool
+		state   string
+		eff, qd bool
+		want    string
+	}{
+		{"目的端离线，申请还在本机队列", false, grants.StRequested, false, true, "已申请 · 待送达对端"},
+		{"已送达", false, grants.StRequested, false, false, "已送达 · 待对端批准"},
+		{"目的端收到", true, grants.StPending, false, false, "待本机处理"},
+		{"来源端取消", false, grants.StCancelled, false, false, "已取消"},
+		{"目的端看到取消", true, grants.StCancelled, false, false, "已取消"},
+		{"过期", false, grants.StExpired, false, false, "已过期"},
+		{"目的端拒绝", false, grants.StDenied, false, false, "已拒绝"},
+	}
+	for _, c := range cases {
+		if _, text := Classify(c.inbound, &grants.Row{State: c.state}, c.eff, c.qd); text != c.want {
+			t.Errorf("%s：%q，应为 %q", c.name, text, c.want)
+		}
+	}
+}
+
 func TestAsError(t *testing.T) {
 	for err, want := range map[error]string{
 		grants.ErrNotFound: CodeNotFound, grants.ErrState: CodeConflict, grants.ErrStale: CodeConflict, grants.ErrMismatch: CodeConflict,

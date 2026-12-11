@@ -249,6 +249,16 @@ components:
         service: {$ref: "#/components/schemas/Service"}
         created: {type: integer}
         updated: {type: integer}
+    CentralRule:
+      type: object
+      properties:
+        rule_id: {type: string}
+        grant_generation: {type: integer}
+        src: {type: string, description: "设备编号，或 \"*\"（任意设备）"}
+        dst: {type: string}
+        proto: {type: string, enum: [tcp, udp, any]}
+        port: {type: integer, description: "0：tcp/udp 为该协议任意单个端口；any 为可申请全部端口（ADR 0016）"}
+        max_seconds: {type: integer, description: 单次批准的上限；0 = 可永久}
     Status:
       type: object
       properties:
@@ -270,6 +280,10 @@ components:
         storage: {type: string, enum: [gateway, local], description: "存储故障（T12）：gateway 表示同步时网关回 storage_unavailable，取不到新证明，已建连接按 proof_valid_until 运行（此时 control 仍为 online，signer 为 unknown）；local 表示本机库写不进，新的申请与批准暂停，本机的拒绝与阻断照常。正常时不出现"}
         outbound: {type: array, items: {$ref: "#/components/schemas/Row"}}
         inbound: {type: array, items: {$ref: "#/components/schemas/Row"}}
+        central_rules:
+          type: array
+          description: "本机策略视图里的中央规则：来源或目的是本机或 \"*\" 的那些（POL-06、ADR 0026）。决定可以申请、可以批准什么；放行还要两端同意"
+          items: {$ref: "#/components/schemas/CentralRule"}
         pending_in: {type: integer}
         pending_out: {type: integer}
         unfinished: {type: string}
