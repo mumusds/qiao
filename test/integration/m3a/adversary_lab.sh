@@ -149,8 +149,9 @@ note "签名器签什么由管理端决定：证明只引用管理端用策略�
   done ) >"$OUT/gateway-files.txt"
 gwkeys="$(grep -E "\.key |私钥" "$OUT/gateway-files.txt" | awk '{print $1}' | sort | tr '\n' ' ')"
 # 网关自己的三把：控制通路 TLS（明文 0600）、网关隧道（灯塔与中继，与端点的同名文件无关）、网站服务秘密（conf.FileTunnelKey、FileWebKey）。
-[ "$gwkeys" = "control-tls.key tunnel.key web.key " ] && ! grep -qE "(^| )(auth|audit|issuer|policy|freshness)\.key " "$OUT/gateway-files.txt" \
-  && ok "G 状态目录里的密钥文件只有网关自己的三把：$gwkeys（与 dev/17 密钥清单一致）；没有端点的授权、审计私钥，也没有签发、策略、状态签名私钥" || bad "G 上的密钥文件：$gwkeys"
+# 网站服务秘密在初始化后台网站时才生成（setup.WebKeys），本实验不初始化网站，所以可以没有。
+[[ "$gwkeys" =~ ^control-tls\.key\ tunnel\.key\ (web\.key\ )?$ ]] && ! grep -qE "(^| )(auth|audit|issuer|policy|freshness)\.key " "$OUT/gateway-files.txt" \
+  && ok "G 状态目录里的密钥文件只有网关自己的：$gwkeys（与 dev/17 密钥清单一致；网站服务秘密 web.key 在初始化网站时才生成，本实验没有初始化）；没有端点的授权、审计私钥，也没有签发、策略、状态签名私钥" || bad "G 上的密钥文件：$gwkeys"
 note "端点之间的会话密钥只在两端的握手里派生（上游 Noise IK），经网关中继时网关只转发密文（M0-A relay_ciphertext、M2-B secrecy 第 7 步）"
 
 say "== 2 隧道报文（X01）：扣留、重放、窗口边界、篡改、不受信的根"
@@ -159,7 +160,9 @@ hold() { # 标记：在 B 上丢掉 A 发来的外层包，同时在丢之前抓
   in_ns "$B" python3 "$LIB/wire.py" capture eth0 "$AIP" "$BIP" 4242 "$W/hold-$1.hex" >"$W/cap.out" & local cp=$!
   for _ in $(seq 50); do grep -q READY "$W/cap.out" && break; sleep 0.1; done
   in_ns "$B" nft -f - <<NFT
-table ip lab_hold { chain pre { type filter hook prerouting priority -400; ip saddr $AIP udp dport 4242 drop; } }
+table ip lab_hold {
+  chain pre { type filter hook prerouting priority -400; ip saddr $AIP udp dport 4242 drop; }
+}
 NFT
   in_ns "$A" python3 "$LIB/wire.py" send "${VIP[b]}" 9300 "$1"
   sleep 0.3
