@@ -330,12 +330,10 @@ app.connect("activate", run)
 app.run([])
 
 
-def whole_app():
-    """整个应用对着一个假的本机服务跑几秒：轮询、更新窗口、执行一次操作、服务消失后的显示、服务回来后自动重连（T21）。"""
+def _fake_service():
     import tempfile
     import threading
 
-    from qiao_tray import app as tray_app
     from qiao_tray.tests import test_ipc
 
     tmp = tempfile.TemporaryDirectory()
@@ -343,13 +341,56 @@ def whole_app():
     srv = test_ipc._Server(path, test_ipc._Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     test_ipc._Handler.seen.clear()
-    a = tray_app.App(path, show_window=True, use_tray=True)
-    a.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+    return tmp, path, srv
+
+
+def _restart(path):
+    import threading
+
+    from qiao_tray.tests import test_ipc
+
+    srv = test_ipc._Server(path, test_ipc._Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def _stop(srv, path):
+    srv.shutdown()
+    srv.server_close()
+    if os.path.exists(path):
+        os.unlink(path)
+
+
+def window_procs():
+    """本会话里正在运行的管理窗进程（命令行带 --window-only）。"""
+    out = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if b"--window-only" in argv:
+            out.append(int(pid))
+    return out
+
+
+def window_app():
+    """管理窗进程对着一个假的本机服务跑几秒：第一份状态到了才开窗、执行一次操作、服务消失后的显示、服务回来后自动重连（T21）。"""
+    from qiao_tray import winapp
+    from qiao_tray.tests import test_ipc
+
+    tmp, path, srv = _fake_service()
+    a = winapp.WindowApp(path, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE | Gio.ApplicationFlags.NON_UNIQUE)
     seen = {}
 
     def step1():
         seen["window"] = a._win is not None and "推理服务器" in " ".join(texts(a._win))
-        seen["tray"] = a._tray is not None and a._tray._state == model.TRAY_ATTENTION
+        seen["events"] = a._win is not None and a._win.view == "events"
+        a.show("open:req-gone")
+        seen["gone"] = "已经不在了" in a._win._banner.get_label()
         a._decide("approve", a._status["inbound"][0], "1h")
         return False
 
@@ -357,25 +398,21 @@ def whole_app():
         ops = [x for x in test_ipc._Handler.seen if isinstance(x, dict)]
         seen["ops"] = ops
         seen["op"] = ops == [{"kind": "approve", "id": "req-5a1f", "seconds": 3600, "expect_revision": 2, "expect_digest": fixture.DIGEST}]
-        srv.shutdown()
-        srv.server_close()
-        os.unlink(path)
-        a._refresh()
+        _stop(srv, path)
+        a._poller.refresh()
         return False
 
     def step3():
-        seen["down"] = a._status is None and a._win is not None and "不放行" in " ".join(texts(a._win)) and a._tray._state == model.TRAY_DOWN
-        # 本机服务重启：同一个套接字路径上重新起服务，托盘不用重开就该重连上。
-        srv2 = test_ipc._Server(path, test_ipc._Handler)
-        threading.Thread(target=srv2.serve_forever, daemon=True).start()
-        seen["srv2"] = srv2
+        seen["down"] = a._status is None and a._win is not None and "不放行" in " ".join(texts(a._win))
+        # 本机服务重启：同一个套接字路径上重新起服务，管理窗不用重开就该重连上。
+        seen["srv2"] = _restart(path)
         GLib.timeout_add(300, step4)
         return False
 
     def step4():
-        if a._status is not None and a._tray._state != model.TRAY_DOWN and "推理服务器" in " ".join(texts(a._win)):
+        if a._status is not None and "推理服务器" in " ".join(texts(a._win)):
             seen["back"] = True
-            a.quit()
+            a._win.close()  # 关掉管理窗，进程（这里是应用）随之结束
             return False
         return True  # 轮询线程失败后每 3 秒重试一次；继续等
 
@@ -383,21 +420,94 @@ def whole_app():
     GLib.timeout_add(2000, step2)
     GLib.timeout_add(3000, step3)
     GLib.timeout_add(12000, lambda: (a.quit(), False)[1])
-    a.run([])
+    a.run(["qiao-tray", "events"])
     if seen.get("srv2"):
-        seen["srv2"].shutdown()
-        seen["srv2"].server_close()
-    check("整个应用：启动后轮询到状态，窗口与托盘图标随之更新", seen.get("window") and seen.get("tray"))
-    check("整个应用：批准经工作线程发到本机服务，带修订与摘要", seen.get("op"))
+        _stop(seen["srv2"], path)
+    check("管理窗进程：状态到了才开窗，开在要求的页面（事件）", seen.get("window") and seen.get("events"))
+    check("管理窗进程：要打开的申请已不在时如实提示", seen.get("gone"))
+    check("管理窗进程：批准经工作线程发到本机服务，带修订与摘要", seen.get("op"))
     if not seen.get("op"):
         print("    实际发出：%r" % seen.get("ops"))
-    check("整个应用：服务消失后窗口与图标转为未连接", seen.get("down"))
-    check("整个应用：服务重启后托盘自动重连，窗口与图标恢复（不用重开托盘）", seen.get("back"))
+    check("管理窗进程：服务消失后窗口转为未连接", seen.get("down"))
+    check("管理窗进程：服务重启后自动重连，窗口恢复；关窗即退出", seen.get("back"))
+    tmp.cleanup()
+
+
+def tray_app():
+    """托盘进程对着假的本机服务：没有托盘宿主时自己起管理窗进程；之后点菜单只让它切页面，不再起第二个；退出托盘一并关掉管理窗。"""
+    from qiao_tray import WINDOW_ID
+    from qiao_tray import app as tray_app
+
+    tmp, path, srv = _fake_service()
+    a = tray_app.App(path, show_window=False, use_tray=True)
+    a.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+    seen = {}
+
+    def owned():
+        bus = a.get_dbus_connection()
+        r = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                          GLib.Variant("(s)", (WINDOW_ID,)), GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 1000, None)
+        return r.unpack()[0]
+
+    root = os.geteuid() == 0  # 托盘起的管理窗进程拒绝以 root 运行：以 root 跑本测试时只测托盘自己
+
+    def step1():
+        seen["tray"] = a._tray is not None and a._tray._state == model.TRAY_ATTENTION
+        if root:
+            GLib.timeout_add(100, step3)
+        else:
+            GLib.timeout_add(200, step2)
+        return False
+
+    def step2():
+        if not owned():
+            return True  # 1.5 秒后发现没有托盘宿主，起管理窗进程；还在起
+        seen["spawned"] = len(window_procs())
+        a._menu("pending")
+        a._menu("events")
+        a._menu("open")
+        GLib.timeout_add(1500, step3)
+        return False
+
+    def step3():
+        seen["one"] = len(window_procs())
+        _stop(srv, path)
+        GLib.timeout_add(4000, step4)
+        return False
+
+    def step4():
+        seen["down"] = a._status is None and a._tray._state == model.TRAY_DOWN
+        a._menu("quit")
+        return False
+
+    if root:
+        a._fallback_window = lambda: False  # 1.5 秒后的“没有宿主就开窗”在 root 下起不来子进程，不做
+    GLib.timeout_add(1200, step1)
+    GLib.timeout_add(20000, lambda: (a.quit(), False)[1])
+    a.run([])
+    gone = False
+    for _ in range(50):
+        if not window_procs():
+            gone = True
+            break
+        time.sleep(0.1)
+    check("托盘进程：启动后轮询到状态，图标随之更新", seen.get("tray"))
+    if root:
+        print("  跳过  以 root 运行：管理窗进程拒绝以 root 启动，起进程、转交页面、随托盘退出三项不测（firstuse、egress 实验以普通账户覆盖）")
+    else:
+        check("托盘进程：没有托盘宿主，自己起了管理窗进程（%s 个）" % seen.get("spawned"), seen.get("spawned") == 1)
+        check("托盘进程：管理窗开着时再点菜单只切页面，不另起进程（%s 个）" % seen.get("one"), seen.get("one") == 1)
+    check("托盘进程：服务消失后图标转为未连接", seen.get("down"))
+    if not root:
+        check("托盘进程：退出托盘一并关掉管理窗进程", gone)
+    for pid in window_procs():
+        os.kill(pid, 9)
     tmp.cleanup()
 
 
 try:
-    whole_app()
+    window_app()
+    tray_app()
 except Exception as e:  # noqa: BLE001
     import traceback
     traceback.print_exc()

@@ -8,6 +8,7 @@
 import http.client
 import json
 import socket
+import threading
 
 DEFAULT_SOCKET = "/run/qiao/qiaod.sock"
 MAX_BODY = 8 << 20
@@ -90,3 +91,71 @@ class Client:
     def check(self, request_id):
         """对一条已允许的出口做连接检查。"""
         return self._call("POST", "/v1/check", body={"id": request_id}, timeout=10.0)
+
+
+class Poller:
+    """在工作线程里跟着 qiaod：取状态，再用服务端的长轮询等新事件。托盘进程与管理窗进程各用一个。
+
+    回调都在工作线程里调用，由调用方转到主循环：
+      on_status(status, error)：每取一次状态（或取不到）都调用；
+      on_events(events, status)：有新事件时调用，status 是随后重新取的状态；
+      on_history(events)：第一次连上时已有的事件，只进收件箱，不弹气泡。不给就不取。
+    连不上时每 3 秒重试，qiaod 重启后自动接上。
+    """
+
+    def __init__(self, client, on_status, on_events, on_history=None):
+        self._client = client
+        self._on_status, self._on_events, self._on_history = on_status, on_events, on_history
+        self._after = None  # 只为启动之后的新事件调用 on_events
+        self._stop = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self):
+        self._stop.set()
+
+    def refresh(self):
+        """另取一次状态（操作之后、F5），不打断长轮询。"""
+
+        def work():
+            try:
+                status, error = self._client.status(), None
+            except IPCError as e:
+                status, error = None, e.message
+            self._on_status(status, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                status, error = self._client.status(), None
+            except IPCError as e:
+                status, error = None, e.message
+            self._on_status(status, error)
+            if status is None:
+                self._stop.wait(3)
+                continue
+            if self._after is None:
+                self._after = status.get("event_seq", 0)
+                if self._on_history is not None:
+                    try:
+                        self._on_history(self._client.events(0, 0))
+                    except IPCError:
+                        pass
+            try:
+                events = self._client.events(self._after, 10)
+            except IPCError:
+                self._stop.wait(3)
+                continue
+            # 服务端的长轮询在没有事件时会等待；这里再留一个下限，应答异常地快时也不空转。
+            self._stop.wait(0.2)
+            if events:
+                self._after = max([self._after] + [e.get("seq", 0) for e in events])
+                try:
+                    status = self._client.status()
+                except IPCError:
+                    continue
+                self._on_status(status, None)
+                self._on_events(events, status)

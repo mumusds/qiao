@@ -170,7 +170,8 @@ if [ -n "$GPY" ] && command -v xvfb-run >/dev/null && command -v dbus-run-sessio
       --socket "$SOCKS/a.sock" >>"$W/tray-gui.log" 2>&1 &
     PIDS+=($!)
   }
-  traypid() { pgrep -u "$UA" -f "^$GPY -I -c .*qiao_tray.__main__" | head -1; }   # 托盘本身（外层的 dbus-run-session、xvfb-run 命令行里也有这串）
+  # 托盘本身：外层的 dbus-run-session、xvfb-run 命令行里也有这串；托盘起的管理窗进程带 --window-only，也不算
+  traypid() { local p; for p in $(pgrep -u "$UA" -f "^$GPY -I -c .*qiao_tray.__main__"); do grep -qaF -e --window-only "/proc/$p/cmdline" 2>/dev/null || { echo "$p"; return; }; done; }
   linked() { # 托盘进程与 pid 为 $1 的 qiaod 之间有已建立的本机接口连接
     local t; t="$(traypid)"; [ -n "$t" ] || return 1
     in_ns "$A" ss -xpnH | python3 -c '

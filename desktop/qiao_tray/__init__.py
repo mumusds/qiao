@@ -4,3 +4,6 @@
 """
 
 APP_ID = "io.qiao.Tray"
+# 管理窗是单独的进程（ADR 0006 修订）：托盘经会话总线上的这个名字找到已开着的管理窗。
+WINDOW_ID = APP_ID + ".Window"
+WINDOW_PATH = "/" + WINDOW_ID.replace(".", "/")

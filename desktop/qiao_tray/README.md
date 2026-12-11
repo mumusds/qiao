@@ -6,13 +6,16 @@
 
 | 文件 | 作用 | 依赖图形库 |
 |---|---|---|
-| `ipc.py` | 本机接口客户端（Unix 套接字上的 HTTP/JSON），与 `internal/ipc` 同一协议 | 否 |
+| `ipc.py` | 本机接口客户端（Unix 套接字上的 HTTP/JSON），与 `internal/ipc` 同一协议；托盘与管理窗共用的轮询 | 否 |
 | `model.py` | 显示逻辑：托盘状态、两栏、卡片、气泡（含锁屏脱敏）、操作的构造 | 否 |
 | `session.py` | 屏幕是否锁定；问不到时按已锁定处理 | Gio |
 | `notify.py` | 气泡（freedesktop 通知规范） | Gio |
 | `tray.py` | 托盘图标与菜单（StatusNotifierItem + dbusmenu） | Gio |
 | `window.py` | 管理窗、批准卡片、申请窗口 | GTK 4 |
-| `app.py` | 轮询、更新、执行操作 | GTK 4 |
+| `app.py` | 托盘进程：轮询、更新图标与菜单、弹气泡，按需起管理窗进程 | Gio |
+| `winapp.py` | 管理窗进程：打开时才起、关窗即退出；自己轮询、执行操作 | GTK 4 |
+
+托盘常驻，只用 Gio；管理窗是单独的进程，只在打开时加载 GTK（ADR 0006 修订）。
 
 运行与测试：
 

@@ -83,6 +83,42 @@ class IPCTest(unittest.TestCase):
         self.assertEqual(e.exception.code, ipc.FORBIDDEN)
         self.assertEqual(self.c.check("req-71aa")["state"], "open")
 
+    def test_poller(self):
+        """托盘与管理窗共用的轮询：先给已有事件（只进收件箱），再给启动之后的新事件与随后重取的状态。"""
+        statuses, history, fresh = [], [], []
+        done = threading.Event()
+
+        def on_events(events, status):
+            fresh.append((events, status))
+            done.set()
+
+        p = ipc.Poller(self.c, lambda s, e: statuses.append((s, e)), on_events, history.append)
+        p.start()
+        self.assertTrue(done.wait(5))
+        p.stop()
+        self.assertEqual(statuses[0][1], None)
+        self.assertEqual(statuses[0][0]["event_seq"], 7)
+        self.assertEqual([e["seq"] for e in history[0]], [8])
+        self.assertEqual([e["seq"] for e in fresh[0][0]], [8])
+        self.assertEqual(fresh[0][1]["self"]["name"], "推理服务器")
+        self.assertIn("/v1/events?after=0&wait=0", _Handler.seen)
+        self.assertIn("/v1/events?after=7&wait=10", _Handler.seen)
+
+    def test_poller_service_down(self):
+        got = threading.Event()
+        seen = []
+
+        def on_status(status, error):
+            seen.append((status, error))
+            got.set()
+
+        p = ipc.Poller(ipc.Client(os.path.join(self.dir.name, "none.sock")), on_status, lambda *a: None)
+        p.start()
+        self.assertTrue(got.wait(5))
+        p.stop()
+        self.assertIsNone(seen[0][0])
+        self.assertIn("不放行", seen[0][1])
+
     def test_service_down_is_unavailable(self):
         with self.assertRaises(ipc.IPCError) as e:
             ipc.Client(os.path.join(self.dir.name, "none.sock")).status()
