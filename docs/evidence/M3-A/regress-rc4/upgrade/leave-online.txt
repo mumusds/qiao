@@ -1,0 +1,18 @@
+本机：node-a（设备编号 dev-abb1c8c9a46d7d8b2397970b，组网地址 10.77.0.2）
+网关：https://192.0.2.1:8443
+退网先撤销，再删除本机密钥与服务（CL-06）：
+  1. 停止 qiaod，取消 qiaod 与 qiao-guard 的开机启动：本机的组网流量全部停止，出站保护仍在
+  2. 告诉网关本机要退网，网关记为待撤销；撤销只能由管理员在签发端执行
+  3. 等管理员撤销本机，直到本机收到签名的撤销状态（最多等 2m0s）
+  4. 撤掉出站保护：之后发往 10.77.0.0/24 的包按系统路由发出，可能从物理网卡明文发出（L140）
+  5. 擦除本机密钥，删除状态目录 /var/tmp/qiao-regress/upgrade/tmp.KbrJzOYe0x/a 与升级留下的状态快照；本机不能再以这个身份入网
+连不上网关或加了 --no-wait 时不等第 3 步，照样清理，并留下待远端撤销的提示（离线卸载）。
+✓ qiaod 已停止，已取消 qiaod 与 qiao-guard 的开机启动
+✓ 网关已记下退网申请
+等管理员在签发端运行 qiao-admin revoke --device dev-abb1c8c9a46d7d8b2397970b（最多 2m0s）……
+✓ 已确认撤销：本机收到了签名的撤销状态
+✓ 出站保护已撤（nft 表 qiao_guard）
+✓ 本机密钥已擦除，状态目录 /var/tmp/qiao-regress/upgrade/tmp.KbrJzOYe0x/a 已删除，升级留下的 1 份状态快照一并擦除
+解锁秘密文件 /var/tmp/qiao-regress/upgrade/tmp.KbrJzOYe0x/unlock 没有删：它是部署时放的，不再需要就删掉。
+程序还在：要删程序运行 qiao-install uninstall --component qiao-client。
+说明已写在 /var/lib/qiao/installed/left-dev-abb1c8c9a46d7d8b2397970b.txt
