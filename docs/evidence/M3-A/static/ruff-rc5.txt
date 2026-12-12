@@ -1,0 +1,16 @@
+docs/evidence/M3-A/tray-b14/measure.py:26:7: S108 Probable insecure usage of temporary file or directory: "/tmp/qiao-traymeasure-%d"
+docs/evidence/M3-A/tray-b14/measure.py:152:9: S603 `subprocess` call: check for execution of untrusted input
+test/e2e/egress_report.py:32:21: PLW2901 `for` loop variable `e` overwritten by assignment target
+test/integration/lib/connwatch.py:79:33: B905 `zip()` without an explicit `strict=` parameter
+test/integration/lib/egress.py:39:21: PLW2901 `for` loop variable `e` overwritten by assignment target
+test/integration/lib/gwmitm.py:80:9: S101 Use of `assert` detected
+test/integration/lib/modelapi.py:27:9: S603 `subprocess` call: check for execution of untrusted input
+test/integration/lib/modelapi.py:27:24: S607 Starting a process with a partial executable path
+test/integration/lib/nebwatch.py:46:37: PLW0108 Lambda may be unnecessary; consider inlining inner function
+test/integration/lib/procstat.py:75:17: PLW2901 `for` loop variable `pid` overwritten by assignment target
+test/integration/lib/procstat.py:94:69: B905 `zip()` without an explicit `strict=` parameter
+test/integration/lib/procstat.py:108:21: B905 `zip()` without an explicit `strict=` parameter
+test/integration/lib/ptydrive.py:30:9: PLW2901 `for` loop variable `line` overwritten by assignment target
+test/integration/lib/ptydrive.py:38:9: S606 Starting a process without a shell
+Found 14 errors.
+No fixes available (4 hidden fixes can be enabled with the `--unsafe-fixes` option).
