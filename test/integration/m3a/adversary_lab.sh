@@ -21,6 +21,12 @@
 #   5 被攻破的成员报告假中继：攻击者用 C 的身份起隧道节点（test/tools/rogue），向网关报告“C 的中继是 B”。A↔C 直连在两端入口丢弃，
 #     A 申请访问 C 时向网关问 C 的地址与中继：名单（qiao.relay_allow，只有网关）外的 B 不用，A 的日志记下警告；A 与 C 之间
 #     只出现经网关的中继（C 按 A 报告的中继回连），没有经 B 的。A↔B 照常直连。对照：C 改报“网关与 B”，A 经网关中继连上 C
+#   6 Podman 的发布入口（T14，第十九批）：B 的命名空间里用 Podman 把容器的 80 发布到宿主 9100。A 不经组网连得上；
+#     记下宿主上谁占着 9100；doctor 不通过。对照：只发布到 B 的组网地址时，A 从底层连不上，doctor 通过。没装 podman 时登记未执行
+#   7 Kubernetes 的发布入口（T14，第十九批）：B 的命名空间里跑真实的 k3s（单节点），一个 Pod 同时用 hostPort 9102 与
+#     NodePort 30100 发布。两个端口 A 都连得上，B 上都没有监听；doctor 靠本机试连判不通过。k3s 与它的离线镜像放在
+#     K3S_DIR（默认 /var/tmp/qiao-k3s，文件 k3s、k3s-airgap-images-amd64.tar.zst，取自 k3s 的发行页并核对过摘要）；没有时登记未执行。
+#     k3s 用 /run/k3s、/var/lib/kubelet 等固定位置，实验结束时清掉：别在跑着别的 k3s 的主机上运行
 #
 # 用法：test/integration/m3a/adversary_lab.sh [证据输出目录]
 set -euo pipefail
@@ -33,6 +39,22 @@ source test/integration/lib/lab.sh
 go build -o "$BIN/rogue" ./test/tools/rogue
 MW="$W/mitm"; mkdir -p "$MW"
 DK="$W/docker"
+PD="$W/podman"; KD="$W/k3s"; K3S_DIR="${K3S_DIR:-/var/tmp/qiao-k3s}"
+pm() { ip netns exec "$B" podman --root "$PD/root" --runroot "$PD/run" --tmpdir "$PD/tmp" --cgroup-manager cgroupfs --network-config-dir "$PD/net" "$@"; }
+kc() { ip netns exec "$B" "$K3S_DIR/k3s" kubectl --kubeconfig "$KD/kubeconfig" "$@"; }
+k3s_stop() { # 停掉 k3s 与它起的进程，卸掉它的挂载，删掉 Pod 的命名空间与它在 B 里装的规则、接口。k3s 会改自己的进程名，只能按进程号停
+  local kids m n t; kids="$(pgrep -P "$KPID" | tr '\n' ' ')"
+  kill -TERM "$KPID" 2>/dev/null || true
+  for _ in $(seq 30); do kill -0 "$KPID" 2>/dev/null || break; sleep 0.2; done
+  kill -KILL "$KPID" $kids 2>/dev/null || true
+  pkill -KILL -f "containerd-shim-runc-v2 -namespace k8s.io" 2>/dev/null || true
+  for n in $(ip netns list 2>/dev/null | awk '/^cni-/{print $1}'); do ip netns pids "$n" 2>/dev/null | xargs -r kill -KILL 2>/dev/null || true; ip netns del "$n" 2>/dev/null || true; done
+  for m in $(awk -v d="$KD" '$2 ~ "^/run/k3s" || $2 ~ "^/var/lib/kubelet" || index($2, d) == 1 {print $2}' /proc/self/mounts | sort -r); do umount -l "$m" 2>/dev/null || true; done
+  for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
+  for n in cni0 flannel.1; do in_ns "$B" ip link del $n 2>/dev/null || true; done
+  rm -rf /run/k3s /run/flannel /var/lib/kubelet/pods /var/lib/cni
+  KPID=""
+}
 docker_cleanup() {
   [ -S "$DK/sock" ] && DOCKER_HOST="unix://$DK/sock" docker rm -f web >/dev/null 2>&1 || true
   [ -n "${DPID:-}" ] && kill "$DPID" 2>/dev/null && wait "$DPID" 2>/dev/null || true   # dockerd 收到 TERM 会先停掉自己管的 containerd
@@ -45,6 +67,9 @@ docker_cleanup() {
   in_ns "$A" nft delete table ip lab_relay 2>/dev/null || true
   in_ns "$C" nft delete table ip lab_relay 2>/dev/null || true
   umount -R "$DK" 2>/dev/null || true
+  [ -d "$PD" ] && pm rm -f web >/dev/null 2>&1 || true
+  in_ns "$B" ip link del podman0 2>/dev/null || true
+  [ -n "${KPID:-}" ] && k3s_stop || true
 }
 trap 'exec 2>>"$W/cleanup.err"; docker_cleanup; lab_cleanup' EXIT
 
@@ -372,6 +397,121 @@ newb="$(tail -n +$((R0 + 1)) "$W/rogue-relay.log" | { grep "send CreateRelayRequ
   || bad "对照：A 到 C 的路径 $pc，经网关的中继握手 $newg 次，经 B 的 $newb 次"
 kill "$RG" 2>/dev/null || true; wait "$RG" 2>/dev/null || true
 cp "$W/rogue-relay.log" "$OUT/rogue-relay.log" 2>/dev/null || true
+
+say "== 6 Podman 的发布入口（T14）"
+# 先让 Docker 退场：存下镜像给第 7 步用，停掉 dockerd，清掉它在 B 里装的规则与网桥。
+docker save -o "$W/srv-image.tar" qiaolab/srv:1 2>>"$W/docker-run.err" || true
+kill "$DPID" 2>/dev/null || true; wait "$DPID" 2>/dev/null || true; DPID=""
+for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
+in_ns "$B" iptables -P FORWARD ACCEPT 2>/dev/null || true
+in_ns "$B" ip link del docker0 2>/dev/null || true
+if ! command -v podman >/dev/null; then
+  say "  未执行  本机没有 podman"
+else
+  mkdir -p "$PD/net"
+  pm import -q "$DK/rootfs.tar" qiaolab/srv:1 >/dev/null 2>>"$W/podman.err"
+  # --cgroups=disabled：ip netns exec 里没有宿主的 cgroup 挂载（同 dockerd 那一步），这里不需要资源限制。
+  pm run -d --cgroups=disabled --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/podman.err" || bad "Podman 容器起不来：$(tail -2 "$W/podman.err")"
+  note "B 的命名空间里用 $(podman --version)（root 运行，网络后端 $(pm info --format '{{.Host.NetworkBackend}}' 2>/dev/null)）发布 -p 9100:80"
+  for _ in $(seq 50); do reach a "$BIP" 9100 && break; sleep 0.2; done
+  reach a "$BIP" 9100 && ok "Podman 把容器的 80 发布到 B 的 9100：A 不经组网，直接连 B 的底层地址 $BIP:9100 连得上" || bad "从底层连不上 Podman 发布的端口"
+  in_ns "$B" ss -ltnpH >"$OUT/listen-podman.txt"
+  holder="$(grep ':9100 ' "$OUT/listen-podman.txt" | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | paste -sd' ')"
+  in_ns "$B" nft list ruleset 2>/dev/null | grep -E 'hook (prerouting|output)|dport 9100' >"$OUT/nat-podman.txt" || true
+  note "9100 的监听：${holder:-没有}（listen-podman.txt）；地址转换规则挂在 prerouting 与 output 上（nat-podman.txt）"
+  r="$(rc ctl b doctor --mesh-only 9100 --json)"; cp "$W/last.out" "$OUT/doctor-podman.json"
+  python3 - "$OUT/doctor-podman.json" <<'PY' && [ "$r" = 1 ] && ok "声明 9100 仅组网可达：qiaoctl doctor 不通过（$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-podman.json" | trunc 90)）" || bad "doctor 没有指出 Podman 的发布入口（退出码 $r）"
+import json, sys
+c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
+assert c["status"] == "fail" and "9100" in c["detail"], c
+PY
+  pm rm -f web >/dev/null 2>>"$W/podman.err"
+  # 对照：照 doctor 给的办法，只发布到 B 的组网地址。
+  pm run -d --cgroups=disabled --name web -p "${VIP[b]}:9100:80" qiaolab/srv:1 /srv >/dev/null 2>>"$W/podman.err" || bad "Podman 容器起不来：$(tail -2 "$W/podman.err")"
+  for _ in $(seq 25); do in_ns "$B" ss -ltnH | grep -q "${VIP[b]}:9100 " && break; sleep 0.2; done
+  r="$(rc ctl b doctor --mesh-only 9100 --json)"; cp "$W/last.out" "$OUT/doctor-podman-meshaddr.json"
+  ! reach a "$BIP" 9100 && python3 - "$OUT/doctor-podman-meshaddr.json" <<'PY' && ok "对照：只发布到 B 的组网地址（-p ${VIP[b]}:9100:80），A 从底层 $BIP:9100 连不上，doctor 的对外暴露一项通过" || bad "对照：只发布到组网地址后仍暴露（A→$BIP:9100 $(reach a "$BIP" 9100 && echo 通 || echo 不通)，doctor 退出码 $r）"
+import json, sys
+c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
+assert c["status"] == "pass", c
+PY
+  pm rm -f web >/dev/null 2>>"$W/podman.err"
+  for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
+  in_ns "$B" nft delete table inet netavark 2>/dev/null || true
+  in_ns "$B" ip link del podman0 2>/dev/null || true
+fi
+
+say "== 7 Kubernetes 的发布入口（T14）：hostPort 与 NodePort"
+if [ ! -x "$K3S_DIR/k3s" ] || [ ! -f "$K3S_DIR/k3s-airgap-images-amd64.tar.zst" ] || [ ! -f "$W/srv-image.tar" ]; then
+  say "  未执行  $K3S_DIR 里没有 k3s 与它的离线镜像，或没有存下测试镜像"
+else
+  mkdir -p "$KD/data/agent/images"
+  ln -sf "$K3S_DIR/k3s-airgap-images-amd64.tar.zst" "$KD/data/agent/images/"
+  # 同 dockerd：在它自己的挂载命名空间里照宿主重新挂上 cgroup 再启动。单节点，只留调度、kubelet、kube-proxy 与默认的 CNI
+  #（flannel 加 portmap）；不要入口控制器、服务负载均衡这些会自己占宿主端口的组件。
+  ip netns exec "$B" sh -c 'if [ "$1" = v2 ]; then mount -t cgroup2 cgroup2 /sys/fs/cgroup || exit 1
+    else mount -t tmpfs -o mode=755 cgroup /sys/fs/cgroup || exit 1
+      printf "%s\n" "$1" | while read -r d o; do mkdir -p "$d" && mount -t cgroup -o "$o" cgroup "$d" || exit 1; done || exit 1; fi
+    shift; exec "$@"' sh "$CGROUPS" "$K3S_DIR/k3s" server --data-dir "$KD/data" --snapshotter=native --flannel-backend=host-gw --flannel-iface=eth0 \
+    --disable=traefik,servicelb,metrics-server,local-storage,coredns --disable-network-policy --disable-cloud-controller --disable-helm-controller \
+    --node-ip "$BIP" --write-kubeconfig "$KD/kubeconfig" --kubelet-arg=fail-swap-on=false --kube-proxy-arg=conntrack-max-per-core=0 >"$W/k3s.log" 2>&1 &
+  KPID=$!
+  # 开发容器里调低 oom_score_adj 会被拒绝（runc 报 Permission denied），Pod 的沙箱起不来：k3s 解出自带的 runc 之后换成一层包装，
+  # 创建前去掉配置里的 oomScoreAdj。只为让 Pod 起得来，与端口发布无关；真机上不需要。
+  for _ in $(seq 300); do RB="$(ls -d "$KD"/data/data/*/bin 2>/dev/null | head -1)"; [ -n "$RB" ] && [ -x "$RB/runc" ] && break; sleep 0.2; done
+  if [ -n "${RB:-}" ] && [ -x "$RB/runc" ]; then
+    mv "$RB/runc" "$RB/runc.real"
+    cat >"$RB/runc" <<WR
+#!/bin/sh
+case " \$* " in *" create "*) b=\$(echo "\$@" | sed -n 's/.*--bundle \([^ ]*\).*/\1/p'); python3 -I -c 'import json,sys
+p=sys.argv[1]+"/config.json"; c=json.load(open(p)); c["process"].pop("oomScoreAdj",None); json.dump(c,open(p,"w"))' "\$b";; esac
+exec $RB/runc.real "\$@"
+WR
+    chmod +x "$RB/runc"
+  fi
+  for _ in $(seq 180); do kc get nodes 2>/dev/null | grep -q ' Ready' && break; sleep 1; done
+  kc get nodes 2>/dev/null | grep -q ' Ready' && note "B 的命名空间里起了 k3s（$(kc version 2>/dev/null | sed -n 's/^Server Version: //p')，单节点）" || bad "k3s 节点没有就绪：$(tail -2 "$W/k3s.log" | trunc 200)"
+  ip netns exec "$B" "$K3S_DIR/k3s" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import "$W/srv-image.tar" >>"$W/k3s-import.log" 2>&1 || bad "测试镜像导不进 k3s：$(tail -1 "$W/k3s-import.log")"
+  cat >"$KD/web.yaml" <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: web, labels: {app: web}}
+spec:
+  containers:
+  - name: srv
+    image: qiaolab/srv:1
+    imagePullPolicy: Never
+    command: ["/srv"]
+    ports: [{containerPort: 80, hostPort: 9102}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec:
+  type: NodePort
+  selector: {app: web}
+  ports: [{port: 80, targetPort: 80, nodePort: 30100}]
+YAML
+  kc apply -f "$KD/web.yaml" >>"$W/k3s-apply.log" 2>&1 || bad "Pod 与 Service 建不了：$(tail -1 "$W/k3s-apply.log")"
+  for _ in $(seq 120); do kc get pod web 2>/dev/null | grep -q Running && break; sleep 1; done
+  kc get pod web 2>/dev/null | grep -q Running || bad "Pod 没有运行：$(kc get events 2>/dev/null | tail -1 | trunc 200)"
+  for _ in $(seq 100); do reach a "$BIP" 9102 && reach a "$BIP" 30100 && break; sleep 0.3; done
+  in_ns "$B" ss -ltnpH >"$OUT/listen-k8s.txt"
+  in_ns "$B" iptables -t nat -S 2>/dev/null | grep -E '^-A (PREROUTING|OUTPUT) |dport 9102|dport 30100' >"$OUT/nat-k8s.txt" || true
+  for port in 9102 30100; do
+    [ "$port" = 9102 ] && what="hostPort（CNI 的 portmap）" || what="NodePort（kube-proxy）"
+    reach a "$BIP" "$port" && ! grep -q ":$port " "$OUT/listen-k8s.txt" \
+      && ok "$what $port：A 不经组网，直接连 B 的底层地址 $BIP:$port 连得上；B 上没有任何进程监听它（listen-k8s.txt），只有地址转换（nat-k8s.txt）" \
+      || bad "$what $port：A→$BIP:$port $(reach a "$BIP" "$port" && echo 通 || echo 不通)，监听 $(grep -c ":$port " "$OUT/listen-k8s.txt" || true) 个"
+    r="$(rc ctl b doctor --mesh-only "$port" --json)"; cp "$W/last.out" "$OUT/doctor-k8s-$port.json"
+    python3 - "$OUT/doctor-k8s-$port.json" "$BIP" "$port" <<'PY' && [ "$r" = 1 ] && ok "声明 $port 仅组网可达：qiaoctl doctor 不通过，写明 TCP $port 经 $BIP 连得上（本机自测）" || bad "doctor 没有指出 Kubernetes 的 $what 入口（退出码 $r）：$(python3 -c 'import json,sys;print(next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"]=="exposure")["detail"])' "$OUT/doctor-k8s-$port.json" | trunc 160)"
+import json, sys
+c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
+assert c["status"] == "fail" and f"TCP {sys.argv[3]} 经 {sys.argv[2]} 连得上（本机自测）" in c["detail"], c
+PY
+  done
+  k3s_stop
+fi
 
 say ""
 [ "$FAILS" = 0 ] && say "结果：全部通过" || say "结果：$FAILS 项未通过"
