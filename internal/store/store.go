@@ -68,7 +68,7 @@ type DB struct {
 	SQLiteVersion string
 	// NewerMigrations 是库里比本程序新的迁移个数（都是只增不改的，否则打不开）。大于 0 说明库被更新的版本写过。
 	NewerMigrations int
-	health        health
+	health          health
 }
 
 // Open 打开或创建数据库，校验 SQLite 版本与持久化模式，并应用迁移。

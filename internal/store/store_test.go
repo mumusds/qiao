@@ -290,7 +290,10 @@ func TestOlderProgramOpensAdditiveSchema(t *testing.T) {
 
 func TestCheckFormat(t *testing.T) {
 	dir := t.TempDir()
-	read := func() string { b, _ := os.ReadFile(filepath.Join(dir, FormatFile)); return strings.TrimSpace(string(b)) }
+	read := func() string {
+		b, _ := os.ReadFile(filepath.Join(dir, FormatFile))
+		return strings.TrimSpace(string(b))
+	}
 	// 没有标记：写成本程序的
 	if f, err := CheckFormat(dir, 1, 1); err != nil || f != (Format{1, 1}) || read() != `{"format":1,"min_reader":1}` {
 		t.Fatalf("%v %v %q", f, err, read())

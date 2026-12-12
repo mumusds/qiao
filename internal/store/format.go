@@ -34,6 +34,7 @@ type Format struct {
 //   - 标记的 min_reader 高于 current：返回 ErrNewerFormat，什么都不改；
 //   - 没有标记，或标记的 format 低于 current：写成本程序的；
 //   - 标记的 format 不低于 current 且读得了：不动（目录里可能有更新的版本加的内容）。
+//
 // 标记文件读不出、内容不合规时报错，不猜。
 func CheckFormat(dir string, current, minReader int) (Format, error) {
 	if minReader < 1 || minReader > current {
