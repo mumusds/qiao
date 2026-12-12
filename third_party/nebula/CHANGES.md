@@ -79,9 +79,10 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_probe.go`（新） | `Control.QiaoRequestLivenessCheck`：把一条已有会话标记为“有发出”，让上游自己的失效检测在下一个周期核对它 | 上游不检查空闲会话，路径断了要等下一次业务流量才发现；显示当前路径与“无可用路径”诊断需要它（NET-01、T32）。它不发包、不建会话、不改判定条件 |
 | `interface.go`（M2-B） | 结构体加一个字段 `qiaoPromote`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadPromote` | 回切冷却与探测频率上限（NET-01；规格“直连探测……限制探测频率”；补充与勘误第 2 节）。配置里没有 `qiao.promote_*` 键时三个值为 0，行为与上游相同 |
 | `hostmap.go`（M2-B） | `TryPromoteBest`：会话经中继时，向候选地址发测试包的那段 `ForEach` 外面加一道 `qiaoPromote.allow` 检查（灯塔重查不受影响）；会话已是直连时清掉该对端的记录。`unlockedInnerAddHostInfo`：经中继的会话顶替直连会话时记一次“失去直连” | 同上。只少发测试包，不改握手、认证与“收到经认证的直连应答即切回”（受保护的 `outside.go`） |
+| `hostmap.go`（M3-A 第十九批） | `TryPromoteBest`：会话经中继、手里没有候选地址（`remotes.Len` 为 0）时，不调用 `qiaoPromote.allow`，冷却过后向灯塔重查该对端地址（仍受上游 `nextLHQuery` 的间隔约束）。`qiao_promote.go` 加 `due`：只看是否到了可探测的时刻，不排下一次 | 上游关闭旧会话时清掉该对端的地址缓存（`closeTunnel`）；对端发起的中继握手在其后完成时，新会话的候选地址为空，直到下一次周期重查。原先这几轮照样消耗退避（间隔翻倍）却一个测试包也没发，冷却 30 秒后的头三轮空转，回切直连被推迟到约 65 秒之后（failover 第 8 步约十分之一的概率，M3-A 第十九批）。只多了向自有网关的一次地址查询；不向候选地址多发任何包，冷却期内也不查。没有配置 `qiao.promote_*` 时这段不执行，与上游相同 |
 | `connection_manager.go`（M2-B） | 判定主会话失效的分支里加 3 行：失效的是直连会话就记一次“失去直连” | 同上 |
 | `qiao_promote.go`（新） | `qiaoPromote`：按对端组网地址记失去直连的时刻；冷却期内不探测，之后按起始间隔、每次翻倍、到上限的间隔探测；计数原子化，没有记录时直连会话的快路径不加锁 | 同上 |
-| `qiao_promote_test.go`（新） | 未配置时不限制；冷却、退避序列、按对端分开、回到直连后重置；配置键读取 | 回归 |
+| `qiao_promote_test.go`（新） | 未配置时不限制；冷却、退避序列、按对端分开、回到直连后重置；配置键读取；`due` 不消耗轮次（第十九批） | 回归 |
 | `interface.go`（M2-B 第 3 批） | `rxContext.relayBatch` 的类型换成 `*qiaoRelayBatch`，`newRxContext` 用它包住上游原来的发送批；`flushSendBatch` 的参数改为只含 `Len`、`Flush` 的小接口 `qiaoSendBatch`；结构体加字段 `qiaoRelayLimit`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadRelayLimit` | 中继按节点限速（GW-02；补充与勘误 C9；ADR 0010）。配置里没有 `qiao.relay_rate_bytes` 时速率为 0，包装类型直接转交，行为与上游相同 |
 | `qiao_relaylimit.go`（新） | `qiaoRelayBatch.Commit`：受保护的 `outside.go` 转发中继包时调用，此时外层头已用发送方会话验过；按头里的中继索引查出发送方节点，查它的字节令牌桶，超额就不排进发送批（丢弃）并按节点计数；查不到发送方时不转发。`qiaoRelayLimit`：每节点一个桶，桶深 100 毫秒，1 分钟无流量的项清掉。`Control.QiaoRelayDrops` 取出并清零各节点的丢弃计数 | 同上。只少转发，不改认证、解密、重新加密与中继的建立；`outside.go` 一字不改 |
 | `qiao_relaylimit_test.go`（新） | 令牌桶：未配置不限、桶深、按节点分开、按时间补充、补充不超过桶深、计数取出即清零、清理空闲项、配置键读取；用上游自带的中继转发测试路径核对超额的包没有发出、计数记在发送方 | 回归 |

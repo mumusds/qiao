@@ -69,3 +69,36 @@ func TestQiaoPromote(t *testing.T) {
 		t.Fatal("没有读到 qiao.promote_* 配置")
 	}
 }
+
+// due 只看时刻，不排下一次：没有候选地址可发的那几轮不该把退避往后推。
+func TestQiaoPromoteDue(t *testing.T) {
+	a := netip.MustParseAddr("10.77.0.3")
+	t0 := time.Unix(1_800_000_000, 0)
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+
+	var off qiaoPromote
+	if !off.due(a, t0) {
+		t.Fatal("未配置时 due 应为真")
+	}
+
+	var p qiaoPromote
+	p.cooldown.Store(int64(30 * time.Second))
+	p.interval.Store(int64(5 * time.Second))
+	p.max.Store(int64(20 * time.Second))
+	p.directLost(a, t0)
+	if p.due(a, at(29.9)) {
+		t.Fatal("冷却期内 due 应为假")
+	}
+	// 冷却过后反复问 due，不消耗轮次：第一次真正探测仍从起始间隔开始。
+	for _, s := range []float64{30, 37, 52} {
+		if !p.due(a, at(s)) {
+			t.Fatalf("第 %.0f 秒：冷却已过，due 应为真", s)
+		}
+	}
+	if !p.allow(a, at(60)) {
+		t.Fatal("第 60 秒有了候选地址：应允许探测")
+	}
+	if p.allow(a, at(64.9)) || !p.allow(a, at(65)) {
+		t.Fatal("第一次探测之后的间隔应是起始间隔 5 秒，没有被之前空转的几轮推后")
+	}
+}

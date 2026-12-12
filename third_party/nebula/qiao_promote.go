@@ -74,6 +74,18 @@ func (p *qiaoPromote) direct(addr netip.Addr) {
 	p.mu.Unlock()
 }
 
+// due 报告此刻是否已到可以向 addr 探测的时刻，不排下一次。
+// 没有候选地址可发时用它：那一轮发不出测试包，不该算进退避（见 HostInfo.TryPromoteBest）。
+func (p *qiaoPromote) due(addr netip.Addr, now time.Time) bool {
+	if !p.enabled() {
+		return true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.peers[addr]
+	return !ok || !now.Before(s.next)
+}
+
 // allow 报告此刻能否向 addr 的候选地址发测试包（会话经中继时调用）。允许时同时排好下一次。
 func (p *qiaoPromote) allow(addr netip.Addr, now time.Time) bool {
 	if !p.enabled() {
