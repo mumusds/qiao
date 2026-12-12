@@ -40,7 +40,13 @@ go build -o "$BIN/rogue" ./test/tools/rogue
 MW="$W/mitm"; mkdir -p "$MW"
 DK="$W/docker"
 PD="$W/podman"; KD="$W/k3s"; K3S_DIR="${K3S_DIR:-/var/tmp/qiao-k3s}"
-pm() { ip netns exec "$B" podman --root "$PD/root" --runroot "$PD/run" --tmpdir "$PD/tmp" --cgroup-manager cgroupfs --network-config-dir "$PD/net" "$@"; }
+PRUN="/run/qiao-lab-pd.$$"   # Podman 要求 runroot 不超过 50 个字符，实验的临时目录可能更长
+pm() { # 同 dockerd：ip netns exec 里没有宿主的 cgroup 挂载，先照宿主挂上（CGROUPS 在第 3 步算出）
+  ip netns exec "$B" sh -c 'if [ "$1" = v2 ]; then mount -t cgroup2 cgroup2 /sys/fs/cgroup || exit 1
+    else mount -t tmpfs -o mode=755 cgroup /sys/fs/cgroup || exit 1
+      printf "%s\n" "$1" | while read -r d o; do mkdir -p "$d" && mount -t cgroup -o "$o" cgroup "$d" || exit 1; done || exit 1; fi
+    shift; exec podman "$@"' sh "$CGROUPS" --root "$PD/root" --runroot "$PRUN" --tmpdir "$PD/tmp" --cgroup-manager cgroupfs --network-config-dir "$PD/net" "$@"
+}
 kc() { ip netns exec "$B" "$K3S_DIR/k3s" kubectl --kubeconfig "$KD/kubeconfig" "$@"; }
 k3s_stop() { # 停掉 k3s 与它起的进程，卸掉它的挂载，删掉 Pod 的命名空间与它在 B 里装的规则、接口。k3s 会改自己的进程名，只能按进程号停
   local kids m n t; kids="$(pgrep -P "$KPID" | tr '\n' ' ')"
@@ -69,6 +75,7 @@ docker_cleanup() {
   umount -R "$DK" 2>/dev/null || true
   [ -d "$PD" ] && pm rm -f web >/dev/null 2>&1 || true
   in_ns "$B" ip link del podman0 2>/dev/null || true
+  umount -R "$PRUN" 2>/dev/null || true; rm -rf "$PRUN"
   [ -n "${KPID:-}" ] && k3s_stop || true
 }
 trap 'exec 2>>"$W/cleanup.err"; docker_cleanup; lab_cleanup' EXIT
@@ -409,9 +416,8 @@ if ! command -v podman >/dev/null; then
   say "  未执行  本机没有 podman"
 else
   mkdir -p "$PD/net"
-  pm import -q "$DK/rootfs.tar" qiaolab/srv:1 >/dev/null 2>>"$W/podman.err"
-  # --cgroups=disabled：ip netns exec 里没有宿主的 cgroup 挂载（同 dockerd 那一步），这里不需要资源限制。
-  pm run -d --cgroups=disabled --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/podman.err" || bad "Podman 容器起不来：$(tail -2 "$W/podman.err")"
+  pm import -q "$DK/rootfs.tar" qiaolab/srv:1 >/dev/null 2>>"$W/podman.err" || bad "Podman 导不进镜像：$(tail -2 "$W/podman.err" | trunc 300)"
+  pm run -d --name web -p 9100:80 qiaolab/srv:1 /srv >/dev/null 2>>"$W/podman.err" || bad "Podman 容器起不来：$(tail -2 "$W/podman.err")"
   note "B 的命名空间里用 $(podman --version)（root 运行，网络后端 $(pm info --format '{{.Host.NetworkBackend}}' 2>/dev/null)）发布 -p 9100:80"
   for _ in $(seq 50); do reach a "$BIP" 9100 && break; sleep 0.2; done
   reach a "$BIP" 9100 && ok "Podman 把容器的 80 发布到 B 的 9100：A 不经组网，直接连 B 的底层地址 $BIP:9100 连得上" || bad "从底层连不上 Podman 发布的端口"
@@ -425,9 +431,9 @@ import json, sys
 c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
 assert c["status"] == "fail" and "9100" in c["detail"], c
 PY
-  pm rm -f web >/dev/null 2>>"$W/podman.err"
+  pm rm -f web >/dev/null 2>>"$W/podman.err" || true
   # 对照：照 doctor 给的办法，只发布到 B 的组网地址。
-  pm run -d --cgroups=disabled --name web -p "${VIP[b]}:9100:80" qiaolab/srv:1 /srv >/dev/null 2>>"$W/podman.err" || bad "Podman 容器起不来：$(tail -2 "$W/podman.err")"
+  pm run -d --name web -p "${VIP[b]}:9100:80" qiaolab/srv:1 /srv >/dev/null 2>>"$W/podman.err" || bad "Podman 容器起不来：$(tail -2 "$W/podman.err")"
   for _ in $(seq 25); do in_ns "$B" ss -ltnH | grep -q "${VIP[b]}:9100 " && break; sleep 0.2; done
   r="$(rc ctl b doctor --mesh-only 9100 --json)"; cp "$W/last.out" "$OUT/doctor-podman-meshaddr.json"
   ! reach a "$BIP" 9100 && python3 - "$OUT/doctor-podman-meshaddr.json" <<'PY' && ok "对照：只发布到 B 的组网地址（-p ${VIP[b]}:9100:80），A 从底层 $BIP:9100 连不上，doctor 的对外暴露一项通过" || bad "对照：只发布到组网地址后仍暴露（A→$BIP:9100 $(reach a "$BIP" 9100 && echo 通 || echo 不通)，doctor 退出码 $r）"
@@ -435,7 +441,7 @@ import json, sys
 c = next(c for c in json.load(open(sys.argv[1]))["checks"] if c["id"] == "exposure")
 assert c["status"] == "pass", c
 PY
-  pm rm -f web >/dev/null 2>>"$W/podman.err"
+  pm rm -f web >/dev/null 2>>"$W/podman.err" || true
   for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
   in_ns "$B" nft delete table inet netavark 2>/dev/null || true
   in_ns "$B" ip link del podman0 2>/dev/null || true
@@ -456,10 +462,12 @@ else
     --disable=traefik,servicelb,metrics-server,local-storage,coredns --disable-network-policy --disable-cloud-controller --disable-helm-controller \
     --node-ip "$BIP" --write-kubeconfig "$KD/kubeconfig" --kubelet-arg=fail-swap-on=false --kube-proxy-arg=conntrack-max-per-core=0 >"$W/k3s.log" 2>&1 &
   KPID=$!
-  # 开发容器里调低 oom_score_adj 会被拒绝（runc 报 Permission denied），Pod 的沙箱起不来：k3s 解出自带的 runc 之后换成一层包装，
+  for _ in $(seq 180); do kc get nodes 2>/dev/null | grep -q ' Ready' && break; sleep 1; done
+  kc get nodes 2>/dev/null | grep -q ' Ready' && note "B 的命名空间里起了 k3s（$(kc version 2>/dev/null | sed -n 's/^Server Version: //p')，单节点）" || bad "k3s 节点没有就绪：$(tail -2 "$W/k3s.log" | trunc 200)"
+  # 开发容器里调低 oom_score_adj 会被拒绝（runc 报 Permission denied），Pod 的沙箱起不来：节点就绪（自带的程序都已解出）之后把它的 runc 换成一层包装，
   # 创建前去掉配置里的 oomScoreAdj。只为让 Pod 起得来，与端口发布无关；真机上不需要。
-  for _ in $(seq 300); do RB="$(ls -d "$KD"/data/data/*/bin 2>/dev/null | head -1)"; [ -n "$RB" ] && [ -x "$RB/runc" ] && break; sleep 0.2; done
-  if [ -n "${RB:-}" ] && [ -x "$RB/runc" ]; then
+  RB="$(ls -d "$KD"/data/data/*/bin 2>/dev/null | grep -v /current/ | head -1 || true)"
+  if [ -n "${RB:-}" ] && [ -x "$RB/runc" ] && [ ! -e "$RB/runc.real" ]; then
     mv "$RB/runc" "$RB/runc.real"
     cat >"$RB/runc" <<WR
 #!/bin/sh
@@ -469,8 +477,6 @@ exec $RB/runc.real "\$@"
 WR
     chmod +x "$RB/runc"
   fi
-  for _ in $(seq 180); do kc get nodes 2>/dev/null | grep -q ' Ready' && break; sleep 1; done
-  kc get nodes 2>/dev/null | grep -q ' Ready' && note "B 的命名空间里起了 k3s（$(kc version 2>/dev/null | sed -n 's/^Server Version: //p')，单节点）" || bad "k3s 节点没有就绪：$(tail -2 "$W/k3s.log" | trunc 200)"
   ip netns exec "$B" "$K3S_DIR/k3s" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import "$W/srv-image.tar" >>"$W/k3s-import.log" 2>&1 || bad "测试镜像导不进 k3s：$(tail -1 "$W/k3s-import.log")"
   cat >"$KD/web.yaml" <<'YAML'
 apiVersion: v1
@@ -494,7 +500,7 @@ spec:
 YAML
   kc apply -f "$KD/web.yaml" >>"$W/k3s-apply.log" 2>&1 || bad "Pod 与 Service 建不了：$(tail -1 "$W/k3s-apply.log")"
   for _ in $(seq 120); do kc get pod web 2>/dev/null | grep -q Running && break; sleep 1; done
-  kc get pod web 2>/dev/null | grep -q Running || bad "Pod 没有运行：$(kc get events 2>/dev/null | tail -1 | trunc 200)"
+  kc get pod web 2>/dev/null | grep -q Running || bad "Pod 没有运行：$(kc get events 2>/dev/null | grep -v Normal | tail -1 | trunc 700)"
   for _ in $(seq 100); do reach a "$BIP" 9102 && reach a "$BIP" 30100 && break; sleep 0.3; done
   in_ns "$B" ss -ltnpH >"$OUT/listen-k8s.txt"
   in_ns "$B" iptables -t nat -S 2>/dev/null | grep -E '^-A (PREROUTING|OUTPUT) |dport 9102|dport 30100' >"$OUT/nat-k8s.txt" || true
