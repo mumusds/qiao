@@ -1,0 +1,429 @@
+{
+ "seconds": 14.9,
+ "packets": 197,
+ "kinds": [
+  {
+   "kind": "message/relay → message/none",
+   "packets": 174,
+   "min_len": 116,
+   "max_len": 1364
+  },
+  {
+   "kind": "lightHouse/0",
+   "packets": 7,
+   "min_len": 36,
+   "max_len": 78
+  },
+  {
+   "kind": "test/request",
+   "packets": 4,
+   "min_len": 32,
+   "max_len": 32
+  },
+  {
+   "kind": "test/reply",
+   "packets": 4,
+   "min_len": 32,
+   "max_len": 32
+  },
+  {
+   "kind": "message/relay → handshake/ix_psk0",
+   "packets": 4,
+   "min_len": 292,
+   "max_len": 330
+  },
+  {
+   "kind": "message/relay → test/request",
+   "packets": 2,
+   "min_len": 64,
+   "max_len": 64
+  },
+  {
+   "kind": "message/relay → test/reply",
+   "packets": 2,
+   "min_len": 64,
+   "max_len": 64
+  }
+ ],
+ "flows": [
+  {
+   "flow": "192.0.2.1:4242 → 192.0.2.20:4242",
+   "packets": 50
+  },
+  {
+   "flow": "192.0.2.20:4242 → 192.0.2.1:4242",
+   "packets": 49
+  },
+  {
+   "flow": "192.0.2.10:4242 → 192.0.2.1:4242",
+   "packets": 47
+  },
+  {
+   "flow": "192.0.2.1:4242 → 192.0.2.10:4242",
+   "packets": 47
+  },
+  {
+   "flow": "192.0.2.30:4242 → 192.0.2.1:4242",
+   "packets": 2
+  },
+  {
+   "flow": "192.0.2.1:4242 → 192.0.2.30:4242",
+   "packets": 2
+  }
+ ],
+ "samples": {
+  "test/request": [
+   {
+    "t": 0.575,
+    "src": "192.0.2.20:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 32,
+    "header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "request",
+     "remote_index": 2830635990,
+     "counter": 9
+    },
+    "inner_header": null
+   },
+   {
+    "t": 4.651,
+    "src": "192.0.2.10:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 32,
+    "header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "request",
+     "remote_index": 2996752497,
+     "counter": 10
+    },
+    "inner_header": null
+   },
+   {
+    "t": 7.415,
+    "src": "192.0.2.30:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 32,
+    "header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "request",
+     "remote_index": 1052059300,
+     "counter": 6
+    },
+    "inner_header": null
+   }
+  ],
+  "test/reply": [
+   {
+    "t": 0.575,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.20:4242",
+    "len": 32,
+    "header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "reply",
+     "remote_index": 733548728,
+     "counter": 10
+    },
+    "inner_header": null
+   },
+   {
+    "t": 4.651,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.10:4242",
+    "len": 32,
+    "header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "reply",
+     "remote_index": 4065396799,
+     "counter": 10
+    },
+    "inner_header": null
+   },
+   {
+    "t": 7.415,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.30:4242",
+    "len": 32,
+    "header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "reply",
+     "remote_index": 2031297422,
+     "counter": 6
+    },
+    "inner_header": null
+   }
+  ],
+  "lightHouse/0": [
+   {
+    "t": 7.58,
+    "src": "192.0.2.20:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 46,
+    "header": {
+     "version": 1,
+     "type": "lightHouse",
+     "subtype": "0",
+     "remote_index": 2830635990,
+     "counter": 11
+    },
+    "inner_header": null
+   },
+   {
+    "t": 7.58,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.20:4242",
+    "len": 78,
+    "header": {
+     "version": 1,
+     "type": "lightHouse",
+     "subtype": "0",
+     "remote_index": 733548728,
+     "counter": 12
+    },
+    "inner_header": null
+   },
+   {
+    "t": 7.58,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.10:4242",
+    "len": 78,
+    "header": {
+     "version": 1,
+     "type": "lightHouse",
+     "subtype": "0",
+     "remote_index": 4065396799,
+     "counter": 11
+    },
+    "inner_header": null
+   }
+  ],
+  "message/relay → handshake/ix_psk0": [
+   {
+    "t": 7.581,
+    "src": "192.0.2.20:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 292,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 3664086975,
+     "counter": 12
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "handshake",
+     "subtype": "ix_psk0",
+     "remote_index": 0,
+     "counter": 1
+    }
+   },
+   {
+    "t": 7.581,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.10:4242",
+    "len": 292,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 3229048725,
+     "counter": 12
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "handshake",
+     "subtype": "ix_psk0",
+     "remote_index": 0,
+     "counter": 1
+    }
+   },
+   {
+    "t": 7.581,
+    "src": "192.0.2.10:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 330,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 2628095231,
+     "counter": 11
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "handshake",
+     "subtype": "ix_psk0",
+     "remote_index": 3373388192,
+     "counter": 2
+    }
+   }
+  ],
+  "message/relay → message/none": [
+   {
+    "t": 7.824,
+    "src": "192.0.2.10:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 124,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 2628095231,
+     "counter": 12
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "none",
+     "remote_index": 3373388192,
+     "counter": 3
+    }
+   },
+   {
+    "t": 7.824,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.20:4242",
+    "len": 124,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 2728041624,
+     "counter": 14
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "none",
+     "remote_index": 3373388192,
+     "counter": 3
+    }
+   },
+   {
+    "t": 7.824,
+    "src": "192.0.2.20:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 124,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 3664086975,
+     "counter": 13
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "none",
+     "remote_index": 3498555379,
+     "counter": 3
+    }
+   }
+  ],
+  "message/relay → test/request": [
+   {
+    "t": 12.581,
+    "src": "192.0.2.10:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 64,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 2628095231,
+     "counter": 18
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "request",
+     "remote_index": 3373388192,
+     "counter": 9
+    }
+   },
+   {
+    "t": 12.581,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.20:4242",
+    "len": 64,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 2728041624,
+     "counter": 21
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "request",
+     "remote_index": 3373388192,
+     "counter": 9
+    }
+   }
+  ],
+  "message/relay → test/reply": [
+   {
+    "t": 12.581,
+    "src": "192.0.2.20:4242",
+    "dst": "192.0.2.1:4242",
+    "len": 64,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 3664086975,
+     "counter": 19
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "reply",
+     "remote_index": 3498555379,
+     "counter": 8
+    }
+   },
+   {
+    "t": 12.581,
+    "src": "192.0.2.1:4242",
+    "dst": "192.0.2.10:4242",
+    "len": 64,
+    "header": {
+     "version": 1,
+     "type": "message",
+     "subtype": "relay",
+     "remote_index": 3229048725,
+     "counter": 18
+    },
+    "inner_header": {
+     "version": 1,
+     "type": "test",
+     "subtype": "reply",
+     "remote_index": 3498555379,
+     "counter": 8
+    }
+   }
+  ]
+ },
+ "found": {
+  "B的设备编号": {
+   "message/relay → handshake/ix_psk0（计数器 1）": 2
+  },
+  "B的组网地址": {
+   "message/relay → handshake/ix_psk0（计数器 1）": 2
+  }
+ },
+ "not_found": [
+  "A的设备编号",
+  "A的组网地址",
+  "明文标记"
+ ]
+}
