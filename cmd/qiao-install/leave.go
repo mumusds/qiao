@@ -43,7 +43,7 @@ const (
 func leave(args []string) (int, error) {
 	fs := flag.NewFlagSet(program+" leave", flag.ExitOnError)
 	root := fs.String("root", "/", "安装根；实验网指向暂存目录")
-	dir := fs.String("dir", "", "客户端状态目录；默认 /var/lib/qiao/client（在安装根下）")
+	dir := fs.String("dir", "", "客户端状态目录；默认取安装时 --state-dir 记下的目录，没有则 /var/lib/qiao/client（在安装根下）")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（与 qiaod 的相同）；用 --unlock-local 安装的不用给")
 	systemctl := fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
@@ -54,9 +54,9 @@ func leave(args []string) (int, error) {
 	if fs.NArg() != 0 || *timeout <= 0 || *waitRevoke <= 0 {
 		return cli.ExitUsage, errors.New("用法：qiao-install leave [--dir 状态目录] [--unlock-file 文件] [--wait-revoke 时长 | --no-wait] [--yes]")
 	}
-	d := *dir
-	if d == "" {
-		d = filepath.Join(*root, cli.DefaultClientDir)
+	d, err := stateDirOr(*dir, *root, "qiao-client", cli.DefaultClientDir)
+	if err != nil {
+		return cli.ExitFailed, err
 	}
 	if _, err := os.Stat(d); err != nil {
 		return cli.ExitFailed, fmt.Errorf("没有客户端状态目录 %s：本机没有入网，或已经退网", d)
@@ -362,16 +362,16 @@ func uninstall(args []string) (int, error) {
 	fs := flag.NewFlagSet(program+" uninstall", flag.ExitOnError)
 	root := fs.String("root", "/", "安装根；实验网指向暂存目录")
 	component := fs.String("component", "", "要卸载的组件："+strings.Join(release.Components, "、"))
-	stateDir := fs.String("state-dir", "", "组件的状态目录（只用来提示是否保留）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	stateDir := fs.String("state-dir", "", "组件的状态目录（只用来提示是否保留）；默认取安装时 --state-dir 记下的目录，没有则按组件取 /var/lib/qiao/{client,gateway,admin}")
 	systemctl := fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
 	fs.Parse(args)
 	info, ok := components[*component]
 	if fs.NArg() != 0 || !ok {
 		return cli.ExitUsage, errors.New("用法：qiao-install uninstall --component 组件")
 	}
-	sd := *stateDir
-	if sd == "" {
-		sd = filepath.Join(*root, info.stateDir)
+	sd, err := stateDirOr(*stateDir, *root, *component, info.stateDir)
+	if err != nil {
+		return cli.ExitFailed, err
 	}
 	ld, err := release.EnsureLockDir(*root)
 	if err != nil {

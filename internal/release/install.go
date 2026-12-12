@@ -325,6 +325,11 @@ func Activate(root string, res *Installed) error {
 	if err := os.MkdirAll(units, 0o755); err != nil {
 		return err
 	}
+	// 状态目录不在默认位置的安装（statedir.go）：覆盖文件跟着这个版本的单元重新生成。
+	stateDir, err := componentStateDir(root, res.Units)
+	if err != nil {
+		return err
+	}
 	for _, u := range res.Units {
 		data, err := os.ReadFile(filepath.Join(root, res.Dir, "systemd", u))
 		if err != nil {
@@ -332,6 +337,11 @@ func Activate(root string, res *Installed) error {
 		}
 		if err := replaceFile(filepath.Join(units, u), data, 0o644); err != nil {
 			return err
+		}
+		if stateDir != "" {
+			if _, err := writeDropin(root, res.Component, u, data, stateDir); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

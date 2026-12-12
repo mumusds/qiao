@@ -316,3 +316,34 @@ func TestUpgradeAndRollback(t *testing.T) {
 		t.Fatalf("已有的单元又设了一次：%s", c)
 	}
 }
+
+// 没给状态目录时：先取安装时 --state-dir 记在单元覆盖文件里的目录，再取默认目录；都在安装根之下。
+func TestStateDirOr(t *testing.T) {
+	root := t.TempDir()
+	if d, err := stateDirOr("/x/y", root, "qiao-client", "/var/lib/qiao/client"); err != nil || d != "/x/y" {
+		t.Fatalf("给了的目录：%q %v", d, err)
+	}
+	if d, err := stateDirOr("", root, "qiao-client", "/var/lib/qiao/client"); err != nil || d != filepath.Join(root, "/var/lib/qiao/client") {
+		t.Fatalf("没装时取默认：%q %v", d, err)
+	}
+	rel := filepath.Join(release.OptDir, "qiao-client", "releases", "v1.0.0")
+	for p, body := range map[string]string{"bin/qiaod": "x", "systemd/qiaod.service": "[Service]\nExecStart=/usr/local/bin/qiaod --dir /var/lib/qiao/client\n"} {
+		f := filepath.Join(root, rel, p)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := &release.Installed{Component: "qiao-client", Version: "v1.0.0", Dir: rel, Commands: []string{"qiaod"}, Units: []string{"qiaod.service"}}
+	if err := release.Activate(root, res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := release.SetStateDir(root, res, "/data/c"); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := stateDirOr("", root, "qiao-client", "/var/lib/qiao/client"); err != nil || d != filepath.Join(root, "/data/c") {
+		t.Fatalf("装时记下的目录：%q %v", d, err)
+	}
+}

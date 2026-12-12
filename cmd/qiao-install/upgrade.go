@@ -59,7 +59,7 @@ func upgradeRelease(args []string) (int, error) {
 	r := newReleaseFlags("upgrade")
 	component := r.fs.String("component", "", "要升级的组件："+strings.Join(release.Components, "、"))
 	platform := r.fs.String("platform", "linux-"+runtime.GOARCH, "平台")
-	stateDir := r.fs.String("state-dir", "", "组件的状态目录（快照与恢复的对象）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	stateDir := r.fs.String("state-dir", "", "组件的状态目录（快照与恢复的对象）；默认取安装时 --state-dir 记下的目录，没有则按组件取 /var/lib/qiao/{client,gateway,admin}")
 	socket := r.fs.String("socket", "", "qiao-client：qiaod 本机接口的套接字（健康检查用）；默认按状态目录推定")
 	systemctl := r.fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
 	timeout := r.fs.Duration("health-timeout", defaultHealthTimeout, "启动后等待健康检查通过的最长时间")
@@ -71,9 +71,9 @@ func upgradeRelease(args []string) (int, error) {
 	}
 	u := &upgrader{root: *r.root, socket: *socket, component: *component, info: info, svc: hostnet.Services{Systemctl: *systemctl},
 		healthTimeout: *timeout, stableFor: signerStableFor, keep: *keep}
-	u.stateDir = *stateDir
-	if u.stateDir == "" {
-		u.stateDir = filepath.Join(u.root, info.stateDir)
+	var err error
+	if u.stateDir, err = stateDirOr(*stateDir, u.root, *component, info.stateDir); err != nil {
+		return cli.ExitFailed, err
 	}
 	if err := r.lock(); err != nil {
 		return cli.ExitFailed, err
@@ -391,4 +391,20 @@ func (u *upgrader) recoverPending(ctx context.Context) error {
 		return fmt.Errorf("回退上次中断的升级：%w", err)
 	}
 	return nil
+}
+
+// stateDirOr 定出组件的状态目录：命令行给了就用；否则取安装时 --state-dir 记在单元覆盖文件里的目录
+// （release.InstalledStateDir）；再否则取默认目录 def。后两种都在安装根 root 之下。
+func stateDirOr(given, root, component, def string) (string, error) {
+	if given != "" {
+		return given, nil
+	}
+	d, err := release.InstalledStateDir(root, component)
+	if err != nil {
+		return "", err
+	}
+	if d == "" {
+		d = def
+	}
+	return filepath.Join(root, d), nil
 }

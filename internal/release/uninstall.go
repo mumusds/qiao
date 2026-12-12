@@ -102,6 +102,9 @@ func Uninstall(root, component string, keep []string) (*Removed, error) {
 		if err := os.Remove(p); err != nil {
 			return nil, err
 		}
+		if err := removeDropin(root, u); err != nil { // 状态目录的覆盖文件随单元一起删（statedir.go）
+			return nil, err
+		}
 		res.Units = append(res.Units, filepath.Join("/", UnitDir, u))
 	}
 	if err := os.RemoveAll(filepath.Join(root, OptDir, component)); err != nil {
