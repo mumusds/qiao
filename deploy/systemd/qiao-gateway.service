@@ -38,7 +38,14 @@ RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 SystemCallArchitectures=native
+# 看不到别的进程的 /proc 条目；本机其他账户在服务眼里都是 nobody；停止后清掉服务账户留下的 SysV IPC 对象（M3-A 第十九批）。
+# 不用 ProcSubset=pid：监听队列长度取自 /proc/sys/net/core/somaxconn，读不到时退回 128。
+ProtectProc=invisible
+PrivateUsers=yes
+RemoveIPC=yes
 SystemCallFilter=@system-service
+# 再从名单里去掉改属主、换身份、改能力一类（@privileged）与改调度、改资源上限一类（@resources）的调用（M3-A 第十九批）。
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 UMask=0077
 

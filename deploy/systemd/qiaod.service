@@ -45,7 +45,12 @@ RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 SystemCallArchitectures=native
+# 看不到别的进程的 /proc 条目（M3-A 第十九批）。不用 ProcSubset=pid：要读 /proc/net/route 查网段冲突。
+# 不用 PrivateUsers=：它把服务放进新的用户命名空间，CAP_NET_ADMIN 对主机网络不再有效。
+ProtectProc=invisible
 SystemCallFilter=@system-service
+# 再从名单里去掉改属主、换身份、改能力一类（@privileged）与改调度、改资源上限一类（@resources）的调用（M3-A 第十九批）。
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 UMask=0077
 
