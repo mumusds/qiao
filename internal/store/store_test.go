@@ -16,8 +16,8 @@ import (
 )
 
 var testMigrations = []Migration{
-	{1, `create table kv(k integer primary key, v text not null) strict`},
-	{2, `create table marks(name text primary key, n integer not null) strict`},
+	{Version: 1, SQL: `create table kv(k integer primary key, v text not null) strict`},
+	{Version: 2, SQL: `create table marks(name text primary key, n integer not null) strict`},
 }
 
 var ctx = context.Background()
@@ -76,7 +76,7 @@ func TestMigrationsAndRollback(t *testing.T) {
 		t.Errorf("旧程序打开新库: %v", err)
 	}
 	// 迁移编号不连续。
-	if _, err := Open(ctx, filepath.Join(t.TempDir(), "x.db"), []Migration{{2, `select 1`}}); err == nil {
+	if _, err := Open(ctx, filepath.Join(t.TempDir(), "x.db"), []Migration{{Version: 2, SQL: `select 1`}}); err == nil {
 		t.Error("不连续的迁移编号未被拒绝")
 	}
 }
@@ -192,5 +192,138 @@ func TestAcknowledgedCommitsSurviveKill(t *testing.T) {
 			t.Fatalf("第 %d 轮: 已确认到 %d，崩溃后只剩 %d", round, acked, max)
 		}
 		t.Logf("第 %d 轮: 已确认 %d，崩溃后存有 %d", round, acked, max)
+	}
+}
+
+func TestCheckAdditive(t *testing.T) {
+	for _, ok := range []string{
+		"create table t(a integer) strict; create index t_a on t(a);",
+		"ALTER TABLE t ADD COLUMN b text not null default ''",
+		"alter table t add column c integer;\ncreate unique index u on t(c)",
+		"",
+	} {
+		if err := CheckAdditive(ok); err != nil {
+			t.Errorf("%q：%v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		"drop table t", "alter table t rename to u", "alter table t drop column a", "alter table t rename column a to b",
+		"update t set a = 1", "delete from t", "insert into t values(1)", "create table t(a); drop index t_a",
+		"alter table t add column b text not null", "create trigger x after insert on t begin select 1; end", "pragma foreign_keys=0",
+	} {
+		if err := CheckAdditive(bad); !errors.Is(err, ErrNotAdditive) {
+			t.Errorf("%q 应当拒绝：%v", bad, err)
+		}
+	}
+}
+
+// 上一版程序（少认识若干迁移）打开新版本写过的库：新迁移全部只增不改才打开，并照原样读写；否则拒绝。
+func TestOlderProgramOpensAdditiveSchema(t *testing.T) {
+	ctx := context.Background()
+	base := []Migration{{Version: 1, SQL: `create table t(a integer not null) strict`}}
+	add := Migration{Version: 2, SQL: `alter table t add column b text not null default 'x'; create table u(c integer) strict`, Additive: true}
+	brk := Migration{Version: 3, SQL: `drop table u`}
+
+	path := filepath.Join(t.TempDir(), "a.db")
+	db, err := Open(ctx, path, append(append([]Migration{}, base...), add))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	// 上一版：不认识第 2 次迁移，照常打开、读写，不执行任何迁移
+	old, err := Open(ctx, path, base)
+	if err != nil {
+		t.Fatalf("只增不改的新迁移应当打得开：%v", err)
+	}
+	if old.NewerMigrations != 1 {
+		t.Errorf("NewerMigrations=%d", old.NewerMigrations)
+	}
+	if err := old.Update(ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, `insert into t(a) values(7)`); return err }); err != nil {
+		t.Fatalf("上一版写入：%v", err)
+	}
+	old.Close()
+	// 新版再打开：上一版写的行在，新列取默认值
+	db, err = Open(ctx, path, append(append([]Migration{}, base...), add))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b string
+	if err := db.View(ctx, func(tx *sql.Tx) error { return tx.QueryRowContext(ctx, `select b from t where a = 7`).Scan(&b) }); err != nil || b != "x" {
+		t.Fatalf("b=%q err=%v", b, err)
+	}
+	db.Close()
+	// 再加一次不是只增不改的迁移：上一版与上上版都拒绝
+	db, err = Open(ctx, path, append(append([]Migration{}, base...), add, brk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := Open(ctx, path, base); !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("有不是只增不改的新迁移应当拒绝：%v", err)
+	}
+	if _, err := Open(ctx, path, append(append([]Migration{}, base...), add)); !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("应当拒绝：%v", err)
+	}
+
+	// 声明为只增不改、其实不是：程序自己就起不来
+	if _, err := Open(ctx, filepath.Join(t.TempDir(), "b.db"), []Migration{{Version: 1, SQL: `create table t(a); drop table t`, Additive: true}}); !errors.Is(err, ErrNotAdditive) {
+		t.Fatalf("应当报 ErrNotAdditive：%v", err)
+	}
+
+	// 这个机制之前的版本建的库（迁移表没有 additive 一列）：补上列，旧行不算只增不改
+	legacy := filepath.Join(t.TempDir(), "c.db")
+	db, err = Open(ctx, legacy, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `alter table schema_migrations drop column additive; insert into schema_migrations(version, applied_at) values(2, 0)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := Open(ctx, legacy, base); !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("旧式迁移表里的新版本应当拒绝：%v", err)
+	}
+}
+
+func TestCheckFormat(t *testing.T) {
+	dir := t.TempDir()
+	read := func() string { b, _ := os.ReadFile(filepath.Join(dir, FormatFile)); return strings.TrimSpace(string(b)) }
+	// 没有标记：写成本程序的
+	if f, err := CheckFormat(dir, 1, 1); err != nil || f != (Format{1, 1}) || read() != `{"format":1,"min_reader":1}` {
+		t.Fatalf("%v %v %q", f, err, read())
+	}
+	// 新版本（格式 2，旧程序仍读得了）：抬高 format，不抬 min_reader
+	if f, err := CheckFormat(dir, 2, 1); err != nil || f != (Format{2, 1}) {
+		t.Fatalf("%v %v", f, err)
+	}
+	// 回退到格式 1 的程序：读得了，标记不动
+	if f, err := CheckFormat(dir, 1, 1); err != nil || f != (Format{2, 1}) || read() != `{"format":2,"min_reader":1}` {
+		t.Fatalf("%v %v %q", f, err, read())
+	}
+	// 新版本（格式 3，旧程序读不对）
+	if _, err := CheckFormat(dir, 3, 3); err != nil {
+		t.Fatal(err)
+	}
+	before := read()
+	if _, err := CheckFormat(dir, 2, 1); !errors.Is(err, ErrNewerFormat) || read() != before {
+		t.Fatalf("应当拒绝且不改标记：%v %q", err, read())
+	}
+	// 读不出、不合规的标记：报错，不猜
+	for _, bad := range []string{"", "{", `{"format":1,"min_reader":2}`, `{"format":0,"min_reader":0}`} {
+		os.WriteFile(filepath.Join(dir, FormatFile), []byte(bad), 0o600)
+		if _, err := CheckFormat(dir, 3, 3); err == nil || errors.Is(err, ErrNewerFormat) {
+			t.Errorf("%q 应当报错：%v", bad, err)
+		}
+	}
+	if _, err := CheckFormat(dir, 1, 2); err == nil {
+		t.Error("min_reader 高于 current 应当报错")
+	}
+	// 更新的版本加的未知字段不妨碍旧程序
+	os.WriteFile(filepath.Join(dir, FormatFile), []byte(`{"format":5,"min_reader":1,"note":"x"}`), 0o600)
+	if _, err := CheckFormat(dir, 1, 1); err != nil {
+		t.Errorf("未知字段：%v", err)
 	}
 }

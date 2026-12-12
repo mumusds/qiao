@@ -25,9 +25,39 @@ var (
 )
 
 // Migration 是一次模式迁移。Version 从 1 起连续递增，已发布的迁移不得修改。
+//
+// Additive 声明这次迁移“只增不改”：不认识它的上一版程序仍能在迁移后的库上照原样读写（ADR 0028“限度”）。
+// 库里记下这个声明；程序遇到比自己新的迁移时，只有它们全部是只增不改的才打开，否则拒绝（ErrNewerSchema）。
+// 这样升级后要回退时，上一版程序直接用当前状态，不必换回快照，快照之后的本地拒绝与高水位都不丢。
+// 形式上的要求由 CheckAdditive 核对；语义上的要求靠写迁移的人保证：
+// 旧程序据以做授权判定的数据不得挪到它看不到的新表、新列里。
 type Migration struct {
-	Version int
-	SQL     string
+	Version  int
+	SQL      string
+	Additive bool
+}
+
+// ErrNotAdditive 表示声明为只增不改的迁移里有别的语句。
+var ErrNotAdditive = errors.New("store: 声明为只增不改的迁移含有其他语句")
+
+// CheckAdditive 核对一段迁移 SQL 在形式上只增不改：每条语句只能是 create table、create [unique] index、
+// 或 alter table … add column；新增的列若 not null 必须带 default（旧程序插入时不会给这一列）。
+// 按分号切语句，所以只增不改的迁移里不要在字符串字面量或注释中写分号。
+func CheckAdditive(sqlText string) error {
+	for _, raw := range strings.Split(sqlText, ";") {
+		st := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+		switch {
+		case st == "":
+		case strings.HasPrefix(st, "create table "), strings.HasPrefix(st, "create index "), strings.HasPrefix(st, "create unique index "):
+		case strings.HasPrefix(st, "alter table ") && strings.Contains(st, " add column "):
+			if strings.Contains(st, " not null") && !strings.Contains(st, " default ") {
+				return fmt.Errorf("%w：新增的 not null 列没有 default：%s", ErrNotAdditive, st)
+			}
+		default:
+			return fmt.Errorf("%w：%s", ErrNotAdditive, st)
+		}
+	}
+	return nil
 }
 
 // DB 是打开后的数据库。写操作经单个连接串行执行；Update 返回 nil 即表示已落盘
@@ -36,6 +66,8 @@ type DB struct {
 	sql           *sql.DB
 	path          string
 	SQLiteVersion string
+	// NewerMigrations 是库里比本程序新的迁移个数（都是只增不改的，否则打不开）。大于 0 说明库被更新的版本写过。
+	NewerMigrations int
 	health        health
 }
 
@@ -115,23 +147,55 @@ func (db *DB) migrate(ctx context.Context, ms []Migration) error {
 		if m.Version != i+1 {
 			return fmt.Errorf("store: 迁移版本须从 1 起连续，位置 %d 处为 %d", i, m.Version)
 		}
+		if m.Additive {
+			if err := CheckAdditive(m.SQL); err != nil {
+				return fmt.Errorf("store: 迁移 %d: %w", m.Version, err)
+			}
+		}
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `create table if not exists schema_migrations(version integer primary key, applied_at integer not null) strict`); err != nil {
+		if _, err := tx.ExecContext(ctx, `create table if not exists schema_migrations(version integer primary key, applied_at integer not null, additive integer not null default 0) strict`); err != nil {
 			return err
+		}
+		// 早先的版本建的表没有 additive 一列：补上，旧行按 0（不是只增不改）。早先的版本插入时不给这一列，取默认值 0，照常可用。
+		var hasAdditive int
+		if err := tx.QueryRowContext(ctx, `select count(*) from pragma_table_info('schema_migrations') where name = 'additive'`).Scan(&hasAdditive); err != nil {
+			return err
+		}
+		if hasAdditive == 0 {
+			if _, err := tx.ExecContext(ctx, `alter table schema_migrations add column additive integer not null default 0`); err != nil {
+				return err
+			}
 		}
 		var cur int
 		if err := tx.QueryRowContext(ctx, `select coalesce(max(version),0) from schema_migrations`).Scan(&cur); err != nil {
 			return err
 		}
 		if cur > len(ms) {
-			return fmt.Errorf("%w: 数据库为 %d，程序为 %d", ErrNewerSchema, cur, len(ms))
+			// 库比程序新：只有程序不认识的那些迁移全部声明为只增不改，才照原样使用（不执行任何迁移）。
+			var blocking int
+			if err := tx.QueryRowContext(ctx, `select count(*) from schema_migrations where version > ? and additive = 0`, len(ms)).Scan(&blocking); err != nil {
+				return err
+			}
+			var rows int
+			if err := tx.QueryRowContext(ctx, `select count(*) from schema_migrations where version > ?`, len(ms)).Scan(&rows); err != nil {
+				return err
+			}
+			if blocking > 0 || rows != cur-len(ms) {
+				return fmt.Errorf("%w: 数据库为 %d，程序为 %d", ErrNewerSchema, cur, len(ms))
+			}
+			db.NewerMigrations = cur - len(ms)
+			return nil
 		}
 		for _, m := range ms[cur:] {
 			if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
 				return fmt.Errorf("store: 迁移 %d: %w", m.Version, err)
 			}
-			if _, err := tx.ExecContext(ctx, `insert into schema_migrations(version, applied_at) values(?, unixepoch())`, m.Version); err != nil {
+			add := 0
+			if m.Additive {
+				add = 1
+			}
+			if _, err := tx.ExecContext(ctx, `insert into schema_migrations(version, applied_at, additive) values(?, unixepoch(), ?)`, m.Version, add); err != nil {
 				return err
 			}
 		}

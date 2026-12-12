@@ -34,6 +34,7 @@ import (
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/peerctl"
 	"github.com/mumusds/qiao/internal/preflight"
+	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel"
 	"github.com/mumusds/qiao/internal/version"
 )
@@ -123,6 +124,12 @@ func run(o options) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// 状态目录的格式标记（ADR 0028“限度”）：被更新的版本写过、本程序读不对的目录，在读任何状态文件之前就拒绝。
+	if _, err := os.Stat(o.dir); err == nil {
+		if _, err := store.CheckFormat(o.dir, endpoint.StateFormat, endpoint.StateFormatMinReader); err != nil {
+			return err
+		}
+	}
 	// 身份每次启动都重新验证：绑定签名、证书、与本机密钥文件的一致性。
 	en, err := endpoint.LoadEnrolled(o.dir, time.Now())
 	if err != nil {
