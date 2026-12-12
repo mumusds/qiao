@@ -1,0 +1,8 @@
+网络标识：net-8a8a78a6ba803d0a（不变）
+组网网段：10.77.0.0/24（不变）
+信任世代：第 1 世代 → 第 2 世代
+新信任根文件：/var/tmp/qiao-regress-rc6/rotate/tmp.ArjrFf0Ey9/s2/trust.json
+新信任根指纹：SHA256:61db-55a6-b6f1-2fa0-8dcc-75af-3f37-cb70-efbc-b6e4-2719-93d5-d6ca-306d-a3ec-79d3
+旧目录 /var/tmp/qiao-regress-rc6/rotate/tmp.ArjrFf0Ey9/s 没有改动；旧的状态签名器须已停止。
+下一步：网关 qiao-install gateway --rotate，各设备 qiao-install client --rejoin，再逐台批准、发布策略、重新申请授权（docs/dev/13-信任世代轮换.md）。
+新指纹要经另一条途径（当面、电话）交给网关与每台设备的安装者核对。

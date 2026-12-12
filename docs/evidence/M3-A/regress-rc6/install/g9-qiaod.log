@@ -1,0 +1,6 @@
+time=2026-12-12T17:14:09.989Z level=INFO msg=端点已就绪 device=dev-9ebf67b701204386510d57c9 name=开发笔记本 addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-12T17:14:09.993Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-12T17:14:18.913Z level=INFO msg=端点已就绪 device=dev-9ebf67b701204386510d57c9 name=开发笔记本 addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-12T17:14:18.918Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-12T17:14:19.589Z level=INFO msg=端点已就绪 device=dev-9ebf67b701204386510d57c9 name=开发笔记本 addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-12T17:14:19.593Z level=INFO msg=规则已更新 peers=1 in=0 out=0

@@ -1,0 +1,1 @@
+qiao-install：release: 比本机已见过的旧：清单序号 1 低于本机已见过的 2
