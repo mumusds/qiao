@@ -341,10 +341,15 @@ paths:
         表单 head 是页面上看到的“已发布版本:最新待处理草稿编号”。与当前不符返回 409，页面给出对方内容与本次内容的差异，
         并把表单里的 head 换成最新值；提交者看过后再次提交才会保存（X03）。
         草稿不改变已发布的策略；网站没有签署或发布的入口。
+        两种填法（ADR 0014 修订）：不带 mode 时 body 是 JSON 草稿文件；mode=form 时是表单式规则编辑，
+        src、dst、proto、port、max 五个字段各重复一次为一行（个数须相同，至多 600 行），del 是要删的行号（从 1 起，可重复）；
+        来源、目的、端口都为空的行不算。服务器把各行写成同一种草稿文件后按同样的规则校验。
+        mode=form 且带 more 时不保存，只把填过的行连同新增的空行重新显示（200）。
       requestBody:
         required: true
-        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, head, body], properties: {csrf: {type: string}, head: {type: string}, body: {type: string, description: "JSON：{\"rules\":[DraftRule…]}，至多 64 KiB、500 条"}, note: {type: string, maxLength: 500}}}}}
+        content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, head], properties: {csrf: {type: string}, head: {type: string}, body: {type: string, description: "JSON：{\"rules\":[DraftRule…]}，至多 64 KiB、500 条；不带 mode 时必填"}, note: {type: string, maxLength: 500}, mode: {type: string, enum: [form]}, src: {type: array, items: {type: string}, description: "设备编号、\"*\" 或空"}, dst: {type: array, items: {type: string}}, proto: {type: array, items: {type: string, enum: [tcp, udp, any]}}, port: {type: array, items: {type: string}, description: "1～65535、\"*\" 或空"}, max: {type: array, items: {type: string}}, del: {type: array, items: {type: string}}, more: {type: string}}}}}
       responses:
+        "200": {description: "mode=form 且带 more：没有保存，页面重新显示"}
         "303": {description: "已保存，跳回 /policy?submitted=编号"}
         "400": {description: 内容不合法（原文留在表单里）}
         "403": {description: 角色无权，或请求未通过防伪校验}

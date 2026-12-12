@@ -46,22 +46,58 @@
 <summary><b>提出对策略的修改</b><span class="mute">从当前规则出发写一份草稿，交给持签名密钥的管理员签署</span></summary>
 <p>草稿只是<b>意图</b>：网站没有签名密钥，不会改变已发布的策略；持签名密钥的管理员用 <code>qiao-admin policy sign</code> 核对差异后签署才会发布。</p>
 {{if .FormErr}}<div class="note bad"><b>没有保存：</b>{{.FormErr}}</div>{{end}}
+<form method="post" action="/policy/drafts" class="rules">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="head" value="{{.Head}}">
+<input type="hidden" name="mode" value="form">
+<div class="tablewrap"><table class="ruleform">
+<thead><tr><th>来源</th><th>目的</th><th>协议</th><th>端口</th><th>单次授权上限</th><th>删除</th></tr></thead>
+<tbody>{{range $row := .Rows}}<tr>
+<td><select name="src" aria-label="第 {{$row.N}} 行的来源">
+<option value=""{{if eq $row.Src ""}} selected{{end}}>（不填）</option>
+<option value="*"{{if eq $row.Src "*"}} selected{{end}}>任意设备</option>
+{{range $.Devices}}<option value="{{.ID}}"{{if eq .ID $row.Src}} selected{{end}}>{{.Label}}</option>
+{{end}}{{if $row.SrcOther}}<option value="{{$row.Src}}" selected>不在册：{{$row.Src}}</option>{{end}}</select></td>
+<td><select name="dst" aria-label="第 {{$row.N}} 行的目的">
+<option value=""{{if eq $row.Dst ""}} selected{{end}}>（不填）</option>
+<option value="*"{{if eq $row.Dst "*"}} selected{{end}}>任意设备</option>
+{{range $.Devices}}<option value="{{.ID}}"{{if eq .ID $row.Dst}} selected{{end}}>{{.Label}}</option>
+{{end}}{{if $row.DstOther}}<option value="{{$row.Dst}}" selected>不在册：{{$row.Dst}}</option>{{end}}</select></td>
+<td><select name="proto" aria-label="第 {{$row.N}} 行的协议">
+<option value="tcp"{{if eq $row.Proto "tcp"}} selected{{end}}>tcp</option>
+<option value="udp"{{if eq $row.Proto "udp"}} selected{{end}}>udp</option>
+<option value="any"{{if eq $row.Proto "any"}} selected{{end}}>any（全部）</option></select></td>
+<td><input name="port" type="text" inputmode="numeric" maxlength="5" size="6" value="{{$row.Port}}" placeholder="22 或 *" aria-label="第 {{$row.N}} 行的端口"></td>
+<td><input name="max" type="text" maxlength="16" size="9" value="{{$row.Max}}" placeholder="可永久" list="maxes" aria-label="第 {{$row.N}} 行的单次授权上限"></td>
+<td><input type="checkbox" name="del" value="{{$row.N}}"{{if $row.Del}} checked{{end}} aria-label="删除第 {{$row.N}} 行"></td>
+</tr>{{end}}</tbody>
+</table></div>
+<datalist id="maxes"><option value="1h"><option value="8h"><option value="24h"><option value="permanent"></datalist>
+<dl class="legend hint">
+<dt>一行一条规则</dt><dd>来源、目的、端口都不填的行不算；要去掉已有的规则，勾它的“删除”。行不够时点“再加几行”（不会保存）。</dd>
+<dt>来源、目的</dt><dd>在册设备，或“任意设备”（任意已入网设备）。</dd>
+<dt>协议、端口</dt><dd>端口写数字；写 <code>*</code> 表示该协议的任意单个端口。协议选 any 表示什么都可以申请，包括“全部端口”，端口须为 <code>*</code>（留空即可）。</dd>
+<dt>默认规则</dt><dd>任意设备 → 任意设备 any：设备之间都可以申请，是否放行由目的设备的所有者决定。不想允许“全部端口”的申请，把它换成 tcp、udp 各一条端口为 <code>*</code> 的规则；想只开放个别访问，就只留具体规则。</dd>
+<dt>单次授权上限</dt><dd>如 <code>1h</code>、<code>8h</code>；留空或写 <code>permanent</code> 表示可永久。</dd>
+</dl>
+<p class="mute">提交的是<b>整份</b>规则：勾了删除的规则不再保留。提交后可在下面的列表里查看与当前策略的差异，也可以撤回。</p>
+<label for="note">修改说明（给签署人看）</label>
+<input id="note" name="note" type="text" maxlength="500" value="{{.Note}}" placeholder="例如：给新来的推理机开放 8080">
+<div class="row"><button type="submit">提交草稿</button><button type="submit" name="more" value="1" class="plain first">再加几行</button></div>
+</form>
+<details class="fold jsonedit"{{if .JSONMode}} open{{end}}>
+<summary><b>改用 JSON 文本编辑</b><span class="mute">与 <code>qiao-admin policy</code> 的文件格式相同，适合整份粘贴</span></summary>
 <form method="post" action="/policy/drafts">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="head" value="{{.Head}}">
-<label for="body">完整的规则列表（JSON，与 <code>qiao-admin policy</code> 的文件格式相同）</label>
+<label for="body">完整的规则列表（JSON）</label>
 <textarea id="body" name="body" rows="14" class="mono" spellcheck="false" required>{{.Body}}</textarea>
-<dl class="legend hint">
-<dt><code>src</code> <code>dst</code></dt><dd>来源与目的设备，写设备名称或设备编号；<code>"*"</code> 表示任意已入网设备。</dd>
-<dt><code>proto</code> <code>port</code></dt><dd>协议（tcp 或 udp）与端口；端口写 <code>"*"</code> 表示该协议的任意单个端口。协议写 <code>any</code>（端口须为 <code>"*"</code>）表示什么都可以申请，包括“全部端口”。</dd>
-<dt>默认规则</dt><dd><code>* → * any</code>：设备之间都可以申请，是否放行由目的设备的所有者决定。不想允许“全部端口”的申请，把它换成 <code>tcp</code>、<code>udp</code> 各一条端口为 <code>"*"</code> 的规则；想只开放个别访问，就只写具体规则。</dd>
-<dt><code>max</code></dt><dd>单次授权最长多久，如 <code>1h</code>、<code>8h</code>；省略或写 <code>permanent</code> 表示可永久。</dd>
-</dl>
-<p class="mute">提交的是<b>整份</b>规则：没写进来的规则等于删除。提交后可在下面的列表里查看与当前策略的差异，也可以撤回。</p>
-<label for="note">修改说明（给签署人看）</label>
-<input id="note" name="note" type="text" maxlength="500" value="{{.Note}}" placeholder="例如：给新来的推理机开放 8080">
+<p class="mute"><code>src</code>、<code>dst</code> 写设备名称或设备编号，<code>"*"</code> 表示任意已入网设备；<code>proto</code> 为 tcp、udp 或 any；<code>port</code> 写数字或 <code>"*"</code>；<code>max</code> 如 <code>1h</code>，省略或 <code>permanent</code> 表示可永久。没写进来的规则等于删除。</p>
+<label for="note2">修改说明（给签署人看）</label>
+<input id="note2" name="note" type="text" maxlength="500" value="{{.Note}}" placeholder="例如：给新来的推理机开放 8080">
 <div class="row"><button type="submit">提交草稿</button></div>
 </form>
+</details>
 </details>{{else}}<div class="card"><p class="mute">你的角色是只读的，不能提交策略草稿。</p></div>{{end}}
 <div class="card"><div class="tablewrap"><table>
 <thead><tr><th>编号</th><th>提交人</th><th>提交时间</th><th>基于版本</th><th>状态</th><th>说明</th></tr></thead>

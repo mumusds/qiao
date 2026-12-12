@@ -133,6 +133,13 @@ main:not(.narrow) form>.row{justify-content:flex-end}
 main.narrow .row button[type=submit]{flex:1}
 .rowform{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .rowform select{width:auto}
+/* 策略页的表单式规则编辑（ADR 0014 修订）：一行一条规则，窄窗时表格在 .tablewrap 里横向滚动 */
+table.ruleform td{vertical-align:middle;padding:6px 8px}
+table.ruleform select{min-width:9rem}
+table.ruleform input[type=text]{width:auto;min-width:5.5rem}
+table.ruleform input[type=checkbox]{width:22px;height:22px;margin:11px}
+.row .first{order:-1}
+details.jsonedit{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
 .filter{margin:0 0 12px;gap:6px}
 .filter a{padding:6px 16px;border-radius:999px;border:1px solid var(--line2);color:var(--mute);min-height:36px;display:inline-flex;align-items:center}
 .filter a:hover{text-decoration:none;border-color:var(--accent)}

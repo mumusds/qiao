@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -335,6 +336,109 @@ type policyData struct {
 	Conflict  *conflictView
 	Submitted int64
 	Editing   bool // 草稿编辑器是否展开：刚提交失败、有冲突时展开，平时收起
+	// 表单式规则编辑（ADR 0014 修订）：每条规则一行，另加若干空行。JSONMode 表示上一次提交用的是 JSON 文本框。
+	Rows     []ruleRow
+	Devices  []deviceOpt
+	JSONMode bool
+}
+
+// ruleRow 是表单里的一行规则。Src、Dst 是设备编号、"*" 或空（空行）；Port 是数字、"*" 或空。
+type ruleRow struct {
+	N                  int // 行号，从 1 起（给屏幕阅读器与“删除”勾选框用）
+	Src, Dst           string
+	Proto, Port, Max   string
+	Del                bool
+	SrcOther, DstOther bool // 值不在设备下拉里（设备已不在册，或手工提交的内容）：原样留一个选项，不悄悄换掉
+}
+
+type deviceOpt struct{ ID, Label string }
+
+const (
+	ruleBlankRows = 4   // 表单末尾留的空行
+	ruleRowsMax   = 600 // 一次提交最多读多少行（规则上限 500，另留空行）
+)
+
+// ruleRows 把当前发布的规则摆成表单行，作为编辑的起点。
+func ruleRows(pv *gwsync.PolicyView) []ruleRow {
+	var rows []ruleRow
+	for _, r := range pv.Rules {
+		row := ruleRow{Src: r.SrcID, Dst: r.DstID, Proto: r.Proto, Port: "*"}
+		if r.Port != 0 {
+			row.Port = strconv.Itoa(int(r.Port))
+		}
+		if r.MaxSeconds > 0 {
+			// 1h0m0s 写成 1h：去掉末尾为零的分、秒（time.ParseDuration 照样认）
+			row.Max = (time.Duration(r.MaxSeconds) * time.Second).String()
+			if t := strings.TrimSuffix(row.Max, "0s"); t != row.Max && strings.HasSuffix(t, "m") {
+				row.Max = t
+				if t2 := strings.TrimSuffix(t, "0m"); t2 != t && strings.HasSuffix(t2, "h") {
+					row.Max = t2
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// finishRows 补上空行、行号与“值不在下拉里”的标记。
+func finishRows(rows []ruleRow, devs []deviceOpt, blanks int) []ruleRow {
+	known := map[string]bool{"": true, core.AnyDevice: true}
+	for _, d := range devs {
+		known[d.ID] = true
+	}
+	for i := 0; i < blanks && len(rows) < ruleRowsMax; i++ {
+		rows = append(rows, ruleRow{Proto: "tcp"})
+	}
+	for i := range rows {
+		rows[i].N, rows[i].SrcOther, rows[i].DstOther = i+1, !known[rows[i].Src], !known[rows[i].Dst]
+	}
+	return rows
+}
+
+// formRows 读出表单提交的各行（src、dst、proto、port、max 五个同名字段按顺序一一对应，del 是要删的行号）。
+func formRows(f url.Values) ([]ruleRow, error) {
+	n := len(f["src"])
+	if n > ruleRowsMax || len(f["dst"]) != n || len(f["proto"]) != n || len(f["port"]) != n || len(f["max"]) != n {
+		return nil, errors.New("表单内容不完整，请刷新页面后重新填写。")
+	}
+	del := map[string]bool{}
+	for _, v := range f["del"] {
+		del[v] = true
+	}
+	rows := make([]ruleRow, n)
+	for i := range rows {
+		rows[i] = ruleRow{Src: strings.TrimSpace(f["src"][i]), Dst: strings.TrimSpace(f["dst"][i]), Proto: strings.TrimSpace(f["proto"][i]),
+			Port: strings.TrimSpace(f["port"][i]), Max: strings.TrimSpace(f["max"][i]), Del: del[strconv.Itoa(i+1)]}
+	}
+	return rows, nil
+}
+
+// rowsBody 把表单行写成草稿文件（与 JSON 文本框、qiao-admin policy 同一种格式），交给同一个 ParseDraft 校验：
+// 表单只是另一种填法，不另立一套规则。勾了删除的行与空行（来源、目的、端口都没填）不写进去。
+func rowsBody(rows []ruleRow) ([]byte, error) {
+	f := control.DraftFile{Rules: []control.DraftRule{}}
+	for _, r := range rows {
+		if r.Del || (r.Src == "" && r.Dst == "" && r.Port == "") {
+			continue
+		}
+		if r.Src == "" || r.Dst == "" {
+			return nil, fmt.Errorf("第 %d 行：来源与目的都要选。", r.N)
+		}
+		dr := control.DraftRule{Src: r.Src, Dst: r.Dst, Proto: r.Proto, Max: r.Max}
+		switch {
+		case r.Port == "*" || (r.Port == "" && r.Proto == core.ProtoAny):
+			dr.Port = core.RulePortAny
+		default:
+			n, err := strconv.Atoi(r.Port)
+			if err != nil || n < 1 || n > 65535 {
+				return nil, fmt.Errorf("第 %d 行：端口须在 1～65535，或写 * 表示任意端口。", r.N)
+			}
+			dr.Port = core.RulePort(n)
+		}
+		f.Rules = append(f.Rules, dr)
+	}
+	return json.Marshal(f)
 }
 
 type draftRow struct {
@@ -406,6 +510,10 @@ func (s *Server) policyView(w http.ResponseWriter, r *http.Request, se *auth.Ses
 	}
 	d := policyData{page: s.base(r, "访问策略", se, ""), Policy: pv, Head: head.String(), Body: ruleBody(pv), CanEdit: has(editors, se.Role)}
 	for _, x := range devs {
+		d.Devices = append(d.Devices, deviceOpt{ID: x.DeviceID, Label: x.Name + " · " + x.IP})
+	}
+	d.Rows = ruleRows(pv)
+	for _, x := range devs {
 		row := stateRow{Name: x.Name, IP: x.IP, DeviceID: x.DeviceID, Delivered: x.Delivered, DeliveredOK: x.Published > 0 && x.Delivered == x.Published,
 			LastSync: x.LastSync, AckVersion: x.AckVersion, AckAt: x.AckAt}
 		switch {
@@ -426,9 +534,15 @@ func (s *Server) policyView(w http.ResponseWriter, r *http.Request, se *auth.Ses
 		t, c := draftText(&drafts[i])
 		d.Drafts = append(d.Drafts, draftRow{drafts[i], t, c, drafts[i].Author == se.Email})
 	}
+	blanks := ruleBlankRows
 	if fill != nil {
+		n := len(d.Rows)
 		fill(&d)
+		if len(d.Rows) != n || d.Editing {
+			blanks = 0 // 提交回来的行原样摆回去（它自己带着空行），不再往后加
+		}
 	}
+	d.Rows = finishRows(d.Rows, d.Devices, blanks)
 	s.render(w, status, "policy", d)
 }
 
@@ -450,11 +564,46 @@ func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, note := r.PostForm.Get("body"), strings.TrimSpace(r.PostForm.Get("note"))
+	// 两种填法：mode=form 是表单式规则编辑（每条规则一行），否则是 JSON 文本框。表单行先写成同一种草稿文件，
+	// 之后两种填法走同一条路：同一个 ParseDraft、同一个 Head 核对、同一份审计。
+	formMode := r.PostForm.Get("mode") == "form"
+	var rows []ruleRow
 	again := func(status int, f func(*policyData)) {
 		s.policyView(w, r, se, status, func(d *policyData) {
-			d.Body, d.Note, d.Editing = body, note, true
+			d.Note, d.Editing = note, true
+			if formMode {
+				if rows != nil {
+					d.Rows = rows
+				}
+			} else {
+				d.Body, d.JSONMode = body, true
+			}
 			f(d)
 		})
+	}
+	if formMode {
+		var err error
+		if rows, err = formRows(r.PostForm); err != nil {
+			again(http.StatusBadRequest, func(d *policyData) { d.FormErr = err.Error() })
+			return
+		}
+		for i := range rows {
+			rows[i].N = i + 1
+		}
+		if r.PostForm.Has("more") { // “再加几行”：不保存，只把填过的行摆回去并在后面加空行
+			for i := 0; i < ruleBlankRows && len(rows) < ruleRowsMax; i++ {
+				rows = append(rows, ruleRow{Proto: "tcp"})
+			}
+			again(http.StatusOK, func(*policyData) {})
+			return
+		}
+		b, err := rowsBody(rows)
+		if err != nil {
+			s.log(r, se.Email, string(se.Role), "policy.draft", "", "failed", "内容不合法")
+			again(http.StatusBadRequest, func(d *policyData) { d.FormErr = err.Error() })
+			return
+		}
+		body = string(b)
 	}
 	head, err := gwsync.ParseHead(r.PostForm.Get("head"))
 	if err != nil {
@@ -465,6 +614,9 @@ func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log(r, se.Email, string(se.Role), "policy.draft", "", "failed", "内容不合法")
 		msg := strings.TrimPrefix(err.Error(), gwsync.ErrDraftInvalid.Error()+": ")
+		if formMode {
+			msg += "（“第 N 条”按去掉空行与勾了删除的行之后的顺序数。）"
+		}
 		again(http.StatusBadRequest, func(d *policyData) { d.FormErr = msg })
 		return
 	}
