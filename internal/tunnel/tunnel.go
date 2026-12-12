@@ -184,6 +184,7 @@ func (t *Tunnel) SetRules(peers []netip.Addr, in, out []Rule) error {
 	}
 	t.base = next
 	t.gate.state.Store(want) // 放宽在规则就位之后
+	t.gate.keepHeld(want.peers)
 	for p := range old.peers {
 		if _, ok := want.peers[p]; !ok {
 			t.ctrl.CloseTunnel(p, false)
@@ -317,24 +318,35 @@ const (
 // RelayDrops 取出并清零各节点自上次调用以来因中继限速被丢弃的包数，按节点的组网地址（网关用，GW-02）。
 func (t *Tunnel) RelayDrops() map[netip.Addr]uint64 { return t.ctrl.QiaoRelayDrops() }
 
-// Path 给出到 peer 的当前路径。
+// Path 给出到 peer 的当前路径，并核对会话证书（ADR 0011 的 G3：轮询核对，不在握手那一刻）。
+//
+// 会话证书不符时拆除会话，并在闸门上扣住这个对端：此后与它之间的包双向都不交付，直到某次核对看到它出示
+// 登记的证书。只拆不扣的话，对方立刻重新握手，到下一次核对之前照常交付，可以一直持续（M3-A 第十九批）。
+// 没有会话时不放开：否则拿着不符证书的一方每次重连都能得到一个核对周期。网关不扣（它不经指纹名单核对，
+// 且扣住它等于断开中继）。仍有的窗口：第一次出现不符，以及持登记证书的一方与持不符证书的一方交替握手时，
+// 各至多一个核对周期。
 func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	h := t.ctrl.GetHostInfoByVpnAddr(peer, false)
 	if h == nil {
 		return PathInfo{State: PathNone, CertOK: true}
 	}
 	if err := nebcert.Conforms(h.Cert); err != nil || len(h.VpnAddrs) != 1 || h.VpnAddrs[0] != peer {
+		if peer != t.base.gwVIP {
+			t.gate.setHeld(peer, true)
+		}
 		t.ctrl.CloseTunnel(peer, false)
 		return PathInfo{State: PathNone, Mismatch: MismatchNonconforming}
 	}
 	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
 		fp, err := h.Cert.Fingerprint()
 		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(fp, w) }) {
-			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行。
+			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：扣住，拆除，不放行。
+			t.gate.setHeld(peer, true)
 			t.ctrl.CloseTunnel(peer, false)
 			return PathInfo{State: PathNone, Mismatch: MismatchUnregistered}
 		}
 	}
+	t.gate.setHeld(peer, false)
 	switch {
 	case h.CurrentRemote.IsValid():
 		return PathInfo{State: PathDirect, Remote: h.CurrentRemote, CertOK: true}

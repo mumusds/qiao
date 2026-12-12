@@ -91,6 +91,7 @@ func TestHealthStorageAndBacklog(t *testing.T) {
 		{"本机库写不进", 1, ipc.StorageLocal, 0, ipc.StorageLocal, ipc.ControlOnline, ipc.Unknown, false},
 		{"真断开：控制面离线，不是存储故障", 3, "", 0, "", ipc.ControlOffline, ipc.Unknown, false},
 		{"网关答了、只是没有本机的视图：不说成控制面离线", 3, syncNoState, 0, "", ipc.ControlOnline, ipc.SignerOK, false},
+		{"网关在恢复模式、答了“恢复中”：不说成控制面离线", 3, syncRecovering, 0, "", ipc.ControlOnline, ipc.SignerOK, false},
 		{"同步正常、审计连续 3 轮没被收下：中央积压", 0, "", 3, "", ipc.ControlOnline, ipc.SignerOK, true},
 		{"审计只失败 2 轮", 0, "", 2, "", ipc.ControlOnline, ipc.SignerOK, false},
 		{"同步也失败：不算中央积压", 1, "", 5, "", ipc.Unknown, ipc.Unknown, false},

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"encoding/binary"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -27,6 +28,11 @@ import (
 // 更细的连接状态由上游的连接跟踪负责。
 type gate struct {
 	state atomic.Pointer[gateState]
+
+	// held 是会话证书与登记不符而被扣住的对端（ID-02、ADR 0011 的 G3）：与它之间的包双向都不交付，控制端口也一样，
+	// 直到看到它出示登记的证书（Tunnel.Path）。整张表原子替换；写入方持 holdMu。
+	held   atomic.Pointer[map[netip.Addr]struct{}]
+	holdMu sync.Mutex
 
 	// 丢弃计数，供诊断；不记录包内容与地址。
 	DropOutNotIPv4, DropOutSrc, DropOutDst atomic.Uint64
@@ -163,6 +169,54 @@ func ipv4Addrs(p []byte) (src, dst netip.Addr, ok bool) {
 	return netip.AddrFrom4([4]byte(p[12:16])), netip.AddrFrom4([4]byte(p[16:20])), true
 }
 
+// isHeld 报告对端是否被扣住。
+func (g *gate) isHeld(peer netip.Addr) bool {
+	m := g.held.Load()
+	if m == nil {
+		return false
+	}
+	_, ok := (*m)[peer]
+	return ok
+}
+
+// setHeld 扣住或放开一个对端；状态没有变化时不换表。
+func (g *gate) setHeld(peer netip.Addr, hold bool) {
+	if g.isHeld(peer) == hold {
+		return
+	}
+	g.holdMu.Lock()
+	defer g.holdMu.Unlock()
+	next := map[netip.Addr]struct{}{}
+	if m := g.held.Load(); m != nil {
+		for p := range *m {
+			next[p] = struct{}{}
+		}
+	}
+	if hold {
+		next[peer] = struct{}{}
+	} else {
+		delete(next, peer)
+	}
+	g.held.Store(&next)
+}
+
+// keepHeld 只留下仍在 peers 里的扣住项（对端不再有中央规则时，它本来就不在许可集里）。
+func (g *gate) keepHeld(peers map[netip.Addr]struct{}) {
+	g.holdMu.Lock()
+	defer g.holdMu.Unlock()
+	m := g.held.Load()
+	if m == nil || len(*m) == 0 {
+		return
+	}
+	next := map[netip.Addr]struct{}{}
+	for p := range *m {
+		if _, ok := peers[p]; ok {
+			next[p] = struct{}{}
+		}
+	}
+	g.held.Store(&next)
+}
+
 // allowOut 判定一个从本机发往隧道的包能否交给上游。
 func (g *gate) allowOut(p []byte) bool {
 	src, dst, ok := ipv4Addrs(p)
@@ -173,6 +227,10 @@ func (g *gate) allowOut(p []byte) bool {
 	st := g.state.Load()
 	if src != st.self {
 		g.DropOutSrc.Add(1)
+		return false
+	}
+	if g.isHeld(dst) {
+		g.DropOutDst.Add(1)
 		return false
 	}
 	_, _, proto, sport, dport, syn, ok := packetInfo(p)
@@ -199,6 +257,10 @@ func (g *gate) allowIn(p []byte) bool {
 	st := g.state.Load()
 	if dst != st.self {
 		g.DropInDst.Add(1)
+		return false
+	}
+	if g.isHeld(src) {
+		g.DropInSrc.Add(1)
 		return false
 	}
 	_, _, proto, sport, dport, syn, ok := packetInfo(p)

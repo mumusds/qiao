@@ -713,6 +713,54 @@ func TestSetCertRenewal(t *testing.T) {
 	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
 		t.Fatal("证书不是登记的那张，会话没有拆除")
 	}
+	// 只拆不够：A 一发包就重新握手，会话又建起来。B 已把 A 扣住，两个方向都不交付，没有核对的间隙里也一样。
+	rehandshaken := false
+	for i := 0; i < 40; i++ {
+		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "held")
+		if got := recv(b.pipe, 100*time.Millisecond); got != "" {
+			t.Fatalf("证书不符的对端重新握手后，B 仍交付了它的包 %q", got)
+		}
+		if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
+			rehandshaken = true
+		}
+	}
+	if !rehandshaken {
+		t.Fatal("A 没有重新握手，上面没有测到要测的情形")
+	}
+	b.pipe.toTunnel <- udpPacket(b.ip, a.ip, 5000, "held-out")
+	if got := recv(a.pipe, 300*time.Millisecond); got != "" {
+		t.Fatalf("B 仍向证书不符的对端发了包 %q", got)
+	}
+	if !b.tun.gate.isHeld(a.ip) {
+		t.Fatal("证书不符的对端没有被扣住")
+	}
+	// 没有会话时不放开。
+	for i := 0; i < 5 && b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil; i++ {
+		b.tun.Path(a.ip)
+	}
+	if b.tun.Path(a.ip); !b.tun.gate.isHeld(a.ip) {
+		t.Fatal("会话拆掉之后扣住被放开了")
+	}
+	// 登记的改回 A 现在出示的那张：下一次核对看到登记的证书才放开，流量恢复。
+	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {newFP}})
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) && b.tun.gate.isHeld(a.ip) {
+		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "probe") // 触发握手；扣住期间 B 不交付
+		recv(b.pipe, 100*time.Millisecond)
+		b.tun.Path(a.ip)
+	}
+	if b.tun.gate.isHeld(a.ip) {
+		t.Fatal("出示登记的证书之后仍被扣住")
+	}
+	ping("released")
+	// 对端不再有中央规则时，扣住项随之清掉。
+	b.tun.gate.setHeld(a.ip, true)
+	if err := b.tun.SetRules(nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b.tun.gate.isHeld(a.ip) {
+		t.Fatal("对端移出许可集后扣住项没有清掉")
+	}
 }
 
 // far 是测试里规则的截止：远在测试结束之后。

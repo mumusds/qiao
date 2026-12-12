@@ -605,6 +605,9 @@ func (d *daemon) watch(ctx context.Context) {
 // 不算控制面离线；原因在 LastSyncError 里，证明换不新时签名器健康照常显示。
 const syncNoState = "no_state"
 
+// syncRecovering：网关答了“恢复中”（ADR 0020 的恢复模式）。同样是通的，不算控制面离线（M3-A 第十九批）。
+const syncRecovering = "recovering"
+
 func (d *daemon) onSynced(ctx context.Context, err error) {
 	d.syncBusy = false
 	if err != nil {
@@ -618,6 +621,8 @@ func (d *daemon) onSynced(ctx context.Context, err error) {
 		switch {
 		case errors.As(err, &ae) && ae.Code == control.CodeStorage:
 			d.syncWhy = ipc.StorageGateway
+		case errors.Is(err, endpoint.ErrGatewayRecovering):
+			d.syncWhy = syncRecovering
 		case store.IsStorage(err):
 			d.syncWhy = ipc.StorageLocal
 		case errors.Is(err, endpoint.ErrNoState):
