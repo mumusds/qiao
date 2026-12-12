@@ -730,6 +730,18 @@ class RequestWindow(Gtk.Window):
             if peer and p.get("device_id") == peer:
                 self._peer.set_selected(i)
         self._peer.connect("notify::selected", lambda *_: self._show_fp())
+        self._status = status
+        self._choices = None
+        # 可点选的端口（ADR 0015 修订）：中央规则点名的端口列成按钮，点一下填好协议与端口。换设备时重建。
+        self._chips_title = label("中央策略允许申请的端口（点选）", "small", "dim")
+        root.append(self._chips_title)
+        self._chips = Gtk.FlowBox()
+        self._chips.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._chips.set_max_children_per_line(3)
+        self._chips.set_column_spacing(6)
+        self._chips.set_row_spacing(6)
+        root.append(self._chips)
+        self._chip_buttons = []
         line = box(False, 8, 0)
         self._proto = Gtk.DropDown.new_from_strings(["tcp", "udp"])
         self._port = Gtk.Entry()
@@ -743,6 +755,9 @@ class RequestWindow(Gtk.Window):
         line.append(self._port)
         root.append(label("协议与端口", "small", "dim"))
         root.append(line)
+        self._free_note = label("", "small", "dim", wrap=True)
+        root.append(self._free_note)
+        self._proto.connect("notify::selected", lambda *_: self._sync_choices())
         # 全部端口（ADR 0016）：默认不勾。勾上后端口框停用，并用警示色写明后果。
         self._all = Gtk.CheckButton(label="全部端口（TCP 与 UDP）")
         self._all.connect("toggled", lambda *_: self._toggle_all())
@@ -783,6 +798,51 @@ class RequestWindow(Gtk.Window):
     def _show_fp(self):
         i = self._peer.get_selected()
         self._fp.set_label(model.fp_wrap(self._peers[i].get("fingerprint", "")) if i < len(self._peers) else "")
+        self._show_choices()
+
+    def _show_choices(self):
+        """按选中的设备重建端口按钮，并定出能不能手填、能不能勾“全部端口”。"""
+        i = self._peer.get_selected()
+        self._choices = model.requestable(self._status, self._peers[i]["device_id"]) if i < len(self._peers) else None
+        while (c := self._chips.get_first_child()) is not None:
+            self._chips.remove(c)
+        self._chip_buttons = []
+        ports = (self._choices or {}).get("ports") or []
+        for c in ports:
+            text = "%s · %s" % (c["text"], c["state"] or c["limit"])
+            b = button(text, lambda c=c: self._pick(c))
+            b.set_tooltip_text("%s：%s" % (c["text"], c["limit"]) + ("；现有记录：" + c["state"] if c["state"] else ""))
+            self._chips.append(b)
+            self._chip_buttons.append((c, b))
+        self._chips_title.set_visible(bool(ports))
+        self._chips.set_visible(bool(ports))
+        if self._choices is not None:
+            if not self._choices["all"]:
+                self._all.set_active(False)
+            self._all.set_sensitive(bool(self._choices["all"]))
+            self._all.set_tooltip_text("" if self._choices["all"] else "中央策略没有允许向这台设备申请全部端口")
+        self._sync_choices()
+
+    def _sync_choices(self):
+        """手填端口只在中央规则允许该协议任意端口时可用；否则只能点选上面的端口。"""
+        if self._choices is None or self._all.get_active():
+            self._free_note.set_label("")
+            return
+        proto = ["tcp", "udp"][self._proto.get_selected()]
+        free = self._choices["free"].get(proto)
+        self._port.set_sensitive(bool(free) or bool(self._choices["ports"]))
+        if free:
+            self._free_note.set_label("%s 可以填任意端口（%s）。" % (proto, free))
+        elif self._choices["ports"]:
+            self._free_note.set_label("中央策略只允许上面列出的端口；填别的端口发不出。")
+        else:
+            self._free_note.set_label("中央策略没有允许向这台设备申请 %s 端口。" % proto)
+
+    def _pick(self, c):
+        self._all.set_active(False)
+        self._proto.set_selected(["tcp", "udp"].index(c["proto"]))
+        self._port.set_text(str(c["port"]))
+        self._err.set_label("")
 
     def _toggle_all(self):
         on = self._all.get_active()
@@ -790,9 +850,18 @@ class RequestWindow(Gtk.Window):
         self._port.set_sensitive(not on)
         self._all_note.set_label("对方同意后，本机能访问它的全部 TCP 与 UDP 端口。只需要个别服务时，请填具体端口。" if on else "")
         self._err.set_label("")
+        if not on:
+            self._sync_choices()
+        else:
+            self._free_note.set_label("")
 
     def _submit(self, draft):
         i = self._peer.get_selected()
+        # 先按本机看到的中央规则核对：发不出的申请在窗口里就说明原因。最终判定仍在 qiaod。
+        why = model.request_allowed(self._choices, ["tcp", "udp"][self._proto.get_selected()], self._port.get_text().strip(), self._all.get_active())
+        if why:
+            self._err.set_label(why)
+            return
         try:
             op = model.request_op(self._peers[i]["device_id"] if i < len(self._peers) else "", ["tcp", "udp"][self._proto.get_selected()],
                                   self._port.get_text().strip(), model.DURATIONS[self._dur.get_selected()][0], draft,

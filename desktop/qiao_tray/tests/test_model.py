@@ -442,6 +442,77 @@ class ModelTest(unittest.TestCase):
         self.assertEqual([k for k, _t, _e in model.menu(self.st)][:4], ["pending", "open", "events", "request"])
         self.assertFalse(dict((k, e) for k, _t, e in model.menu(None))["events"])
 
+    def test_requestable(self):
+        """申请窗的可点选端口（ADR 0015 修订）：来自本机策略视图里的中央规则，判定与 qiaod 相同。"""
+        st = fixture.status(NOW)
+        self.assertIsNone(model.requestable(st, "dev-a"))  # 旧版 qiaod 没有 central_rules：照旧手填
+        self.assertEqual(model.request_allowed(None, "tcp", "22"), "")
+
+        def rule(rid, src, dst, proto, port, mx=0):
+            return {"rule_id": rid, "grant_generation": 1, "src": src, "dst": dst, "proto": proto, "port": port, "max_seconds": mx}
+
+        st["central_rules"] = [
+            rule("r1", "dev-b", "dev-a", "tcp", 22, 8 * 3600),
+            rule("r2", "*", "dev-a", "tcp", 8080),
+            rule("r3", "dev-b", "*", "udp", 53),
+            rule("r4", "dev-a", "dev-b", "tcp", 443),      # 反方向：不是本机能申请的
+            rule("r5", "dev-b", "dev-c", "tcp", 0, 3600),  # 对 dev-c：tcp 任意单个端口
+            rule("r6", "dev-c", "dev-a", "tcp", 9000),     # 与本机无关
+            rule("r7", "dev-b", "dev-a", "bogus", 1),      # 写法不合规：不算
+        ]
+        c = model.requestable(st, "dev-a")
+        self.assertEqual([(x["proto"], x["port"], x["limit"]) for x in c["ports"]],
+                         [("tcp", 22, "单次至多 8 小时"), ("tcp", 8080, "可永久"), ("udp", 53, "可永久")])
+        self.assertEqual(c["free"], {"tcp": None, "udp": None})
+        self.assertIsNone(c["all"])
+        # 已有出站记录的端口带上阶段文字（fixture：tcp/8080 已允许、tcp/22 待对端批准）
+        self.assertEqual({(x["proto"], x["port"]): x["state"] for x in c["ports"]},
+                         {("tcp", 22): "已送达 · 待对端批准", ("tcp", 8080): "✓ 已允许", ("udp", 53): ""})
+        self.assertEqual(c["ports"][0]["text"], "SSH · tcp/22")
+        self.assertEqual(model.request_allowed(c, "tcp", "22"), "")
+        self.assertIn("没有允许", model.request_allowed(c, "tcp", "23"))
+        self.assertIn("没有允许", model.request_allowed(c, "udp", "22"))
+        self.assertIn("全部端口", model.request_allowed(c, "tcp", "22", all_ports=True))
+        self.assertEqual(model.request_allowed(c, "tcp", "abc"), "")  # 端口不合法由 request_op 报
+        # dev-c：tcp 可手填任意端口（上限 1 小时），udp/53 来自“任意目的”的规则；不能申请全部端口
+        c = model.requestable(st, "dev-c")
+        self.assertEqual([(x["proto"], x["port"]) for x in c["ports"]], [("udp", 53)])
+        self.assertEqual(c["free"], {"tcp": "单次至多 1 小时", "udp": None})
+        self.assertEqual(model.request_allowed(c, "tcp", "12345"), "")
+        self.assertIn("没有允许", model.request_allowed(c, "udp", "54"))
+        # “任意目的”的规则对每台设备都算
+        self.assertEqual([(x["proto"], x["port"]) for x in model.requestable(st, "dev-d")["ports"]], [("udp", 53)])
+        # 没有任何规则
+        c = model.requestable(dict(st, central_rules=[]), "dev-d")
+        self.assertEqual((c["ports"], c["free"], c["all"]), ([], {"tcp": None, "udp": None}, None))
+        self.assertEqual(model.request_allowed(c, "tcp", "22"), "中央策略没有允许向这台设备申请 tcp/22。")
+        # 默认的通配规则（ADR 0016）：任意端口与全部端口都可申请；点名的端口用更具体的那条的上限
+        st["central_rules"] = [rule("w", "*", "*", "any", 0), rule("r1", "dev-b", "dev-a", "tcp", 22, 3600)]
+        c = model.requestable(st, "dev-a")
+        self.assertEqual([(x["port"], x["limit"]) for x in c["ports"]], [(22, "单次至多 1 小时")])
+        self.assertEqual((c["free"], c["all"]), ({"tcp": "可永久", "udp": "可永久"}, "可永久"))
+        self.assertEqual(model.request_allowed(c, "udp", "9"), "")
+        self.assertEqual(model.request_allowed(c, "tcp", "1", all_ports=True), "")
+        self.assertIsNone(model.requestable(st, "dev-b")["all"])  # 本机对本机：什么都不能申请
+
+    def test_match_rule_same_as_qiaod(self):
+        """匹配优先级与 internal/core 的 Rule.rank 相同：端口相同 > 该协议任意端口 > any/0；指名设备 > 任意设备。"""
+        def rule(rid, src, dst, proto, port):
+            return {"rule_id": rid, "src": src, "dst": dst, "proto": proto, "port": port}
+        rules = [rule("any", "*", "*", "any", 0), rule("tcp0", "*", "*", "tcp", 0), rule("p", "*", "*", "tcp", 22),
+                 rule("ps", "a", "*", "tcp", 22), rule("pd", "*", "b", "tcp", 22), rule("psd", "a", "b", "tcp", 22)]
+        pick = lambda rs, *q: (model.match_rule(rs, *q) or {}).get("rule_id")  # noqa: E731
+        self.assertEqual(pick(rules, "a", "b", "tcp", 22), "psd")
+        self.assertEqual(pick(rules[:5], "a", "b", "tcp", 22), "ps")
+        self.assertEqual(pick(rules[:3] + rules[4:5], "a", "b", "tcp", 22), "pd")
+        self.assertEqual(pick(rules, "x", "y", "tcp", 22), "p")
+        self.assertEqual(pick(rules, "a", "b", "tcp", 23), "tcp0")
+        self.assertEqual(pick(rules, "a", "b", "udp", 23), "any")
+        self.assertEqual(pick(rules, "a", "b", "any", 0), "any")
+        self.assertIsNone(pick(rules[1:], "a", "b", "any", 0))  # “全部端口”只有 any/0 的规则能覆盖
+        self.assertIsNone(pick(rules, "a", "a", "tcp", 22))
+        self.assertIsNone(pick([rule("bad", "*", "*", "any", 5)], "a", "b", "tcp", 5))
+
 
 if __name__ == "__main__":
     unittest.main()

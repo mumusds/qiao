@@ -625,6 +625,101 @@ def request_op(peer, proto, port, key, draft=False, all_ports=False, note=""):
     return op
 
 
+ANY_DEVICE = "*"
+
+
+def _rule_rank(rule, src, dst, proto, port):
+    """一条中央规则对一次申请的匹配优先级；不匹配为 -1。与 qiaod 的判定相同（core.Rule.rank）：
+    端口相同优先于“该协议任意端口”，后者优先于 any/0；指名设备的优先于“任意设备”。"""
+    rs, rd, rp, rport = rule.get("src"), rule.get("dst"), rule.get("proto"), int(rule.get("port") or 0)
+    if src == dst or rp not in ("tcp", "udp", PROTO_ANY) or (rp == PROTO_ANY and rport != 0):
+        return -1
+    if rs not in (src, ANY_DEVICE) or rd not in (dst, ANY_DEVICE):
+        return -1
+    n = 0
+    if rp == PROTO_ANY:
+        pass
+    elif proto == PROTO_ANY or rp != proto:
+        return -1
+    elif rport == 0:
+        n = 4
+    elif rport == port:
+        n = 8
+    else:
+        return -1
+    return n + (2 if rs == src else 0) + (1 if rd == dst else 0)
+
+
+def match_rule(rules, src, dst, proto, port):
+    """适用于这次申请的中央规则（优先级最高的一条；同级取靠前的）；没有则 None。"""
+    best, rank = None, -1
+    for r in rules or []:
+        n = _rule_rank(r, src, dst, proto, port)
+        if n > rank:
+            best, rank = r, n
+    return best
+
+
+def limit_text(max_seconds):
+    return "单次至多 " + for_text(max_seconds) if max_seconds else "可永久"
+
+
+def requestable(status, peer):
+    """本机可以向 peer 申请什么（ADR 0015 修订：申请窗的端口可点选）。依据是本机策略视图里的中央规则
+    （status 的 central_rules）；它只决定可以申请什么，放行仍要对方同意，最终判定在 qiaod。
+
+    返回 None：状态里没有 central_rules（旧版 qiaod），界面照旧让人手填。否则返回：
+      ports  中央规则点名的端口，每项 {proto, port, text, limit, state}；state 是这个端口现有出站记录的阶段文字，没有为空
+      free   {"tcp": 上限文字或 None, "udp": …}：该协议可以手填任意单个端口时给出上限文字
+      all    可以申请“全部端口”时给出上限文字，否则 None
+    """
+    rules = (status or {}).get("central_rules")
+    if rules is None:
+        return None
+    me = (status.get("self") or {}).get("device_id", "")
+    # 适用于“本机 → peer”的规则：范围写法合规，来源是本机或任意设备，目的是 peer 或任意设备。
+    mine = [r for r in rules if _rule_rank(r, me, peer, PROTO_ANY if r.get("proto") == PROTO_ANY else r.get("proto"), int(r.get("port") or 0) or 1) >= 0]
+    state = {}
+    for r in status.get("outbound") or []:
+        if r.get("peer") == peer and r.get("stage") != "ended":
+            state.setdefault((r.get("proto"), int(r.get("port") or 0)), r.get("stage_text", ""))
+    ports, seen = [], set()
+    for r in mine:
+        proto, port = r.get("proto"), int(r.get("port") or 0)
+        if proto == PROTO_ANY or port == 0 or (proto, port) in seen:
+            continue
+        seen.add((proto, port))
+        best = match_rule(rules, me, peer, proto, port)
+        ports.append({"proto": proto, "port": port, "text": target(proto, port), "limit": limit_text(best.get("max_seconds", 0)),
+                      "state": state.get((proto, port), "")})
+    ports.sort(key=lambda x: (x["proto"], x["port"]))
+    free = {}
+    for proto in ("tcp", "udp"):
+        # 手填任意端口：要有“该协议任意端口”或 any/0 的规则。上限取不点名端口时适用的那条。
+        wild = [r for r in mine if (r.get("proto") == proto and int(r.get("port") or 0) == 0) or r.get("proto") == PROTO_ANY]
+        best = match_rule(wild, me, peer, proto, 1) if wild else None
+        free[proto] = limit_text(best.get("max_seconds", 0)) if best else None
+    best = match_rule(rules, me, peer, PROTO_ANY, 0)
+    return {"ports": ports, "free": free, "all": limit_text(best.get("max_seconds", 0)) if best else None}
+
+
+def request_allowed(choices, proto, port, all_ports=False):
+    """按 requestable 的结果预先核对一次申请；返回不能申请的原因，能申请为空串。choices 为 None 时不核对。"""
+    if choices is None:
+        return ""
+    if all_ports:
+        return "" if choices["all"] else "中央策略没有允许向这台设备申请全部端口。"
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return ""  # 交给 request_op 报端口不合法
+    if choices["free"].get(proto) or any((c["proto"], c["port"]) == (proto, port) for c in choices["ports"]):
+        return ""
+    if choices["ports"]:
+        return "中央策略没有允许向这台设备申请 %s/%s：可申请的端口见上面的按钮。" % (proto, port)
+    return "中央策略没有允许向这台设备申请 %s/%s。" % (proto, port)
+
+
 DUP_TEXT = "这台设备的这个端口已有有效授权，不另行申请：已定位到原来那条。"
 
 
