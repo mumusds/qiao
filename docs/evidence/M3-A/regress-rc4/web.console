@@ -1,0 +1,79 @@
+  程序：候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+== 0 搭建：建网、网关、两台设备、一条已生效的授权
+  通过  A→B:9000 授权已生效
+  通过  A 经隧道访问到 B 的服务
+== 1 安装：网站、首位管理员、SMTP、独立恢复凭据（WEB-03、WEB-04）
+  通过  首次配置网站不给 --recovery-out 被拒：恢复凭据不打印到终端
+  通过  qiao-install gateway 配置了网站、管理员与 SMTP
+  通过  独立恢复凭据写进了仅属主可读的文件
+  通过  安装器输出里没有恢复凭据
+  通过  恢复凭据只能生成一次
+  通过  试发确认之前网页登录未启用
+  通过  未启用时网关不监听网站端口
+== 2 SMTP 试发：故障分类、确认收件后才启用（WEB-04）
+  通过  口令错误：归类为认证失败（qiao-gateway：试发失败（SMTP 认证失败）：535 "5.7.8 authentication failed")
+  通过  错误信息不含口令
+  通过  不给 CA：服务器证书不被信任，归类为 TLS 失败，不降级为明文
+  通过  收件人被拒：归类为退信
+  通过  试发成功，测试邮件已到（TLS + 认证）
+  通过  邮件经加密连接投递
+  通过  回填错误的验证码：不启用
+  通过  回填正确的验证码：网页登录启用
+  通过  gateway.json 不含 SMTP 口令（口令加密存放在 smtp.cred）
+  通过  smtp.cred 里没有明文口令
+  通过  网关的 TCP 监听：控制 8443 与网站 9443，各自独立（192.0.2.1:8443 192.0.2.1:9443 ）
+== 3 登录（T16、WEB-01、WEB-02）
+  通过  未登录访问管理页面被带到登录页
+  通过  页面带内容安全策略（默认拒绝，无脚本）、HSTS、禁止缓存
+  通过  登录页不引用任何站外地址
+  通过  白名单邮箱 + 正确验证码：登录成功
+  通过  会话 cookie：__Host- 前缀、Secure、HttpOnly
+  通过  管理页面显示当前账号与角色
+  通过  登录邮件只有用途、站点、验证码与提示，没有链接
+  通过  别的浏览器拿到验证码也用不了（挑战绑定发起的浏览器）
+  通过  已用过的验证码不能再用
+  通过  错了一次后，本浏览器自己的验证码仍可用（未超试错上限）
+  通过  白名单、未知、停用、格式不对的邮箱：跳转与页面逐字节一致（3ce811894c1d1f55）
+  通过  只有白名单邮箱收到了邮件；未知与停用邮箱没有发信
+  通过  响应时间相近：未知邮箱 426ms，白名单邮箱 426ms（下限 400ms）
+== 4 防伪与越权（WEB-01、T14）
+  通过  外站 Origin 的写请求被拒
+  通过  令牌不对的写请求被拒
+  通过  GET 不能触发注销
+  通过  伪造请求没有改变会话
+== 5 动态码：开启、两步登录、重放（WEB-03，发布阻断项 1）
+  通过  开启动态码先发确认邮件（用途写明）
+  通过  核对确认邮件后显示配对二维码与密钥（本站生成，内联图片）
+  通过  动态码错误：不绑定，密钥不再显示
+  通过  首个动态码确认后绑定完成，显示 10 个恢复码（只此一次）
+  通过  绑定后该账号在其他浏览器上的会话全部退出
+  通过  控制台 account list 显示动态码已开启
+  通过  开启后登录：邮件验证码之后被带到动态码页
+  通过  只过邮件一步进不了任何管理页面
+  通过  错误的动态码被拒
+  通过  邮件验证码 + 动态码：得到管理会话
+  通过  同一个动态码不能用于另一次登录（重放被拒）
+== 6 会话：注销、角色、停用即时生效（WEB-01）
+  通过  只读审计员登录，页面标明角色
+  通过  改角色后旧会话立即失效
+  通过  最后一个管理员不能被停用或降级
+  通过  注销后旧的会话令牌在服务端立即失效
+== 7 邮件故障不影响组网（WEB-04）
+  通过  SMTP 不可达时登录页面的应答不变（不泄露邮箱是否在名单里）
+  通过  mail-status 报告当前故障并归类为连接失败
+  通过  登录页提示邮件服务故障
+  通过  邮件服务不可达时，已建立的 A→B 组网连接照常可用
+  通过  授权状态不受影响
+  通过  SMTP 恢复后队列里未过期的邮件自动补投，状态恢复正常
+== 8 泄漏检查
+  通过  网关日志、配置与数据库里没有 SMTP 口令、恢复凭据、动态码种子、恢复码、验证码、会话令牌
+  通过  网关进程参数里没有秘密
+  通过  操作记录里有登录、被拒的伪造请求与账号变更（见 web-ops.txt）
+  通过  证据文件里没有验证码、动态码或种子
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 22696 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 22769 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" 9000
+test/integration/lib/lab.sh: line 39: 22624 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 23015 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 23521 Killed                  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" > "$W/sink.out" 2>&1

@@ -1,0 +1,11 @@
+已换到第 2 世代：旧世代的库、信任根、引导文件、控制通路 TLS 与隧道密钥已移到 /var/tmp/qiao-regress/rotate/tmp.YbQR0wdOY5/g/archive/gen-1-20261211T232749Z；网页账号已迁入新库，网页会话全部失效。
+网关已安装（重复执行不会改变已有密钥与数据）。
+  网络标识：net-da2d54bab26d29c3
+  组网网段：10.77.0.0/24
+  控制服务：192.0.2.1:8443（端点访问 https://192.0.2.1:8443）
+  隧道：192.0.2.1:4242/udp（端点访问 192.0.2.1:4242），中继开启
+  引导文件：/var/tmp/qiao-regress/rotate/tmp.YbQR0wdOY5/g/bootstrap.json
+  隧道身份：尚无证书。把 /var/tmp/qiao-regress/rotate/tmp.YbQR0wdOY5/g/gateway-tunnel.pub 交给管理端运行 qiao-admin gateway-cert，核对指纹 SHA256:8af2-6aa3-f0a5-a571-85ed-a02c-5bca-9079-cd8d-09ef-cd91-2ea0-ae9a-3200-5241-d810 后，用 --tunnel-cert 把证书装回来。
+对本机的影响：新增状态目录、一个 TCP 监听端口（控制）与一个 UDP 监听端口（隧道），启用后台网站后再加一个 TCP 监听端口；未改动路由、DNS 与防火墙，不创建网络接口。
+建议：给状态目录所在的磁盘启用操作系统的磁盘加密（如 LUKS）。网关的库里有设备名单、账号邮箱、操作记录与授权日志，磁盘或其镜像外泄时只有磁盘加密能保护它们。
+引导文件不含秘密，可分发给要入网的设备与管理端；设备安装时仍须核对带外拿到的信任根指纹。

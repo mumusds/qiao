@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>审计 · 实验网</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app">
+<aside class="side">
+<div class="brand-row"><svg class="logo" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"></rect><path d="M5 19c2-7 6-10 9-10s7 3 9 10M5 19h18M10 19v-5M14 19v-8M18 19v-5"></path></svg><span class="site">实验网</span></div>
+<nav><a href="/overview">总览</a><a href="/devices">设备</a><a href="/grants">授权</a><a href="/policy">访问策略</a><a href="/audit" class="on" aria-current="page">审计</a><a href="/maintenance">维护</a><a href="/accounts">账号管理</a><a href="/account">账号安全</a></nav>
+<div class="who"><span>admin@corp.test</span><span class="role">管理员</span>
+<form class="inline" method="post" action="/v1/auth/logout"><input type="hidden" name="csrf" value="（已抹去）"><button class="link" type="submit">退出</button></form></div>
+</aside>
+<div class="content">
+
+
+<main>
+<h1>审计</h1>
+<p class="sub">设备之间的授权经过，和谁在后台做了什么。只读，三种角色都能看。</p>
+<h2>授权事件 <span class="src">设备上报</span></h2>
+
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>时间</th><th>上报的设备</th><th>事件</th><th>来源</th><th>目的</th><th>端口</th></tr></thead>
+<tbody><tr>
+<td class="nowrap">2026-12-11 23:15:29</td><td>node-a</td><td class="nowrap">确认授权已生效</td><td>node-a</td><td>node-b</td><td class="nowrap">tcp/9000</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:29</td><td>node-b</td><td class="nowrap">授权已生效</td><td>node-a</td><td>node-b</td><td class="nowrap">tcp/9000</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:29</td><td>node-b</td><td class="nowrap">批准</td><td>node-a</td><td>node-b</td><td class="nowrap">tcp/9000</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:27</td><td>node-b</td><td class="nowrap">收到申请</td><td>node-a</td><td>node-b</td><td class="nowrap">tcp/9000</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:27</td><td>node-a</td><td class="nowrap">申请已送达对方</td><td>node-a</td><td>node-b</td><td class="nowrap">tcp/9000</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:27</td><td>node-a</td><td class="nowrap">发出申请</td><td>node-a</td><td>node-b</td><td class="nowrap">tcp/9000</td>
+</tr></tbody>
+</table></div>
+<p class="mute">最近 300 条。每条都由上报的设备用自己的日志密钥签名，网关只能原样保存，改不了也造不出；网关可能漏存，漏了会在上面标出“缺少日志”。时间是设备自己的时钟。这里只有授权的经过，<b>没有连接记录</b>：连接记录不上传网关，不能据此判断某台设备是否真的被访问过。当前各设备之间的授权见<a href="/grants">授权</a>页。</p>
+</div>
+<h2>网关操作记录</h2>
+<div class="row tight filter"><a href="/audit" class="on">全部</a><a href="/audit?result=denied">被拒绝</a><a href="/audit?result=failed">失败</a><a href="/audit?result=ok">成功</a></div>
+<div class="card"><div class="tablewrap"><table>
+<thead><tr><th>时间</th><th>账号</th><th>操作</th><th>对象与说明</th><th>结果</th><th>来源地址</th></tr></thead>
+<tbody><tr>
+<td class="nowrap">2026-12-11 23:15:27</td><td class="nowrap">ro@corp.test<br><span class="mute">只读审计员</span></td><td class="nowrap">登录</td><td><span class="mute">邮件验证码</span></td>
+<td><span class="chip ok">成功</span></td><td class="mono">192.0.2.2</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:26</td><td class="nowrap">admin@corp.test<br><span class="mute">管理员</span></td><td class="nowrap">登录</td><td><span class="mute">邮件验证码</span></td>
+<td><span class="chip ok">成功</span></td><td class="mono">192.0.2.2</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:25</td><td class="nowrap">网关主机控制台</td><td class="nowrap">添加账号</td><td>ro@corp.test（只读审计员）<br><span class="mute">网关主机控制台</span></td>
+<td><span class="chip ok">成功</span></td><td class="mono">本机</td>
+</tr><tr>
+<td class="nowrap">2026-12-11 23:15:24</td><td class="nowrap">网关主机控制台</td><td class="nowrap">添加账号</td><td>admin@corp.test（管理员）<br><span class="mute">安装器</span></td>
+<td><span class="chip ok">成功</span></td><td class="mono">本机</td>
+</tr></tbody>
+</table></div>
+<p class="mute">最近 300 条，由网关记录：登录、越权与伪造请求、账号变更、策略草稿与发布。记录不含验证码、动态码或任何密钥。它由网关自己写入，没有设备签名；网关被攻破时不能作为证据。</p>
+</div>
+</main>
+
+<footer>实验网 · 本网站只展示状态与管理账号；它不能代替设备所有者在自己的设备上同意访问。</footer>
+</div>
+</div>
+</body>
+</html>

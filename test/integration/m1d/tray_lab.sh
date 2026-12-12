@@ -139,7 +139,8 @@ ctl b in >"$W/pipe-in.txt"; ! grep -q $'\x1b' "$W/pipe-in.txt" && grep -q "入�
 
 say "== 9 界面冒烟（虚拟显示）"
 if [ -n "$GPY" ] && command -v xvfb-run >/dev/null && command -v dbus-run-session >/dev/null; then
-  (cd desktop && GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 timeout 120 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24" "$GPY" -m qiao_tray.tests.gui_smoke "$OLDPWD/$OUT/tray") >"$W/gui.out" 2>&1 && g=0 || g=$?
+  shots="$(cd "$OUT/tray" && pwd)"   # 截图目录取绝对路径：OUT 可能是相对路径，也可能是绝对路径（全量回归给的是绝对路径）
+  (cd desktop && GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 timeout 120 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24" "$GPY" -m qiao_tray.tests.gui_smoke "$shots") >"$W/gui.out" 2>&1 && g=0 || g=$?
   grep "通过" "$W/gui.out" | sed 's/^/  /' >>"$LOG" || true
   [ "$g" = 0 ] && ok "在虚拟显示里建出管理窗、批准卡片、申请窗口并截图；经会话总线读回托盘图标与菜单（示例数据，截图在 tray/）" || { bad "界面冒烟未通过"; tail -5 "$W/gui.out" >>"$LOG"; }
   note "虚拟显示不等于真实桌面：托盘宿主、气泡、锁屏判断、随会话启动待内网真机验证"

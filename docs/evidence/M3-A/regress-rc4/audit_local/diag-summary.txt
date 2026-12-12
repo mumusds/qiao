@@ -1,0 +1,12 @@
+qiao 诊断包，收集于 2026-12-11T23:28:24Z。
+
+version.txt    版本、内核与发行版
+status.json    本机服务状态：对端名称、组网地址、指纹、路径与两栏授权
+events.json    本机事件（最新 200 条）
+doctor.json    自检结果
+network.txt    本机接口地址、路由与策略路由（含真实地址）
+nft-guard.txt  出站保护规则（nft 表 qiao_guard）
+qiaod-log.txt  /var/tmp/qiao-regress/audit_local/tmp.S7ZNuFdjvn/a.qiaod.log 最后 300 行（已抹去名称像秘密的字段）
+
+不包含：私钥与解锁秘密、邀请码、验证码与恢复凭据、业务正文、连接日志、授权日志（授权日志用 qiaoctl audit export 另行导出，带签名）。
+收集后按已知秘密的格式扫描过整包，没有发现才写出。

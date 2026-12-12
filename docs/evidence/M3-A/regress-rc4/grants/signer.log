@@ -1,0 +1,12 @@
+time=2026-12-11T23:06:52.058Z level=INFO msg=状态签名器已启动 network=net-628cb95e021f696a lifetime=15m0s interval=5m0s poll=250ms
+time=2026-12-11T23:06:52.074Z level=INFO msg=已写独立检查点 file=/var/tmp/qiao-regress/grants/tmp.XtIdH9yHn0/s/checkpoints/checkpoint-20261211T230652Z.json chains=0
+time=2026-12-11T23:06:52.074Z level=INFO msg=已为新的权威状态签发证明 sequence=1 took_ms=15
+time=2026-12-11T23:10:18.488Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-11T23:10:18.689Z level=INFO msg=状态签名器已启动 network=net-628cb95e021f696a lifetime=20s interval=5s poll=250ms
+time=2026-12-11T23:10:18.697Z level=INFO msg=已为新的权威状态签发证明 sequence=1 took_ms=8
+time=2026-12-11T23:10:25.902Z level=INFO msg=状态签名器停止：设备将在最近一份证明的截止时间停止业务访问
+time=2026-12-11T23:10:48.217Z level=INFO msg=状态签名器已启动 network=net-628cb95e021f696a lifetime=15m0s interval=5m0s poll=250ms
+time=2026-12-11T23:10:48.227Z level=INFO msg=已为新的权威状态签发证明 sequence=1 took_ms=9
+time=2026-12-11T23:10:51.977Z level=INFO msg=已为新的权威状态签发证明 sequence=2 took_ms=8
+time=2026-12-11T23:10:53.724Z level=INFO msg=已为新的权威状态签发证明 sequence=3 took_ms=6
+time=2026-12-11T23:11:01.725Z level=INFO msg=已为新的权威状态签发证明 sequence=4 took_ms=6

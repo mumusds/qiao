@@ -1,0 +1,81 @@
+  程序：候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+== 0 搭建：建网、网关、三台设备、状态签名器（检查点每 4 秒，写在独立目录）、网站
+  通过  A→B tcp/9000 已批准并连通
+  设备：A=10.77.0.2 B=10.77.0.3 C=10.77.0.4
+== 1 加密备份
+  通过  qiao-gateway backup 写出加密备份（11 个文件，网关在运行）
+  通过  qiao-admin backup 写出加密备份（签名器在运行）
+  通过  备份文件仅属主可读（0600）
+  通过  备份里找不到解锁秘密、SMTP 口令、私钥、明文数据库与账号邮箱
+  通过  错误的秘密打不开网关备份，目标目录里什么也没留下：qiao-gateway：keystore: 备份文件无法打开（秘密不对、文件被改动或不是这一类备份）
+  通过  错误的秘密打不开管理端备份：qiao-admin：keystore: 备份文件无法打开（秘密不对、文件被改动或不是这一类备份）
+  通过  改动一个字节（头部）的备份被拒绝：qiao-gateway：keystore: 备份文件无法打开（秘密不对、文件被改动或不是这一类备份）
+  通过  改动一个字节（正文末块）的备份被拒绝：qiao-gateway：keystore: 备份文件无法打开（秘密不对、文件被改动或不是这一类备份）
+  通过  失败的恢复不留下临时目录
+== 2 备份之后：撤销、入网、授权、本机拒绝与审计
+  通过  管理端撤销 C（dev-010ff537488c55e9400f3773）
+  通过  撤销送达网关
+  通过  备份之后入网的 D：D→B tcp/9000 已批准并连通
+  通过  备份之后的新授权：B→A tcp/9100 已批准并连通
+  通过  B 在本机拒绝 A→B tcp/9300（B 上有服务在听，仍不通）
+  通过  签名器在这些变化之后写了检查点（checkpoint-20261211T232530Z.json）
+  通过  最新提交记录 latest.json 随每次提交更新（0600）
+== 3 网关丢失，从备份恢复到空目录
+  通过  qiao-gateway restore 恢复到空目录
+  通过  恢复时作废：网页会话 1、登录挑战 1、未用邀请 0、恢复码 0、待发邮件 0、独立恢复凭据
+  通过  网关处于恢复模式
+  记录  恢复出来的网关落后：3 条审计链的链头不同（备份之后上传的批次不在里面）；D 的登记也不在：0 条
+  通过  恢复之前的网页会话已作废（再访问总览被带到登录页）
+  通过  重新登录
+  通过  总览页显示恢复模式横幅
+  通过  恢复模式期间拒绝入网：qiao-install：网关返回 recovering：网关处于恢复模式：等状态签名器推送恢复之后签发的状态再试
+  通过  A 不改动本机状态，提交序号仍是 3、策略版本不变；本机记下：endpoint: 网关处于恢复模式，本机沿用已接受的状态
+  通过  恢复模式期间已有的业务照常：A→B 9000、B→A 9100（端点按本机已接受的状态执行，对端没有清空）
+== 4 签名器推来新状态即解除；补交、补传与核对
+  通过  签名器推来恢复之后签发的状态，网关解除恢复模式
+  通过  备份里 C 还是已签发，推送后按撤销名单标为 revoked：撤销没有复活
+  通过  总览页的恢复模式横幅消失
+  通过  补交之前网关不认识 D，D 的同步被拒：网关返回 device_auth：sync: 设备凭据无效
+  通过  qiao-admin redeliver 把备份之后入网的 D 补交给网关：补登
+  通过  再运行一次：网关的登记与签发端一致
+  通过  补交后 D 同步恢复，D→B 连通：授权沿用 D、B 两端本机的记录
+  通过  端点按网关告知的链头补传，丢失前的 3 条链头都回到网关
+  通过  qiao-gateway checkpoint-check 对照丢失之前的最新检查点：结果：网关覆盖了这份检查点（3 条审计链）
+== 5 管理端丢失，用旧备份恢复
+  通过  qiao-admin restore 用撤销 C 之前的备份恢复，进入恢复模式
+  通过  状态签名器拒绝签发并退出：未签发：admin: 签发端处于恢复模式，先运行 qiao-admin reconcile 核对
+  通过  恢复模式下拒绝撤销（以及签署、批准、发布）
+  通过  qiaoctl export-state 从 A 导出本机所见：已导出到 /var/tmp/qiao-regress/restore/tmp.wEjcYtD9lr/ev-a.json
+  通过  只有撤销之前的检查点（旧安全快照）时保持恢复模式：缺少独立的最新确认记录（T10）
+  通过  qiao-admin reconcile 按网关当前状态、latest.json 与 A 的导出核对后解除
+  记录  登记簿  活跃 3 台、已撤销 1 台；补登 1 台、更新 0 台；新的一版  状态序号 103；策略 105、成员 105、撤销 102
+  通过  登记簿：C 为已撤销，备份之后入网的 D 补登
+  通过  端点接受新的一版：策略 5 → 105，提交序号 3 → 103（跳过余量 100）
+  通过  A、B、D 都没有报告分叉或隔离
+  通过  状态签名器照常运行，没有报回退或分叉
+  通过  撤销没有复活：网关仍为 revoked，B 看不到 C
+  通过  已有授权照常：A→B 9000、B→A 9100、D→B 9000（授权世代沿用）
+  通过  本机拒绝没有丢：A→B 9300 仍为 denied 且不通
+== 6 并发与回退（T13）
+  通过  同时批准同一申请：退出码 0 / 1，只产生一个设备编号；另一方：qiao-admin：网关上没有编号为 enr-0b095c02100d8e6941269381 的待批申请
+  通过  E 领到身份：登记簿与网关各一条，地址 10.77.0.6 只分配一次
+  记录  并发发布两份策略：退出码 0 / 0；签发端最终第 107 版（之前 106）
+  通过  并发发布有明确结果：签发端按顺序提交，最终第 107 版
+  通过  各端收敛到第 107 版，无分叉、无隔离
+  通过  并发发布之后已有授权照常、本机拒绝仍在
+  通过  重放撤销之前的老状态包：网关以 409 rollback 拒收
+  通过  重放之后各端版本不变，C 仍为已撤销
+== 7 秘密
+  通过  服务日志、命令输出与端点导出里没有解锁秘密
+  通过  日志与输出里没有 SMTP 口令
+  通过  日志、输出与导出里没有私钥
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39:  7807 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39:  7917 Killed                  ip netns exec "$S" "$BIN/smtpsink" --tls "$SIP" --ca-out "$W/smtp-ca.pem" --require-tls --auth "gw:$SMTP_PW" --reject-rcpt bounce "$@" "$SIP:2525" "$MAILDIR" > "$W/sink.out" 2>&1
+test/integration/lib/lab.sh: line 39:  8054 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39:  8055 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39:  8056 Killed                  ip netns exec "$A" python3 "$LIB/tcp.py" serve "${VIP[a]}" 9100
+test/integration/lib/lab.sh: line 39:  7843 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39:  8878 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39:  8389 Killed                  ip netns exec "$C" "$BIN/qiaod" --dir "$W/d" --unlock-file "$W/unlock" --listen "$CIP:4242" --sync-interval "$SYNC_INTERVAL" --probe-interval 1s --socket "$SOCKS/d.sock" 2>> "$W/d.qiaod.log" > /dev/null

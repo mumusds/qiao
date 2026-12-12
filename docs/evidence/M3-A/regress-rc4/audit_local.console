@@ -1,0 +1,66 @@
+  程序：候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+== 0 搭建：建网、网关、三台设备、状态签名器；默认规则；A↔B 先建一条授权，让隧道直连
+  通过  A→B tcp/9000 已授权
+  通过  A 到 B 直连
+  记录  中央在线时 A 的 tcp/9000 事件（待签 已签未收 网关已收）：0 0 3
+== 1 断开中央：G 停机后产生发起、接受、拒绝、取消、撤回事件
+  通过  G 停机时 A 申请 B 的 tcp/9001，B 批准，连通
+  通过  B 拒绝 tcp/9002，A 收到拒绝
+  通过  A 取消 tcp/9003，B 看到已取消
+  通过  B 撤回 tcp/9001（结束），A 收到撤回且已不通
+  通过  A 的本机日志有发起、生效、拒绝、取消、撤回
+  通过  B 的本机日志有收到、批准、生效、拒绝、取消、撤回
+  通过  G 停机期间的事件都是“待签”（10 条，下次与网关同步或导出时签）
+  通过  终端输出列出时间、方向、事件、对端、范围、期限、签名，注明连接日志另查（audit-a-offline.txt）
+  通过  按种类（grant.）与对端（组网地址）筛选
+  通过  筛选条件写错、选项用错子命令时退出码 2
+== 2 A 重启 qiaod：日志不丢
+  通过  重启前的 13 条事件重启后都在，序号不变
+== 3 G 仍停机时签名导出，在 S 上离线验证
+  通过  导出成功并自查通过（audit-export-a.txt）
+  通过  导出文件权限 0600
+  通过  目标文件已存在时拒绝导出，不覆盖
+  通过  导出前已封批签名：这些事件已签（10 条网关还没收）
+  通过  导出只有格式、时间、说明、信任根、设备绑定与签名批次：不含密钥与连接日志
+  通过  S 上离线验证通过：用管理端初始化时给出的信任根指纹（audit-verify-s.txt）
+  通过  用引导文件取指纹，验证同样通过
+  通过  改动最后一批的一个字节：拒绝（导出文件验证不过：第 2 份批次验签不过（不是这台设备的日志密钥签的，或内容被改动）：签名无效…）
+  通过  交换最后两批的顺序：拒绝（批次序号不连续）
+  通过  拿错信任根指纹：拒绝
+  通过  不给指纹不验证（指纹不能取自导出文件本身）
+== 4 G 恢复：批次传上去
+  通过  2506ms 后 A 的这些事件都显示“网关已收”
+  记录  网关库里这三条申请的授权事件：10 条（A、B 两端合计）
+== 5 诊断包
+  通过  只预览：列出文件与说明、扫描没有发现秘密，不写文件（diag-preview.txt）
+  通过  非交互时不加 --yes 不写
+  通过  写在给定目录下新建的子目录：目录 0700、文件 0600
+  通过  包里没有 A 的解锁秘密、私钥、入网邀请码（diag-files.txt、diag-summary.txt）
+  通过  日志里混进 PEM 私钥：整包拒绝写出，目录里什么都没留（diag-refuse-pem.txt）
+  通过  日志里混进本机解锁秘密（前后粘着别的字符）：按真实值找出，拒绝写出，提示里没有秘密的值
+== 6 审计队列 80% 与 100%（G 停机）
+  记录  A 的审计队列：已用 2324 / 4953 字节
+  通过  第 6 个申请后显示“审计队列即将满”（audit-peers-warn.txt）
+  通过  第 11 个申请被拒：审计队列已满
+  通过  peers 写明“本地已无法记账”（audit-peers-full.txt）
+  通过  队列满时照样能查本机日志
+  通过  队列满时照样能导出，离线验证通过
+  通过  G 恢复后 49ms 队列不再满
+== 7 网关拒收：伪造“同一序号内容不同”的批次
+  通过  A 的状态写明网关拒收：第 3 批：同一序号已有内容不同的批次
+  通过  qiaoctl rules 写明拒收原因与处置（audit-rules-rejected.txt）
+  通过  本机事件里有“审计日志”一条：网关拒收
+  通过  托盘：底栏“审计日志 网关拒收，留在本机重试”，本机卡片写原因
+  通过  本机日志照常可查，本机的链没有断（被拒的是与网关已存副本的冲突）
+  通过  qiaod 日志记了拒收
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 15151 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 15209 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 15210 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 15211 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 15066 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 15212 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 15213 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 15107 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 16568 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null

@@ -1,0 +1,16 @@
+time=2026-12-11T23:22:41.416Z level=INFO msg=端点已就绪 device=dev-9e9fae720913b508dcf9ef28 name=node-a addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-11T23:22:42.194Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-11T23:22:42.425Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突
+time=2026-12-11T23:22:45.004Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-11T23:22:45.101Z level=INFO msg=规则已更新 peers=2 in=0 out=1
+time=2026-12-11T23:22:45.101Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-d95b10a4a4836090289910b5 kind=生效回执
+time=2026-12-11T23:22:45.236Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-11T23:22:45.237Z level=INFO msg=入站授权已生效并签发回执 request=req-5170ace0fbd789851838be18 peer=dev-d95b10a4a4836090289910b5 proto=tcp port=9100
+time=2026-12-11T23:22:45.237Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5170ace0fbd789851838be18 ok=true
+time=2026-12-11T23:22:45.425Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-11T23:22:45.427Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-11T23:23:40.656Z level=INFO msg=规则已更新 peers=1 in=1 out=1
+time=2026-12-11T23:23:45.178Z level=INFO msg=已领到续证后的新证书，等对端得知新指纹后换上 binding_version=2 cert=4b2dcb18ad1a8462012826ac3e189a6af8223185aa0149b748993f305010ba1d
+time=2026-12-11T23:23:45.179Z level=INFO msg=规则已更新 peers=1 in=1 out=1
+time=2026-12-11T23:23:46.553Z level=INFO msg=隧道证书已换成续证后的新证书 binding_version=2 cert=4b2dcb18ad1a8462012826ac3e189a6af8223185aa0149b748993f305010ba1d not_after=2026-12-11T23:52:45Z
+time=2026-12-11T23:24:25.425Z level=INFO msg=规则已更新 peers=1 in=1 out=1

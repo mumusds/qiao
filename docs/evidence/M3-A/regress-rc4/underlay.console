@@ -1,0 +1,87 @@
+  程序：候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+== 0 搭建：建网、网关、三台设备、状态签名器（证明寿命 2 分钟）；真实 SSH、模型 API 与 TCP 长连接
+  通过  业务都在跑：A→B direct，A→C direct，B→C direct
+== 1 延迟工具（test/tools/delayq）本身
+  记录  不推迟：A→B 底层用户态 RTT（min avg p95 max 丢）0.10 0.19 0.26 0.28 0
+  通过  A 收的、B 收的来自 A 的各推迟 25 毫秒：用户态 RTT（min avg p95 max 丢）50.85 51.59 52.43 52.66 0 毫秒
+  记录  ping 只算进对端收包一侧的推迟，本机收包一侧的推迟在网卡打时间戳之后、算不进去，所以只有一半：rtt min/avg/max/mdev = 25.245/25.587/25.966/0.229 ms
+  通过  推迟后单条 TCP（A→B 底层，10 秒）411.58 Mbit/s，远高于本批要测的中继限值 100
+  通过  UDP 20 万个 1200 字节的包（1.084 秒发完）：收到 200000，乱序 0
+  记录  经队列不推迟时的上限：单条 TCP 13179.24 Mbit/s（不经队列 14120.97 Mbit/s）
+== 2 50 毫秒 RTT：A 收的全部、G/B/C 收的来自 A 的各推迟 25 毫秒
+  记录  A→G 用户态 RTT 50.66 51.12 51.49 51.75 0；A→B 50.62 51.37 51.90 52.21 0（min avg p95 max 丢，毫秒）
+  通过  50 毫秒 RTT 下业务照常：A→B direct，A→C direct，B→C direct
+  10 轮，重连 10 轮（direct 10）；P50 940 / P95 1395 / 最大 1395 毫秒
+  通过  50 毫秒 RTT 下只通 HTTPS 20～28 秒后放开 UDP：每轮都自动重连，P95 ≤ 10 秒（NFR-04；underlay-reconnect-50ms.csv）
+  通过  同一个 SSH 会话在最后一轮放开后 88529ms 续上，没有断（放开时 B 端 sshd 的 TCP 重传状态：rto:108160 backoff:5 unacked:5 ）
+  通过  50 毫秒 RTT、默认中继限速 100 Mbit/s：单流经中继 89.34 Mbit/s，不低于 NFR-04 的 50 Mbit/s（89.34 169607168 15.188）
+  记录  4 流同时经中继：29.43 14.41 20.11 27.73 合计 91.68 Mbit/s
+== 3 T29 分流：两种应用、qiaod 起来前后的路由与 DNS、普通目的地址
+  通过  C 的路由（除组网口的几条）、DNS（resolv.conf）、代理配置与 qiaod 起来前相同（摘要 086b10da6e81）
+  记录  组网口的路由：10.77.0.0/24 proto kernel scope link src 10.77.0.4  
+  通过  普通目的地址走原路由（192.0.2.1 dev eth0 src 192.0.2.30 uid 0 ）；只有组网地址走组网口（10.77.0.3 dev qiao0 src 10.77.0.4 uid 0 ）
+  通过  B 上 curl 与 Python 两种应用访问同一个已授权端口 C:8443 都是 200，没有按应用的名单
+== 4 UDP 大包：载荷超过隧道 MTU − 28（1300 − 28 = 1272 字节）
+  通过  1272 字节的 UDP 送到，1273 字节的被切成分片、闸门不放行（POL-01：分片判定不了端口，丢弃）
+== 5 运行中网段冲突：A 上出现一个占了 C 组网地址的接口
+  通过  308ms 后 A 暂停冲突范围的组网通信：组网网段 10.77.0.0/24 与接口 qc0 上的接口地址 10.77.0.4/30 重叠
+  通过  冲突范围内的 C：A→C 长连接停止交付
+  通过  冲突范围外的 B：A→B 的长连接与 SSH 照常
+  通过  qiaoctl peers 写明冲突的接口、前缀与改法（underlay-peers-a-conflict.txt）
+  通过  doctor 的网段冲突一项失败（退出码 1）
+  通过  事件：网段冲突（仍在发生）
+  通过  托盘：连接受限，底栏“组网网段 冲突：冲突范围内的对端暂停组网通信”
+  通过  发往 C 的明文被出站保护挡住（计数 0 → 164），冲突期间 C 没收到带标记的 UDP（最后一个在加冲突地址前 11ms落地）
+  通过  删掉接口后 937ms 自动恢复：冲突消失，A→C 长连接重新交付
+  通过  A 的物理口（冲突前后 25 秒）与冲突接口（冲突期间）上都没有明文标记（underlay-sniff-a-*.json）
+== 6 NAT：A 搬到两层 NAT 后（r1 → r2），B 搬到一层 NAT 后（r3）
+  记录  A 现在是 172.16.1.10（出口 r1 172.17.0.2 → r2 192.0.2.50），B 是 172.18.0.20（出口 r3 192.0.2.60）
+  通过  A 的 qiaod 发现本机网络变化，重新通告地址
+  通过  业务自动恢复：A→B 长连接 7778ms 恢复交付；SSH 最长中断 13146 毫秒，模型 API 1105 毫秒；同一个 SSH 会话没有断
+  记录  NAT 后的路径：A→B relay，A→C direct，B→C direct（直连与中继都算正常，如实记录）
+== 7 低 MTU 与丢包：r1 外侧 MTU 1280，经 r1 的包双向 1% 丢弃
+  通过  scp 8 MiB A→B：SHA-256 一致，1163ms（57.7 Mbit/s）
+  通过  HTTPS POST 4 MiB A→C：服务端算的 SHA-256 一致，1072ms（31.3 Mbit/s）
+  记录  r1 丢弃 packets 152；路径 A→B relay，A→C direct，B→C direct
+  记录  路径 MTU 发现（外层包 1300 + 隧道封装，超过 1280）：A 到 C（192.0.2.30）mtu 1280；C 到 A 的出口（192.0.2.50）没有记下
+  通过  低 MTU 与丢包下 SSH、模型 API、长连接照常
+== 8 NAT 映射变化：UDP 映射超时 5 秒，r2 的 UDP 出口换成 192.0.2.51，A 进出的 UDP 在 r1、r2 上断 12 秒
+  通过  映射过期、出口地址变了以后业务自动恢复：放开后 A→B 长连接 1424ms 恢复交付，14475ms SSH 收到第一行（这一段中断从切断算起 26490 毫秒，含 12 秒切断与 TCP 重传退避）；SSH 会话没有断
+  记录  映射变化后的路径：A→B relay，A→C direct，B→C direct
+== 9 换网：A 从 r1 换到 r4（本机 172.16.4.10，出口 192.0.2.70）
+  通过  换网后业务自动恢复：A→B 长连接 297ms 恢复交付；SSH 最长中断 234 毫秒（同一个会话没有断），模型 API 不经 A、不受影响
+  通过  A 的 qiaod 发现网络变化并重新通告地址
+  记录  换网后的路径：A→B relay，A→C direct，B→C direct
+== 10 休眠唤醒：冻结 A 的全部进程并断开链路，过了证明截止再唤醒
+  记录  A 已冻结（6 个进程）、链路断开；A 的证明截止 00:25:24
+  通过  唤醒后 10 秒（同步被挡住）：SSH 与 A→B 长连接都没有交付（B 最后一次收到在唤醒前 106807ms；唤醒后第一个包就按截止拒绝）
+  通过  A 显示证明不可用（状态证明不可用：freshness: 证明或内容已过期），没有误判成时钟跳变
+  通过  放开同步后 1412ms 取得新证明
+  通过  A→B 长连接在放开同步后 1628ms 恢复交付（A 一侧在发，下一次发送即续上）
+  通过  同一个 SSH 会话在取得新证明后 96592ms 续上，没有断（B 端 sshd 的 TCP 重传状态：rto:104448 backoff:9 unacked:1 ）
+  通过  业务都已恢复：A→B relay，A→C direct，B→C direct
+== 收尾：A、B 搬回网桥
+  通过  搬回网桥后业务自动恢复（3354ms）：A→B direct，A→C direct，B→C direct
+全部通过
+test/integration/lib/lab.sh: line 39: 20446 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 20731 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 20627 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 20883 Killed                  ip netns exec "$B" /usr/sbin/sshd -D -e -p 22 -o "ListenAddress=${VIP[b]}" -h "$W/ssh/host" -o "AuthorizedKeysFile=$W/ssh/authorized_keys" -o PidFile=none -o UsePAM=no -o StrictModes=no -o PasswordAuthentication=no -o ClientAliveInterval=0 2>> "$W/sshd.log"
+test/integration/lib/lab.sh: line 39: 20658 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 20693 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 20890 Killed                  ip netns exec "$C" python3 "$LIB/modelapi.py" api "${VIP[c]}" 8443 "$W/api-cert" "$W/api.token" "$W/api-access.log" 2>> "$W/api.err"
+test/integration/lib/lab.sh: line 39: 20897 Killed                  ip netns exec "$B" python3 "$LIB/flow.py" serve "${VIP[b]}" 7201 "$W/ts-7201.log"
+test/integration/lib/lab.sh: line 39: 20898 Killed                  ip netns exec "$C" python3 "$LIB/flow.py" serve "${VIP[c]}" 7202 "$W/ts-7202.log"
+test/integration/lib/lab.sh: line 39: 20899 Killed                  ip netns exec "$A" python3 "$LIB/tcp.py" serve "${VIP[a]}" 7203
+test/integration/lib/lab.sh: line 39: 20900 Killed                  ip netns exec "$C" python3 "$LIB/bulk.py" serve "${VIP[c]}" 7301
+test/integration/lib/lab.sh: line 39: 20901 Killed                  ip netns exec "$C" python3 "$LIB/udpflow.py" recv "${VIP[c]}" 7502 "$W/us-7502.log"
+test/integration/m2b/underlay_lab.sh: line 226: 21342 Killed                  "${SSH[@]}" 'while :; do echo t; sleep 0.02; done' 2> /dev/null
+     21343 Done                    | python3 -u -c 'import sys,time
+for l in sys.stdin: print(int(time.time()*1000), flush=True)' >> "$W/ssh-$1.log"
+test/integration/lib/lab.sh: line 39: 21366 Killed                  ip netns exec "$B" python3 "$LIB/modelapi.py" client "${VIP[c]}" 8443 "$W/api-cert/api.crt" "$W/api.token" 0.05 "$W/api-client.log"
+test/integration/lib/lab.sh: line 39: 21367 Killed                  ip netns exec "$A" python3 "$LIB/flow.py" pump "${VIP[b]}" 7201 0.02 "$W/tp-7201.state"
+test/integration/lib/lab.sh: line 39: 21368 Killed                  ip netns exec "$A" python3 "$LIB/flow.py" pump "${VIP[c]}" 7202 0.05 "$W/tp-7202.state"
+test/integration/lib/lab.sh: line 39: 21369 Killed                  ip netns exec "$A" python3 "$LIB/udpflow.py" send "${VIP[c]}" 7502 0.05 "$MARK" "$W/up-7502.state"
+test/integration/lib/lab.sh: line 39: 21647 Killed                  ip netns exec "$B" python3 "$LIB/udpprobe.py" echo "$BIP" 9999
+test/integration/lib/lab.sh: line 39: 21648 Killed                  ip netns exec "$G" python3 "$LIB/udpprobe.py" echo "$GIP" 9999
+test/integration/lib/lab.sh: line 39: 21649 Killed                  ip netns exec "$B" python3 "$LIB/bulk.py" serve "$BIP" 7399

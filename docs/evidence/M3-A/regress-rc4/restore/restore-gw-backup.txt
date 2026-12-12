@@ -1,0 +1,7 @@
+加密备份已写入 /var/tmp/qiao-regress/restore/tmp.wEjcYtD9lr/gw.bak
+  时间      2026-12-11 23:25:18
+  网络      net-186b6ea4068887ff（第 1 代）
+  状态序号  1
+  文件      bootstrap.json control-tls.crt control-tls.key gateway-tunnel.pub gateway.json smtp.cred trust.json tunnel.crt tunnel.key web.key gateway.db
+备份不含任何端点私钥与本机自动解锁秘密。恢复需要同一份秘密；请与备份分开保存。
+读回核验：通过（重新读出、解密，库的完整性检查与状态序号都对）。这不能代替在干净主机上的恢复演练。

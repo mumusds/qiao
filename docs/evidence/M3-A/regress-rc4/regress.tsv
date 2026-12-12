@@ -1,0 +1,28 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+relay_ciphertext	test/integration/m0a/relay_ciphertext.sh	0	2026-12-11T23:02:54Z	2026-12-11T23:03:21Z	27	（输出里没有“程序：”行，见该脚本的说明）
+smtp_lab	test/integration/m0c/smtp_lab.sh	0	2026-12-11T23:03:21Z	2026-12-11T23:03:21Z	0	（输出里没有“程序：”行，见该脚本的说明）
+tun_leak	test/integration/m0c/tun_leak.sh	0	2026-12-11T23:03:22Z	2026-12-11T23:03:36Z	14	（输出里没有“程序：”行，见该脚本的说明）
+install	test/integration/m1a/install_lab.sh	0	2026-12-11T23:03:36Z	2026-12-11T23:04:06Z	30	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+paths	test/integration/m1b/paths_lab.sh	0	2026-12-11T23:04:06Z	2026-12-11T23:06:35Z	149	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+grants	test/integration/m1c/grants_lab.sh	0	2026-12-11T23:06:35Z	2026-12-11T23:11:23Z	288	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+local	test/integration/m1d/local_lab.sh	0	2026-12-11T23:11:23Z	2026-12-11T23:11:46Z	23	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+site	test/integration/m1d/site_lab.sh	0	2026-12-11T23:11:47Z	2026-12-11T23:12:44Z	57	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+tray	test/integration/m1d/tray_lab.sh	0	2026-12-11T23:12:44Z	2026-12-11T23:13:15Z	31	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+web	test/integration/m1d/web_lab.sh	0	2026-12-11T23:13:16Z	2026-12-11T23:15:16Z	120	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+audit	test/integration/m1e/audit_lab.sh	0	2026-12-11T23:15:17Z	2026-12-11T23:16:09Z	52	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+links	test/integration/m1e/links_lab.sh	0	2026-12-11T23:16:09Z	2026-12-11T23:16:19Z	10	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+open	test/integration/m1f/open_lab.sh	0	2026-12-11T23:16:19Z	2026-12-11T23:16:47Z	28	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+account	test/integration/m2a/account_lab.sh	0	2026-12-11T23:16:47Z	2026-12-11T23:18:10Z	83	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+business	test/integration/m2a/business_lab.sh	0	2026-12-11T23:18:10Z	2026-12-11T23:20:04Z	114	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+firstuse	test/integration/m2a/firstuse_lab.sh	0	2026-12-11T23:20:04Z	2026-12-11T23:20:40Z	36	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+mail	test/integration/m2a/mail_lab.sh	0	2026-12-11T23:20:40Z	2026-12-11T23:22:34Z	114	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+renew	test/integration/m2a/renew_lab.sh	0	2026-12-11T23:22:35Z	2026-12-11T23:25:03Z	148	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+restore	test/integration/m2a/restore_lab.sh	0	2026-12-11T23:25:04Z	2026-12-11T23:25:54Z	50	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+revoke	test/integration/m2a/revoke_lab.sh	0	2026-12-11T23:25:55Z	2026-12-11T23:26:48Z	53	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+rotate	test/integration/m2a/rotate_lab.sh	0	2026-12-11T23:26:48Z	2026-12-11T23:28:09Z	81	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+audit_local	test/integration/m2b/audit_local_lab.sh	0	2026-12-11T23:28:09Z	2026-12-11T23:28:30Z	21	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+failover	test/integration/m2b/failover_lab.sh	0	2026-12-11T23:28:30Z	2026-12-11T23:58:55Z	1825	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+interrupt	test/integration/m2b/interrupt_lab.sh	0	2026-12-11T23:58:55Z	2026-12-12T00:03:37Z	282	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+overload	test/integration/m2b/overload_lab.sh	0	2026-12-12T00:03:38Z	2026-12-12T00:12:31Z	533	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+secrecy	test/integration/m2b/secrecy_lab.sh	0	2026-12-12T00:12:31Z	2026-12-12T00:13:41Z	70	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+underlay	test/integration/m2b/underlay_lab.sh	0	2026-12-12T00:13:42Z	2026-12-12T00:27:25Z	823	候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b

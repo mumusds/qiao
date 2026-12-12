@@ -1,0 +1,14 @@
+诊断包预览（还没有写入任何文件）
+  version.txt    版本、内核与发行版                                                                               146 字节
+  status.json    本机服务状态：对端名称、组网地址、指纹、路径与两栏授权                                           5.6 KB
+  events.json    本机事件（最新 200 条）                                                                          3 字节
+  doctor.json    自检结果                                                                                         2.2 KB
+  network.txt    本机接口地址、路由与策略路由（含真实地址）                                                       1.5 KB
+  nft-guard.txt  出站保护规则（nft 表 qiao_guard）                                                                449 字节
+  qiaod-log.txt  /var/tmp/qiao-regress/audit_local/tmp.S7ZNuFdjvn/bad1.log 最后 300 行（已抹去名称像秘密的字段）  2.5 KB
+  summary.txt    本清单                                                                                           797 字节
+不包含：私钥与解锁秘密、邀请码、验证码与恢复凭据、业务正文、连接日志、授权日志（授权日志用 qiaoctl audit export 另行导出，带签名）。
+✗ 发现疑似秘密，诊断包不写出：
+    qiaod-log.txt：PEM 私钥
+→ 日志里出现秘密本身就是问题：请把这份预览（不含秘密的值）报告给维护者；可用 --log 指定别的日志或减小 --lines 后重试
+qiaoctl：诊断包里有疑似秘密，没有写出：1 处，见上

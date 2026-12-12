@@ -1,0 +1,61 @@
+  程序：候选包 v1.0.0-rc.4（8d705a68875d），发布根 SHA256:2b87648894c4e9b513fa4b0452ca8af0012de1e2cbf912b8256f8a1e92c8b26b
+== 0 搭建：建网、网关、三台设备、状态签名器；不发布任何策略
+  设备：A=10.77.0.2 B=10.77.0.3 C=10.77.0.4
+== 1 默认规则（ADR 0016）
+  通过  从未发布过策略的网络：签名器签入一条默认规则（任意设备 → 任意设备）
+  通过  每台设备都看得到另外两台，并且可以向它们申请
+  通过  没有申请或授权往来的对端：不探测、不建隧道（路径显示“尚未连接”）
+  通过  doctor 全部通过：尚未连接不算故障
+  通过  默认规则只是允许申请：没有目的端同意，A→B 不通（默认拒绝）
+== 2 默认规则下申请具体端口
+  通过  A 向 B 申请 tcp/9000：隧道按需建立，B 的入口出现待处理
+  通过  B 未批准：不通
+  通过  B 批准后 A→B tcp/9000 连通
+  通过  默认规则不限时长：未指定时长的批准是永久
+  通过  同一台设备的其他端口（9001）不通
+  通过  A 与 C 仍没有往来：仍不探测
+== 3 全部端口的授权
+  通过  不写 --port 的申请被拒绝（不会被当成全部端口）
+  通过  A 申请 B 的全部端口（--port '*'）：B 收到 any/0 的申请
+  通过  批准卡片写明“全部端口”及其后果
+  通过  B 未批准：9001 不通
+  通过  B 批准并生效后 A 显示已允许
+  通过  A→B 的任意 TCP 端口（9001、9002）连通
+  通过  全部端口只含 TCP 与 UDP：ping 不通
+  通过  反向 B→A 不通（授权有方向）
+  通过  C→B 不通（授权只给 A）
+  通过  A→C 不通（C 没有同意过）
+== 4 全部端口与具体端口并存、撤回
+  通过  撤回具体端口 tcp/9000：成功，不因另有全部端口的授权而误报
+  通过  9000 仍由全部端口的授权放行（这是全部端口的含义）
+  通过  B 撤回全部端口：9001 立即不通（1041 ms 内完成撤回与复测）
+  通过  9000 同样不通：两条授权都已撤回
+  通过  A 收到通知后不再显示已允许
+== 5 不允许全部端口：把默认规则换成 tcp/*、udp/*
+  通过  全部端口的申请没有规则覆盖：提交被拒
+  通过  具体端口照常申请、批准、连通
+  通过  规则的上限 8 小时把“永久”的批准截短到 8 小时
+== 6 只写具体规则：恢复原来的口径
+  通过  A 只与 B 有规则；C 与谁都没有规则，不再能申请
+  通过  tcp/9002 不再有规则覆盖：已有的授权随即停止
+  通过  9002 不通
+  通过  C 向 B 申请被拒：没有规则
+  通过  写明两端的规则：照旧主动探测（路径 direct）
+== 7 规则文件的写法
+  通过  漏写端口的规则被拒绝（不会被当成任意端口）
+  通过  协议 any 配具体端口被拒绝
+  通过  tcp、udp、any 之外的协议被拒绝
+  通过  服务日志、状态文件里没有解锁秘密与私钥
+  通过  本机接口的状态不含任何对端的真实地址
+
+结果：全部通过
+test/integration/lib/lab.sh: line 39: 26134 Killed                  ip netns exec "$G" "$BIN/qiao-gateway" serve --dir "$W/g" --unlock-file "$W/unlock" 2>> "$W/gw.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 26410 Killed                  ip netns exec "$S" "$BIN/qiao-admin" signer "${AF[@]}" --bootstrap "$W/g/bootstrap.json" "${SIGNER_ARGS[@]}" 2>> "$W/signer.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 26303 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 26461 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 26462 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 26338 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 26374 Killed                  ip netns exec "$ns" "$BIN/qiaod" --dir "$W/$n" $(unlock_of "$n" qiaod) --listen "${LISTENOF[$n]:-$(lab_ip "$n"):4242}" --sync-interval "$SYNC_INTERVAL" --probe-interval "$PROBE_INTERVAL" --socket "$SOCKS/$n.sock" "${QIAOD_ARGS[@]}" 2>> "$W/$n.qiaod.log" > /dev/null
+test/integration/lib/lab.sh: line 39: 26463 Killed                  ip netns exec "$B" python3 "$LIB/tcp.py" serve "${VIP[b]}" $p
+test/integration/lib/lab.sh: line 39: 26464 Killed                  ip netns exec "$A" python3 "$LIB/tcp.py" serve "${VIP[a]}" 9000
+test/integration/lib/lab.sh: line 39: 26465 Killed                  ip netns exec "$C" python3 "$LIB/tcp.py" serve "${VIP[c]}" 9000

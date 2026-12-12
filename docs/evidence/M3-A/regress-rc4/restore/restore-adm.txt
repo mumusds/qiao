@@ -1,0 +1,8 @@
+管理端已从备份恢复到 /var/tmp/qiao-regress/restore/tmp.wEjcYtD9lr/s
+  备份时间  2026-12-11 23:25:18
+  网络      net-186b6ea4068887ff（第 1 代）
+  状态序号  1（备份时）
+管理端处于恢复模式：备份之后的设备、撤销、续证与策略它都不知道，签署、批准、撤销、发布与状态签名一律拒绝。
+→ 运行 qiao-admin reconcile：从网关取当前状态与全部登记，按证据重建登记簿后解除。
+  状态签名器检查点目录里的 latest.json 是最新确认记录；独立检查点、端点导出（qiaoctl export-state）
+  可作补充。都用 --evidence 文件 给出。

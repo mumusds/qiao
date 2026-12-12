@@ -1,0 +1,8 @@
+✓ 证据  网关（最新确认记录）
+✓ 证据  /var/tmp/qiao-regress/restore/tmp.wEjcYtD9lr/cp/latest.json（最新确认记录）
+✓ 证据  /var/tmp/qiao-regress/restore/tmp.wEjcYtD9lr/ev-a.json
+基准    网关：状态序号 3；策略 5、成员 5、撤销 2
+登记簿  活跃 3 台、已撤销 1 台；补登 1 台、更新 0 台
+新的一版  状态序号 103；策略 105、成员 105、撤销 102
+管理端已解除恢复模式。
+→ 重新启动状态签名器（qiao-admin signer），由它发布新的一版。
