@@ -1,0 +1,2 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+adversary	test/integration/m3a/adversary_lab.sh	0	2026-12-12T09:49:12Z	2026-12-12T09:51:34Z	142	当前源码编译（6ba05ea48fa3）

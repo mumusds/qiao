@@ -1,0 +1,4 @@
+LISTEN 0      16           10.77.0.3:7000 0.0.0.0:* users:(("python3",pid=3154,fd=3))
+LISTEN 0      4096   10.77.0.3%qiao0:4243 0.0.0.0:* users:(("qiaod",pid=2943,fd=10)) 
+LISTEN 0      4096           0.0.0.0:9100 0.0.0.0:* users:(("conmon",pid=8283,fd=5)) 
+LISTEN 0      16           10.77.0.3:22   0.0.0.0:* users:(("python3",pid=3153,fd=3))

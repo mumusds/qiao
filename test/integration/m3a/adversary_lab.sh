@@ -57,8 +57,11 @@ k3s_stop() { # 停掉 k3s 与它起的进程，卸掉它的挂载，删掉 Pod �
   for n in $(ip netns list 2>/dev/null | awk '/^cni-/{print $1}'); do ip netns pids "$n" 2>/dev/null | xargs -r kill -KILL 2>/dev/null || true; ip netns del "$n" 2>/dev/null || true; done
   for m in $(awk -v d="$KD" '$2 ~ "^/run/k3s" || $2 ~ "^/var/lib/kubelet" || index($2, d) == 1 {print $2}' /proc/self/mounts | sort -r); do umount -l "$m" 2>/dev/null || true; done
   for t in nat filter mangle raw; do in_ns "$B" iptables -t $t -F 2>/dev/null || true; in_ns "$B" iptables -t $t -X 2>/dev/null || true; done
-  for n in cni0 flannel.1; do in_ns "$B" ip link del $n 2>/dev/null || true; done
+  for t in nat filter mangle raw; do in_ns "$B" ip6tables -t $t -F 2>/dev/null || true; in_ns "$B" ip6tables -t $t -X 2>/dev/null || true; done
+  for n in cni0 flannel.1 $(in_ns "$B" ip -o link 2>/dev/null | sed -n 's/^[0-9]*: \(veth[0-9a-f]*\)@.*/\1/p'); do in_ns "$B" ip link del "$n" 2>/dev/null || true; done
+  in_ns "$B" sysctl -qw net.ipv4.conf.all.route_localnet=0 2>/dev/null || true   # kube-proxy 打开的
   rm -rf /run/k3s /run/flannel /var/lib/kubelet/pods /var/lib/cni
+  [ -n "${RB:-}" ] && [ -e "$RB/runc.real" ] && mv -f "$RB/runc.real" "$RB/runc" || true   # 程序目录可能在实验的临时目录之外：把 runc 换回去
   KPID=""
 }
 docker_cleanup() {
@@ -380,13 +383,17 @@ done
 tail -n +$((L0 + 1)) "$W/a.qiaod.log" | grep "relay_allow" | head -3 >"$OUT/fake-relay-a.log" || true
 # 之后 10 秒里 A 到 C 的路径。C 可以按 A 自己报告的中继（网关）回连 A（网关的打洞通知触发），所以“经网关中继”也是对的；
 # 要核对的是没有经过 B：C 发起的中继请求与经中继到达的握手都只经网关（rogue-relay.log 里是 C 一侧的上游日志）。
-seen=""; for _ in $(seq 20); do seen+=" $(path_of a "${DEV[c]}")"; sleep 0.5; done
-paths="$(tr -s ' ' '\n' <<<"$seen" | sed '/^$/d' | sort -u | paste -sd' ')"
+: >"$OUT/fake-relay-paths.txt"
+seen=""; for _ in $(seq 20); do p1="$(path_of a "${DEV[c]}")"; seen+=" $p1"; echo "$(date -u +%H:%M:%S.%3N) $p1" >>"$OUT/fake-relay-paths.txt"; sleep 0.5; done
+# 告警可能早于 A 拆完与真 C 的旧隧道：开头连续的 direct 是那条旧隧道（fake-relay-paths.txt 有每次采样的时刻），去掉；
+# 旧隧道拆掉（第一次不是 direct）之后再出现 direct 才是新建的直连。另从 C 一侧核对：没有任何不经中继、直接来自 A 的握手。
+paths="$(tr -s ' ' '\n' <<<"$seen" | sed '/^$/d' | awk 'started || $0 != "direct" {started = 1; print}' | sort -u | paste -sd' ')"
+dirc="$(grep -c "Handshake message received.*from=\"\?$AIP:[0-9]*\"\? " "$W/rogue-relay.log" || true)"
 viab="$( { grep "send CreateRelayRequest" "$W/rogue-relay.log" | grep "relay=${VIP[b]}$"; grep "from=\"$BIP:[0-9]* (relayed)\"" "$W/rogue-relay.log"; } | wc -l || true)"
 viag="$(grep -c "from=\"$GIP:4242 (relayed)\"" "$W/rogue-relay.log" || true)"
-[ "$warned" = yes ] && [ -z "$(tr ' ' '\n' <<<"$paths" | grep -vx 'none\|relay')" ] && [ "$viab" = 0 ] \
+[ "$warned" = yes ] && [ -n "$paths" ] && [ -z "$(tr ' ' '\n' <<<"$paths" | grep -vx 'none\|relay')" ] && [ "$viab" = 0 ] && [ "$dirc" = 0 ] \
   && ok "C 向网关报告“我的中继是 B”：A 丢掉名单外的 B，日志记警告（fake-relay-a.log）；之后 10 秒 A 到 C 的路径只有 $paths，经中继到达 C 的握手 $viag 次都经网关、经 B 的 0 次（rogue-relay.log）" \
-  || bad "假中继：警告 $warned，A 到 C 的路径 $paths，经 B 的中继 $viab 次"
+  || bad "假中继：警告 $warned，旧隧道拆掉之后 A 到 C 的路径 ${paths:-（一直是旧隧道的 direct）}，经 B 的中继 $viab 次，C 收到直接来自 A 的握手 $dirc 次"
 reach a "${VIP[b]}" 22 && [ "$(path_of a "${DEV[b]}")" = direct ] && ok "A↔B 照常直连，A→B:22 连得上" || bad "A↔B 受影响：$(path_of a "${DEV[b]}")"
 kill "$RG" 2>/dev/null || true; wait "$RG" 2>/dev/null || true
 # 对照之前先等 A 拆掉到上一个 C 的隧道，否则看到的“经中继”是旧隧道。
@@ -466,7 +473,10 @@ else
   kc get nodes 2>/dev/null | grep -q ' Ready' && note "B 的命名空间里起了 k3s（$(kc version 2>/dev/null | sed -n 's/^Server Version: //p')，单节点）" || bad "k3s 节点没有就绪：$(tail -2 "$W/k3s.log" | trunc 200)"
   # 开发容器里调低 oom_score_adj 会被拒绝（runc 报 Permission denied），Pod 的沙箱起不来：节点就绪（自带的程序都已解出）之后把它的 runc 换成一层包装，
   # 创建前去掉配置里的 oomScoreAdj。只为让 Pod 起得来，与端口发布无关；真机上不需要。
-  RB="$(ls -d "$KD"/data/data/*/bin 2>/dev/null | grep -v /current/ | head -1 || true)"
+  # k3s 把自带的程序解到哪里随环境而定（数据目录下，或 /var/lib/rancher/k3s/data 下）：从它起的 containerd 的 PATH 里取。
+  RB=""; for c in $(pgrep -P "$KPID" || true); do
+    RB="$(tr '\0' '\n' <"/proc/$c/environ" 2>/dev/null | sed -n 's/^PATH=//p' | tr ':' '\n' | grep -m1 '/data/[0-9a-f]\{64\}/bin$' || true)"; [ -z "$RB" ] || break
+  done
   if [ -n "${RB:-}" ] && [ -x "$RB/runc" ] && [ ! -e "$RB/runc.real" ]; then
     mv "$RB/runc" "$RB/runc.real"
     cat >"$RB/runc" <<WR
