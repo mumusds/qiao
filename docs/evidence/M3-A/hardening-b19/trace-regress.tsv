@@ -1,0 +1,8 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+propagate	test/integration/m3a/propagate_lab.sh	0	2026-12-12T08:28:05Z	2026-12-12T08:30:44Z	159	当前源码编译（b119c1fa9506）
+failover	test/integration/m2b/failover_lab.sh	0	2026-12-12T08:30:45Z	2026-12-12T09:00:38Z	1793	当前源码编译（b119c1fa9506）
+web	test/integration/m1d/web_lab.sh	0	2026-12-12T09:00:39Z	2026-12-12T09:02:39Z	120	当前源码编译（b119c1fa9506）
+grants	test/integration/m1c/grants_lab.sh	0	2026-12-12T09:02:39Z	2026-12-12T09:07:15Z	276	当前源码编译（b119c1fa9506）
+site	test/integration/m1d/site_lab.sh	0	2026-12-12T09:07:15Z	2026-12-12T09:08:13Z	58	当前源码编译（b119c1fa9506）
+audit	test/integration/m1e/audit_lab.sh	0	2026-12-12T09:08:13Z	2026-12-12T09:09:04Z	51	当前源码编译（b119c1fa9506）
+renew	test/integration/m2a/renew_lab.sh	0	2026-12-12T09:09:04Z	2026-12-12T09:11:35Z	151	当前源码编译（b119c1fa9506）

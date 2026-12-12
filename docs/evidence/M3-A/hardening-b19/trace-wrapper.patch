@@ -1,0 +1,30 @@
+diff --git a/test/integration/lib/bin.sh b/test/integration/lib/bin.sh
+index a2c87dd..4fc8e12 100644
+--- a/test/integration/lib/bin.sh
++++ b/test/integration/lib/bin.sh
+@@ -18,5 +18,25 @@ if [ -n "${QIAO_DIST:-}" ]; then
+   QIAO_BUILT="候选包 $_v（$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"][:12])' "$QIAO_DIST/release.json")），发布根 $QIAO_RELEASE_FP"
+ else
+   for c in qiao-admin qiao-gateway qiao-install qiaod qiaoctl; do go build -o "$BIN/$c" "./cmd/$c"; done
++  # 第十九批（只在临时工作树里）：常驻服务在接近单元的条件下经 strace 运行——
++  # 第十九批从名单里去掉的系统调用（@privileged、@resources 与 @system-service 的交集）一律返回 EPERM 并记下；
++  # /proc 以 hidepid=invisible 重新挂载；qiaod 只留 CAP_NET_ADMIN、CAP_NET_RAW；网关、签名器进新的用户命名空间（没有任何能力）。
++  TR=/tmp/claude-0/s/788200309159/scratchpad/b19
++  mkdir -p "$BIN/real" "$TR/trace"
++  for c in qiao-admin qiao-gateway qiaod; do
++    mv "$BIN/$c" "$BIN/real/$c"
++    if [ $c = qiaod ]; then pre='setpriv --bounding-set=-all,+net_admin,+net_raw'; else pre='unshare --user --map-root-user'; fi
++    cat >"$BIN/$c" <<W
++#!/bin/bash
++case "\$1" in serve|signer) ;; *) [ $c = qiaod ] || exec $BIN/real/$c "\$@" ;; esac
++touch $TR/trace/$c.\$\$.start
++unshare -m sh -c 'mount -t proc -o hidepid=invisible proc /proc || exit 97; exec "\$@"' sh $pre \\
++  strace --seccomp-bpf -f -qq -e signal=none -e "trace=\$(cat $TR/set.txt)" -e "inject=\$(cat $TR/set.txt):error=EPERM" -o "|$TR/dedup.sh $TR/trace/$c.\$\$" $BIN/real/$c "\$@" &
++sp=\$!
++trap 'kill -TERM \$(pgrep -P \$sp) 2>/dev/null' TERM INT
++while kill -0 \$sp 2>/dev/null; do wait \$sp; done
++W
++    chmod +x "$BIN/$c"
++  done
+   QIAO_BUILT="当前源码编译（$(git rev-parse --short=12 HEAD 2>/dev/null || echo 未知提交)$([ -z "$(git status --porcelain --untracked-files=no -- cmd internal third_party go.mod go.sum 2>/dev/null)" ] || echo '，含未提交的改动')）"
+ fi

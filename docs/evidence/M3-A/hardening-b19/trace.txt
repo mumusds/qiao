@@ -1,0 +1,43 @@
+第十九批加固的实验网核对（netns，源码 b119c1fa9506 的临时工作树加 site 实验的取值修正，常驻服务经包装脚本运行，见 trace-wrapper.patch）
+条件：第十九批从名单里去掉的 31 个系统调用（removed-syscalls.txt：@privileged、@resources 与 systemd 255 的 @system-service 的交集）
+      经 strace --seccomp-bpf 注入 EPERM 并记录（-e trace=<名单> -e inject=<名单>:error=EPERM）；/proc 以 hidepid=invisible 重新挂载；
+      qiaod 用 setpriv 把能力上限收到 CAP_NET_ADMIN、CAP_NET_RAW；网关与签名器进新的用户命名空间（unshare --user --map-root-user，没有任何能力）。
+      这是对 ProtectProc=invisible、PrivateUsers=yes、CapabilityBoundingSet 的近似，不是 systemd 本身施加的结果。
+
+实验结果（trace-regress.tsv）：
+  propagate：退出码 0，159 秒
+  failover：退出码 0，1793 秒
+  web：退出码 0，120 秒
+  grants：退出码 0，276 秒
+  site：退出码 0，58 秒
+  audit：退出码 0，51 秒
+  renew：退出码 0，151 秒
+  propagate：8 项通过，结果：全部通过
+  failover：66 项通过，结果：全部通过
+  web：62 项通过，结果：全部通过
+  grants：77 项通过，结果：全部通过
+  site：56 项通过，结果：全部通过
+  audit：27 项通过，结果：全部通过
+  renew：47 项通过，结果：全部通过
+
+跟踪的进程（开始 / 结束）：74 / 74
+       10 qiao-admin
+       19 qiao-gateway
+       45 qiaod
+
+被拦下（返回 EPERM）的系统调用，按名字去重后各进程合计：
+       74 fchown
+原始行（每个进程留前 500 行）去掉进程号与描述符后：
+       53 fchown(fd, 0, 0) = -1 EPERM (Operation not permitted) (INJECTED)
+        3 ???( <detached ...>
+  “???( <detached ...>” 是 strace 结束跟踪时的提示，不是系统调用（同第十六批）。
+
+fchown 的来源：SQLite 的 robustFchown（modernc.org/sqlite v1.64.0 的 lib/；读过的调用处是打开共享内存文件 -shm 的地方，其余调用处没有逐个读）。
+  只在有效用户为 root 时调用，把新建文件的属主改成与数据库文件相同；返回值不检查。
+  单元里 qiaod、签名器以 root 运行，文件本来就属 root，EPERM 没有后果；网关以 qiao-gateway 账户运行，不调用。
+  每个被跟踪的进程都出现，七个实验照常全部通过。
+
+开机装出站保护：qiao-guard.service 的 ExecStart（nft -f guard.nft，规则同 hardening-b16/trace-guard.txt），新建的网络命名空间里、能力上限只留 CAP_NET_ADMIN：
+  第 1 遍：退出码 0，被去掉的系统调用 0 行；第 2 遍：退出码 0，被去掉的系统调用 0 行；
+
+方法对照（同一命令行、同一名单）：sh -c 'chown 0 <文件>; nice -n 1 true' 记下 fchownat、setpriority 各一行并返回 EPERM；sh -c 'ls /; date' 0 行。
