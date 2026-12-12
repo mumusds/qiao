@@ -1,0 +1,1 @@
+qiaod 被杀之后，nobody 账户对 qiao0 做 TUNSETIFF 并读 4 秒：refused EPERM

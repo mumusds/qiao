@@ -126,7 +126,7 @@ IX 的第 1 条消息在任何 DH 之前发送，其中发起方的静态公钥�
 | G6 | 上游带有 SSH 调试服务、DNS 服务、统计上报、本机信息接口、打洞 | PRIV-01、GW-06 | 生成的配置固定：`sshd.enabled: false`、`lighthouse.serve_dns: false`、不设 `stats.type`、`local_api.info.enabled: false`。发行包审计监听端口与出站 | M1-B |
 | G7 | 启动时无论是否配置都会创建主机 DNS 管理器，用于清理上次异常退出遗留的解析器设置（`main.go:64-80`） | NFR-06 不改 DNS | 原待验的“是否触碰系统解析器”已核实：DNS 管理器在裁剪时删除，见 6.1 | M1-B |
 | G8 | 状态证明、授权时限、本地拒绝水位上游都没有 | POL-01、POL-05、POL-07 | 全部在 qiaod 的策略层实现；到期或撤回时改规则并 `CloseTunnel` | M1-C |
-| G9 | Linux 上拒绝使用已存在的 TUN 设备（1.12.0 的破坏性变更） | CL-02 崩溃后的出站保护 | 出站保护不能依赖持久 TUN，必须是独立于进程寿命的 nftables 规则 | M0-C |
+| G9 | Linux 上拒绝使用已存在的 TUN 设备（1.12.0 的破坏性变更）。后续（M3-A 第十九批）已核实：这条上游行为在 qiaod 里不生效，见 6.5 | CL-02 崩溃后的出站保护 | 出站保护不能依赖持久 TUN，必须是独立于进程寿命的 nftables 规则。已核实：出站保护是独立的 nftables 规则，接口已存在时也在；qiaod 附着后把接口改回不持久，见 6.5 | M0-C；实测 M3-A |
 
 ### 6.1 M1-B 之后的状态
 
@@ -163,6 +163,14 @@ M1-C 没有改动 `third_party/nebula`。
 - 第一个字段是 `firewall`。规则热重载写它，数据包路径（`inside.go`、`outside.go`）不加锁地读它。上游主线快照 `v1.12.1-0.20261207185051-de4321eabc69` 仍是这样，没有可回移的修复。
 - 补丁在 `third_party/nebula/patches/atomic/`。`make upstream-check` 核对每条新增行恰好是对应删除行把 `f.firewall.` 换成 `f.firewall.Load().`，再与受保护文件逐字比较。
 - 登记见 [CHANGES.md](../../third_party/nebula/CHANGES.md) 第 7b 节。
+
+### 6.5 G9 的实测（M3-A 第十九批，2026-12-12）
+
+实验网 `test/integration/m1a/install_lab.sh` 第 5a 步，证据在 [evidence/M3-A/gaps-b19/](../evidence/M3-A/gaps-b19/README.md) 第 2.6 节。
+
+- **qiaod 不拒绝已存在的隧道接口。** 隧道接口由 `internal/hostnet` 的 `OpenTUN` 打开（`IFF_TUN | IFF_NO_PI`，不带 `IFF_TUN_EXCL`），上游 `overlay/tun_linux.go` 里拒绝已存在接口的那段不在 qiaod 的路径上。先用 `ip tuntap add dev qiao0 mode tun` 造一个持久 TUN 再起 qiaod：它附着上去，正常启动。
+- **出站保护不受影响。** 附着运行时、qiaod 被杀之后、接口带着地址留下来时，发往组网地址的包都没有出现在物理链路上；`qiao_guard` 表一直在内核里。
+- **附着之后改回不持久。** 第一遍实测时 qiaod 不改，所以它被杀之后接口、组网地址与路由都留着；接口事先登记给非 root 账户时，该账户随后不需要特权就能附着上去，读到本机发往组网地址的明文包。同一批里已修：`OpenTUN` 附着之后把接口改回不持久、属主与属组改成 root，任何一步失败都不用这个接口。修正之后 qiaod 被杀，接口随进程消失，原先登记的账户附着不上。
 
 ## 7. 我们必须补的测试
 

@@ -15,6 +15,12 @@
 #   5 被撤销的设备不能续证；撤销送达网关后，它的名字可以给新设备用（新编号、新地址）
 #   6 改名：各端显示新名；历史与网站操作记录里查得到旧名；待批准卡片重新展示，旧的 --expect 失效；
 #     不能改成别人在用的名字
+#   6a 续证的两种时序（M3-A 第十九批；只记时刻与中断时长，不对时长设判定，不改等待轮数与重叠窗口）：
+#     B 改用 20 秒同步间隔（A 仍 3 秒）。a1 续 A、a1b 续 B，网关的状态提示正常；a2 续 A，B 到网关的控制通路被拒绝到 A 换上之后 8 秒
+#     （B 手里只有旧指纹）；b0 平常重启 A 作对照；b1 A 领到新证书后、热换之前重启；b2 同 b1 但 B 还没得知新指纹（拖 8 秒）。
+#     c 是对照：A 停着，S 上用 A 两轮续证之前的证书（已出重叠窗口）连 B，数成功的连接。
+#     证书不符的对端在闸门上被扣住（internal/tunnel 的 Path，M3-A 第十九批）：b2、c 里第一次核对之后（留两个路径检查周期）不得再有成功的连接；
+#     a2 里 B 登记的仍是 A 的旧指纹，旧证书建的会话还在时连接照常成功，照实记录
 #   7 秘密
 #
 # 用法：test/integration/m2a/renew_lab.sh [证据输出目录]
@@ -195,6 +201,195 @@ page adm /audit >"$W/page.html"
 grep -q "node-a → $NEWNAME" "$W/page.html" && ok "网站操作记录：设备改名 node-a → $NEWNAME" || bad "操作记录里没有旧名"
 page adm /devices >"$W/page.html"
 grep -q "$NEWNAME" "$W/page.html" && ok "网站设备页显示新名" || bad "设备页没有新名"
+
+say "== 6a 续证的两种时序：两端同步间隔明显不同；领到新证书后、热换之前重启"
+# 只记观察到的时刻与中断时长，不对时长设判定；判定放在“最后换上了、对端认了、业务自己恢复了”上。
+# 产品的等待轮数（2 轮）、重叠窗口（本脚本 40 秒）与证书寿命都不动。
+SLOW=20
+swaps() { grep -c "隧道证书已换成续证后的新证书" "$W/$1.qiaod.log" || true; }   # 节点 → 日志里“已热换”的次数
+gots() { grep -c "已领到续证后的新证书" "$W/$1.qiaod.log" || true; }            # 节点 → 日志里“已领到、等着换”的次数
+logms() { python3 -c 'import sys, datetime
+t = 0
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("time=") and sys.argv[2] in l:
+        t = int(datetime.datetime.fromisoformat(l[5:l.index(" ")].replace("Z", "+00:00")).timestamp() * 1000)
+print(t)' "$1" "$2"; }                                                          # 日志文件 关键字 → 最后一条匹配的时刻（毫秒；没有则 0）
+cgap() { python3 "$LIB/connwatch.py" gap "$1" "$2" "$3"; }                       # 记录 起 止 → “最长中断毫秒 失败次数 重连次数”
+learned() { awk -v fp="$1" -v t="$2" '$1 >= t && $2 == fp { print $1; exit }' "$W/fp-b.log"; }   # 指纹 起 → B 第一次看到 A 是这个证书指纹的时刻
+okfail() { awk -v a="$1" -v b="$2" '$1 >= a && $1 <= b { n[$2]++ } END { print n["ok"] + 0, n["fail"] + 0 }' "$W/cw-new.log"; }   # 起 止 → 这段时间新建连接“成功次数 失败次数”
+first_ok() { awk -v t="$1" '$1 > t && $2 == "ok" { print $1; exit }' "$W/cw-new.log"; }           # 时刻 → 之后第一次新建连接成功的时刻
+wait_ok() { for _ in $(seq $(( $2 * 10 ))); do [ -n "$(first_ok "$1")" ] && return 0; sleep 0.1; done; return 1; }   # 时刻 最长秒
+renew_dev() { "${ADM[@]}" renew "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --device "${DEV[$1]}" --cert-lifetime 30m --yes >>"$OUT/renew-timing-renew.txt" 2>&1; }
+late() { if [ "$1" -lt 0 ]; then echo "早 $(( -$1 )) 毫秒"; else echo "晚 $1 毫秒"; fi; }
+block_b() { in_ns "$B" nft -f - <<NFT
+table inet lab_block {
+  chain out { type filter hook output priority -10; ip daddr $GIP tcp dport 8443 reject with tcp reset; }
+  chain in { type filter hook input priority -10; ip saddr $GIP tcp sport 8443 drop; }
+}
+NFT
+}
+unblock_b() { in_ns "$B" nft delete table inet lab_block 2>/dev/null || true; }
+events_b() { read -r EVN EVOPEN EVDETAIL <<<"$(idev)"; }   # B 上身份不符事件：条数、未恢复条数、最近一条的说明
+: >"$OUT/renew-timing-renew.txt"
+
+stop_qiaod b; SYNC_INTERVAL="${SLOW}s"; start_qiaod b; SYNC_INTERVAL=3s
+wait_proof b || bad "B 换成 ${SLOW} 秒同步间隔后没有拿到状态证明"
+ip netns exec "$B" python3 "$LIB/flow.py" serve "${VIP[b]}" 9200 "$W/flow-9200.log" & PIDS+=($!)
+IDT="$(grant a b 9200)" || bad "A→B tcp/9200 授权失败"
+: >"$W/cw-new.log"; : >"$W/cw-stream.log"; : >"$W/fp-b.log"
+ip netns exec "$A" python3 "$LIB/connwatch.py" new "${VIP[b]}" 9200 0.1 0.4 "$W/cw-new.log" & CWN=$!; PIDS+=($CWN)
+ip netns exec "$A" python3 "$LIB/connwatch.py" stream "${VIP[b]}" 9200 0.05 60 "$W/cw-stream.log" & CWS=$!; PIDS+=($CWS)
+( while :; do echo "$(ms) $(peer b "${VIP[a]}" cert_fingerprint 2>/dev/null || true)"; sleep 0.2; done >>"$W/fp-b.log" ) & FPW=$!; PIDS+=($FPW)
+sleep 5; T1=$(ms)
+read -r GN FN _ <<<"$(cgap "$W/cw-new.log" $(( T1 - 4000 )) "$T1")"; read -r GS FS RS <<<"$(cgap "$W/cw-stream.log" $(( T1 - 4000 )) "$T1")"
+[ "$FN" = 0 ] && [ "$FS" = 0 ] && ok "准备：B 改用 ${SLOW} 秒的同步间隔（A 仍是 3 秒）。A→B tcp/9200：每 0.1 秒新建一条连接（超时 0.4 秒），另有一条长连接每 50 毫秒往返一次；平时 4 秒内没有失败，相邻两次成功最长相隔 ${GN} / ${GS} 毫秒" || bad "准备阶段就有失败：新建 ${FN} 次，长连接 ${FS} 次"
+events_b; EV0="$EVN"
+
+say "  -- (a1) 同步间隔 3 秒 / ${SLOW} 秒，网关的状态提示正常：续 A（间隔短的一端）"
+CUR="$(self a cert_fingerprint)"; S0="$(swaps a)"; T0=$(ms)
+renew_dev a || bad "续证 A 失败：$(tail -2 "$OUT/renew-timing-renew.txt")"
+for _ in $(seq 600); do [ "$(swaps a)" -gt "$S0" ] && break; sleep 0.1; done
+NEW="$(self a cert_fingerprint)"; TGOT="$(logms "$W/a.qiaod.log" "已领到续证后的新证书")"; TSW="$(logms "$W/a.qiaod.log" "隧道证书已换成续证后的新证书")"
+[ "$(swaps a)" -gt "$S0" ] && [ "$NEW" != "$CUR" ] && wait_eq "peer b ${VIP[a]} cert_fingerprint" "$NEW" 60 && ok "A 领到新证书并热换，B 认新指纹：发出续证后 $(( TGOT - T0 )) 毫秒领到，再过 $(( TSW - TGOT )) 毫秒换上" || bad "A 没有换上新证书，或 B 没有看到新指纹"
+sleep 4; T1=$(ms); TB="$(learned "$NEW" "$T0")"
+read -r GN FN _ <<<"$(cgap "$W/cw-new.log" "$T0" "$T1")"; read -r GS FS RS <<<"$(cgap "$W/cw-stream.log" "$T0" "$T1")"
+note "B（${SLOW} 秒间隔）看到新指纹的时刻比 A 换上$(late $(( ${TB:-$T1} - TSW )))（每 0.2 秒看一次，另加每次查询的耗时）：有状态提示时 B 不等自己的同步周期"
+note "中断：新建连接最长 ${GN} 毫秒（失败 ${FN} 次）；长连接最长停顿 ${GS} 毫秒（失败 ${FS} 次、重连 ${RS} 次）"
+events_b; [ "$EVN" = "$EV0" ] && ok "B 没有因此记身份不符事件" || note "B 记了身份不符事件：共 ${EVN} 条（之前 ${EV0} 条），未恢复 ${EVOPEN} 条：${EVDETAIL}"
+A1="提示正常、续 A：新建连接最长中断 ${GN} 毫秒，长连接最长停顿 ${GS} 毫秒"
+
+say "  -- (a1b) 同上：续 B（间隔长的一端）"
+CUR="$(self b cert_fingerprint)"; S0="$(swaps b)"; T0=$(ms)
+renew_dev b || bad "续证 B 失败：$(tail -2 "$OUT/renew-timing-renew.txt")"
+for _ in $(seq 1500); do [ "$(swaps b)" -gt "$S0" ] && break; sleep 0.1; done
+NEW="$(self b cert_fingerprint)"; TGOT="$(logms "$W/b.qiaod.log" "已领到续证后的新证书")"; TSW="$(logms "$W/b.qiaod.log" "隧道证书已换成续证后的新证书")"
+[ "$(swaps b)" -gt "$S0" ] && [ "$NEW" != "$CUR" ] && wait_eq "peer a ${VIP[b]} cert_fingerprint" "$NEW" 60 && ok "B 领到新证书并热换，A 认新指纹：发出续证后 $(( TGOT - T0 )) 毫秒领到，再过 $(( TSW - TGOT )) 毫秒换上（等的是 B 自己的 2 轮同步）" || bad "B 没有换上新证书，或 A 没有看到新指纹"
+sleep 4; T1=$(ms)
+read -r GN FN _ <<<"$(cgap "$W/cw-new.log" "$T0" "$T1")"; read -r GS FS RS <<<"$(cgap "$W/cw-stream.log" "$T0" "$T1")"
+note "中断：新建连接最长 ${GN} 毫秒（失败 ${FN} 次）；长连接最长停顿 ${GS} 毫秒（失败 ${FS} 次、重连 ${RS} 次）"
+A1B="提示正常、续 B：新建连接最长中断 ${GN} 毫秒，长连接最长停顿 ${GS} 毫秒"
+
+HOLD=8
+say "  -- (a2) B 收不到提示也同步不上（B 到网关控制端口的连接被本机拒绝），A 换上新证书之后再拖 ${HOLD} 秒才放开：这段时间 B 手里只有 A 的旧指纹"
+events_b; EV0="$EVN"
+block_b; sleep 1
+CUR="$(self a cert_fingerprint)"; S0="$(swaps a)"; T0=$(ms)
+renew_dev a || bad "续证 A 失败：$(tail -2 "$OUT/renew-timing-renew.txt")"
+for _ in $(seq 600); do [ "$(swaps a)" -gt "$S0" ] && break; sleep 0.05; done
+NEW="$(self a cert_fingerprint)"; TGOT="$(logms "$W/a.qiaod.log" "已领到续证后的新证书")"; TSW="$(logms "$W/a.qiaod.log" "隧道证书已换成续证后的新证书")"
+[ "$(swaps a)" -gt "$S0" ] && [ "$NEW" != "$CUR" ] && ok "A 照常领到新证书并热换（发出续证后 $(( TGOT - T0 )) 毫秒领到，再过 $(( TSW - TGOT )) 毫秒换上）：A 只数自己的同步轮数，不知道 B 有没有跟上" || bad "A 没有换上新证书"
+sleep "$HOLD"
+[ "$(peer b "${VIP[a]}" cert_fingerprint)" != "$NEW" ] && ok "A 换上后的 ${HOLD} 秒里 B 手里一直是 A 的旧指纹" || note "B 已经看到新指纹（没有造出“对端落后”的情形）"
+unblock_b; TUNB=$(ms)
+read -r OKH FAILH <<<"$(okfail $(( TSW + 500 )) "$TUNB")"
+events_b
+note "A 换证后 0.5 秒起到放开为止（$(( (TUNB - TSW - 500) / 1000 )) 秒，B 不认 A 现在出示的证书）：新建连接成功 ${OKH} 次、失败 ${FAILH} 次；B 的身份不符事件 ${EVN} 条（之前 ${EV0} 条），未恢复 ${EVOPEN} 条"
+[ "$EVN" -gt "$EV0" ] && [ "$OKH" -gt 0 ] && note "这段时间 B 登记的仍是 A 的旧指纹：B 对出示新证书的会话记了“${EVDETAIL}”并扣住，核对到出示旧证书（B 认的那张）的会话时放开，所以连接多数成功（推断：换证后两端可能各留一条会话，见 internal/tunnel 的测试；没有逐包核对是哪条会话交付的）"
+wait_eq "peer b ${VIP[a]} cert_fingerprint" "$NEW" 90 || bad "放开后 B 一直没有同步到 A 的新指纹"
+TB="$(learned "$NEW" "$T0")"; TB="${TB:-$(ms)}"
+wait_ok "$TB" 60 || bad "B 同步到新指纹后 A→B 没有恢复"
+sleep 4; T1=$(ms); TOK="$(first_ok "$TSW")"
+read -r GN FN _ <<<"$(cgap "$W/cw-new.log" "$T0" "$T1")"; read -r GS FS RS <<<"$(cgap "$W/cw-stream.log" "$T0" "$T1")"
+note "B 在 A 换证后 $(( TB - TSW )) 毫秒才看到新指纹（放开之后等了 $(( TB - TUNB )) 毫秒：同步失败后的重试，没有等满 ${SLOW} 秒的周期）"
+note "中断：新建连接最长 ${GN} 毫秒（失败 ${FN} 次）；长连接最长停顿 ${GS} 毫秒（失败 ${FS} 次、重连 ${RS} 次）"
+read -r _ FTAIL _ <<<"$(cgap "$W/cw-new.log" $(( T1 - 3000 )) "$T1")"
+[ "$FTAIL" = 0 ] && ok "B 同步之后业务自己恢复：最近 3 秒新建连接没有失败，不用任何人工操作" || bad "B 同步之后 A→B 仍有失败（最近 3 秒 ${FTAIL} 次）"
+A2="对端落后 $(( (TB - TSW) / 1000 )) 秒、续 A：新建连接最长中断 ${GN} 毫秒（落后期间成功 ${OKH} 次、失败 ${FAILH} 次），长连接最长停顿 ${GS} 毫秒、重连 ${RS} 次"
+kill_tree "$CWS"   # 下面要重启 A，长连接必断，不再看它
+
+say "  -- (b0) 对照：不在换证窗口里，重启一次 A 的 qiaod"
+sleep 3; T0=$(ms); stop_qiaod a; start_qiaod a
+wait_ok "$(ms)" 60 || bad "A 重启后 A→B 没有恢复"
+sleep 4; T1=$(ms)
+read -r GB0 FN _ <<<"$(cgap "$W/cw-new.log" "$T0" "$T1")"
+note "平常的一次重启：新建连接最长中断 ${GB0} 毫秒（失败 ${FN} 次）"
+
+say "  -- (b1) A 领到新证书后、热换之前重启（状态提示正常）"
+rm -rf "$W/a-prev"; cp -a "$W/a" "$W/a-prev"; PREVFP="$(self a cert_fingerprint)"   # (c) 用：A 此刻的证书，两轮续证之后它已不在任何重叠窗口里
+CUR="$(self a cert_fingerprint)"; S0="$(swaps a)"; G0="$(gots a)"; T0=$(ms)
+renew_dev a || bad "续证 A 失败：$(tail -2 "$OUT/renew-timing-renew.txt")"
+for _ in $(seq 1200); do [ "$(gots a)" -gt "$G0" ] && break; sleep 0.05; done
+TR=$(ms); stop_qiaod a
+TGOT="$(logms "$W/a.qiaod.log" "已领到续证后的新证书")"
+[ "$(gots a)" -gt "$G0" ] && [ "$(swaps a)" = "$S0" ] && ok "A 领到新证书（发出续证后 $(( TGOT - T0 )) 毫秒）、还没热换时被停掉（领到后 $(( TR - TGOT )) 毫秒；日志里没有“已换成”）" || bad "没有卡在窗口里：领到 $(gots a)/${G0}，热换 $(swaps a)/${S0}"
+start_qiaod a
+for _ in $(seq 100); do NEW="$(self a cert_fingerprint 2>/dev/null || true)"; [ -n "$NEW" ] && break; sleep 0.1; done
+[ -n "$NEW" ] && [ "$NEW" != "$CUR" ] && [ "$(swaps a)" = "$S0" ] && ok "重启后直接用新证书（磁盘上已是新的一对），不再等 2 轮，日志里也没有热换那一行" || bad "重启后的证书指纹：${NEW:-读不到}（之前 $CUR）"
+wait_ok "$(ms)" 60 || bad "A 重启后 A→B 没有恢复"
+sleep 4; T1=$(ms); TB="$(learned "$NEW" "$T0")"
+read -r GN FN _ <<<"$(cgap "$W/cw-new.log" "$TR" "$T1")"
+[ -n "$TB" ] && note "B 看到新指纹的时刻比 A 被停掉$(late $(( TB - TR )))" || bad "B 没有看到 A 的新指纹"
+note "中断：新建连接最长 ${GN} 毫秒（失败 ${FN} 次）；对照（b0，平常的重启）${GB0} 毫秒"
+B1="窗口内重启、提示正常：新建连接最长中断 ${GN} 毫秒（平常的重启 ${GB0} 毫秒）"
+
+say "  -- (b2) 同上，但 B 还没得知新指纹（B 的控制通路被拒绝，A 重启完才放开）"
+events_b; EV0="$EVN"
+block_b; sleep 1
+CUR="$(self a cert_fingerprint)"; S0="$(swaps a)"; G0="$(gots a)"; T0=$(ms)
+renew_dev a || bad "续证 A 失败：$(tail -2 "$OUT/renew-timing-renew.txt")"
+for _ in $(seq 1200); do [ "$(gots a)" -gt "$G0" ] && break; sleep 0.05; done
+TR=$(ms); stop_qiaod a
+[ "$(gots a)" -gt "$G0" ] && [ "$(swaps a)" = "$S0" ] && ok "A 领到新证书、还没热换时被停掉" || bad "没有卡在窗口里：领到 $(gots a)/${G0}，热换 $(swaps a)/${S0}"
+start_qiaod a; TUP=$(ms)
+for _ in $(seq 100); do NEW="$(self a cert_fingerprint 2>/dev/null || true)"; [ -n "$NEW" ] && break; sleep 0.1; done
+[ -n "$NEW" ] && [ "$NEW" != "$CUR" ] && [ "$(peer b "${VIP[a]}" cert_fingerprint)" != "$NEW" ] && ok "A 重启后出示新证书，B 手里还是旧指纹" || note "没有造出“对端落后”的情形：A ${NEW:-读不到}，B 看到 $(peer b "${VIP[a]}" cert_fingerprint)"
+sleep "$HOLD"   # 让“B 不认新证书”的情形持续 ${HOLD} 秒
+unblock_b; TUNB=$(ms)
+read -r OKH FAILH <<<"$(okfail $(( TUP + 1000 )) "$TUNB")"
+events_b
+note "A 重启完 1 秒起到放开为止（$(( (TUNB - TUP - 1000) / 1000 )) 秒，B 不认 A 现在出示的证书）：新建连接成功 ${OKH} 次、失败 ${FAILH} 次；B 的身份不符事件 ${EVN} 条（之前 ${EV0} 条），未恢复 ${EVOPEN} 条"
+read -r OKL _ <<<"$(okfail $(( TUP + 2000 )) "$TUNB")"
+[ "$EVOPEN" -gt 0 ] && [ "$OKL" = 0 ] && ok "B 不认 A 出示的证书期间，头两个路径检查周期之后 A→B 的新连接一次也没有成功（扣住；头 2 秒内成功 $(( OKH - OKL )) 次）" || bad "B 记了身份不符却仍交付：重启完 2 秒之后成功 ${OKL} 次，未恢复事件 ${EVOPEN} 条"
+wait_eq "peer b ${VIP[a]} cert_fingerprint" "$NEW" 90 || bad "放开后 B 一直没有同步到 A 的新指纹"
+TB="$(learned "$NEW" "$T0")"; TB="${TB:-$(ms)}"
+wait_ok "$TB" 60 || bad "B 同步到新指纹后 A→B 没有恢复"
+sleep 4; T1=$(ms)
+read -r GN FN _ <<<"$(cgap "$W/cw-new.log" "$TR" "$T1")"
+note "B 在 A 重启完 $(( TB - TUP )) 毫秒后才看到新指纹（放开之后等了 $(( TB - TUNB )) 毫秒）"
+note "中断：新建连接最长 ${GN} 毫秒（失败 ${FN} 次）；对照（b0）${GB0} 毫秒"
+read -r _ FTAIL _ <<<"$(cgap "$W/cw-new.log" $(( T1 - 3000 )) "$T1")"
+[ "$FTAIL" = 0 ] && ok "B 同步之后业务自己恢复：最近 3 秒新建连接没有失败" || bad "B 同步之后 A→B 仍有失败（最近 3 秒 ${FTAIL} 次）"
+B2="窗口内重启、对端落后 $(( (TB - TUP) / 1000 )) 秒：新建连接最长中断 ${GN} 毫秒（平常的重启 ${GB0} 毫秒；落后期间成功 ${OKH} 次、失败 ${FAILH} 次）"
+
+kill_tree "$CWN"
+
+say "  -- (c) 已出重叠窗口的旧证书：A 停着，另一台机器（S）拿 A 两轮续证之前的证书与同一把隧道密钥连 B"
+for _ in $(seq 200); do events_b; [ "$EVOPEN" = 0 ] && break; sleep 0.2; done   # 先等 a2、b2 留下的事件标记为已恢复（--alert-after 10s），这样下面新出现的才算数
+[ "$EVOPEN" = 0 ] && ok "A 以登记的证书连着超过 10 秒后，B 上此前的身份不符事件都已标记为已恢复" || bad "此前的身份不符事件一直没有恢复：未恢复 ${EVOPEN} 条"
+EV0="$EVN"
+stop_qiaod a
+ip netns exec "$S" "$BIN/rogue" --dir "$W/a-prev" --unlock-file "${UNLOCKOF[a]:-$W/unlock}" --listen "$(lab_ip s):4302" --tun rogue2 \
+  --peer "${VIP[b]}=$BIP:4242" >"$W/rogue2.log" 2>&1 & ROGUE2=$!; PIDS+=($ROGUE2)
+for _ in $(seq 50); do in_ns "$S" ip link show rogue2 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
+[ "$(peer b "${VIP[a]}" cert_fingerprint)" != "$PREVFP" ] && ok "B 登记的 A 的证书指纹不是这张旧的（${PREVFP:0:16}…）；B 的重叠窗口里留的是上一张，也不是它" || bad "B 登记的还是这张旧证书，情形没有造出来"
+: >"$W/cw-rogue.log"; TC0=$(ms)
+ip netns exec "$S" python3 "$LIB/connwatch.py" new "${VIP[b]}" 9200 0.1 0.4 "$W/cw-rogue.log" & CWR=$!; PIDS+=($CWR)
+sleep 10
+kill_tree "$CWR"
+read -r OKR FAILR <<<"$(awk '{ n[$2]++ } END { print n["ok"] + 0, n["fail"] + 0 }' "$W/cw-rogue.log")"
+events_b
+note "S 上的节点出示旧证书，10 秒里每 0.1 秒向 B 的 tcp/9200 新建一条连接：成功 ${OKR} 次、失败 ${FAILR} 次；B 的身份不符事件 ${EVN} 条（之前 ${EV0} 条），未恢复 ${EVOPEN} 条"
+OKLATE="$(awk -v t="$(( TC0 + 2000 ))" '$1 > t && $2 == "ok" { n++ } END { print n + 0 }' "$W/cw-rogue.log")"
+if [ "$EVOPEN" -gt 0 ] && [ "$OKLATE" = 0 ]; then
+  ok "重叠窗口（${OVERLAP} 秒）之外的旧证书：B 记下身份不符并扣住，头两个路径检查周期之后连接一次也没有成功（头 2 秒内成功 ${OKR} 次：第一次核对之前的窗口，ADR 0011 局限）"
+else
+  bad "旧证书仍被交付或情形没有造出来：2 秒之后成功 ${OKLATE} 次（共 ${OKR} 次），B 的未恢复事件 ${EVOPEN} 条；$(tail -2 "$W/rogue2.log" | tr '\n' ' ' | trunc 200)"
+fi
+cp "$W/cw-rogue.log" "$OUT/renew-timing-oldcert.txt"
+kill "$ROGUE2" 2>/dev/null || true; wait "$ROGUE2" 2>/dev/null || true
+start_qiaod a
+wait_send a "${VIP[b]}" 9000 60 >/dev/null && ok "停掉那个节点、A 起来后，A→B 恢复" || bad "A 起来后 A→B 没有恢复"
+
+kill_tree "$FPW"
+cp "$W/cw-new.log" "$OUT/renew-timing-new.txt"; cp "$W/cw-stream.log" "$OUT/renew-timing-stream.txt"; cp "$W/fp-b.log" "$OUT/renew-timing-fp-b.txt"
+{ grep "证书" "$W/a.qiaod.log" || true; } >"$OUT/renew-timing-qiaod-a.log"; { grep "证书" "$W/b.qiaod.log" || true; } >"$OUT/renew-timing-qiaod-b.log"
+ctl b events >"$OUT/renew-timing-events-b.txt" 2>&1 || true
+{ echo "续证时序（renew_lab.sh 第 6a 步；A 同步间隔 3 秒，B ${SLOW} 秒；等待轮数 2、重叠窗口 ${OVERLAP} 秒，均未改动）"
+  echo "a1  $A1"; echo "a1b $A1B"; echo "a2  $A2"; echo "b0  平常的重启：新建连接最长中断 ${GB0} 毫秒"; echo "b1  $B1"; echo "b2  $B2"
+  echo "c   已出重叠窗口的旧证书（A 停着，S 上出示）：10 秒里新建连接成功 ${OKR} 次、失败 ${FAILR} 次；B 的身份不符事件未恢复 ${EVOPEN} 条"; } >"$OUT/renew-timing-summary.txt"
+note "小结（renew-timing-summary.txt）：a1 ${A1}；a1b ${A1B}；a2 ${A2}；b1 ${B1}；b2 ${B2}"
+[ "$(self a cert_fingerprint)" = "$(peer b "${VIP[a]}" cert_fingerprint)" ] && [ "$(self b cert_fingerprint)" = "$(peer a "${VIP[b]}" cert_fingerprint)" ] && send a "${VIP[b]}" 9000 x >/dev/null && [ "$(self a device_id)" = "${DEV[a]}" ] \
+  && ok "各轮之后：两端互认对方现在的证书指纹，A→B tcp/9000 连通，设备编号不变" || bad "各轮之后两端看到的证书指纹不一致，或业务不通"
 
 say "== 7 秘密"
 UNLOCK="$(cat "$W/unlock")"

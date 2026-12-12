@@ -1,0 +1,6 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+restore	test/integration/m2a/restore_lab.sh	0	2026-12-12T11:09:29Z	2026-12-12T11:11:20Z	111	当前源码编译（5279e4198505，含未提交的改动）
+rotate	test/integration/m2a/rotate_lab.sh	0	2026-12-12T10:07:06Z	2026-12-12T10:09:00Z	114	当前源码编译（5279e4198505）
+renew	test/integration/m2a/renew_lab.sh	0	2026-12-12T11:02:47Z	2026-12-12T11:06:43Z	236	当前源码编译（5279e4198505，含未提交的改动）
+links	test/integration/m1e/links_lab.sh	0	2026-12-12T10:16:34Z	2026-12-12T10:17:31Z	57	当前源码编译（5279e4198505）
+install	test/integration/m1a/install_lab.sh	0	2026-12-12T11:02:01Z	2026-12-12T11:02:47Z	46	当前源码编译（5279e4198505，含未提交的改动）

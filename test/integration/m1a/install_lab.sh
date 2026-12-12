@@ -8,6 +8,9 @@
 #   - 端点服务起来以后只多一条组网网段路由，IPv4/IPv6 默认路由与 DNS 配置逐字节不变；
 #   - ICMP 与 TCP 两种流量访问同一组网地址，都进隧道接口，都不出现在物理链路上；
 #   - 服务停止后出站保护仍在，doctor 以非零码报告；
+#   - 隧道接口已存在（没有进程持有的持久 TUN，上游差距 G9；M3-A 第十九批）时 qiaod 的实际行为照实记下
+#     （附着还是拒绝、被杀后接口是否留下、doctor 怎么报、登记了非 root 属主时谁能附着）；
+#     判定只放在出站保护上：全程没有包上物理链路；删掉该接口后回到平常的行为；
 #   - 网段与本机已有网络重叠时安装器拒绝并指出接口与前缀，不落任何文件；
 #   - 自定义网段可用；不合规的网段在建网时被拒；
 #   - 交互向导（伪终端驱动）：网段不合规时指出问题再问；还没有信任根时只预检网段并给出管理端命令；
@@ -53,6 +56,8 @@ cleanup() {
     in_ns "$ns" ip route del default 2>/dev/null || true
   done
   in_ns "$C" ip link del m1adummy 2>/dev/null || true
+  in_ns "$A" ip tuntap del dev qiao0 mode tun 2>/dev/null || true   # 第 5a 步造的持久 TUN：中途失败时不留给后面的实验
+  [ -z "${G9NODE:-}" ] || rm -f "$G9NODE"
   in_ns "$G" nft delete table ip m1a_count 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -172,6 +177,100 @@ import json,sys
 c={x["id"]:x["status"] for x in json.load(open(sys.argv[1]))["checks"]}
 sys.exit(0 if c["tun"]=="fail" and c["guard"]=="pass" and c["enrollment"]=="pass" else 1)
 PY
+
+say "== 5a 隧道接口已存在时启动（上游差距 G9：持久 TUN）"
+# 第 5 步之后 A 的 qiaod 已停、隧道接口随进程消失、出站保护仍在。这里先造一个同名的持久 TUN（没有进程持有），再起 qiaod，
+# 记下实际行为；判定只放在出站保护上（发往组网地址的包不得出现在物理链路上，G 上的计数）。
+note() { say "  记录  $*"; }
+trunc() { python3 -c 'import sys; print(sys.stdin.read().rstrip("\n")[:int(sys.argv[1])])' "$1"; }
+guard_on() { in_ns "$A" nft list table inet qiao_guard >/dev/null 2>&1; }
+tun_state() { in_ns "$A" ip -d link show qiao0 2>/dev/null | tr '\n' ' ' | sed -n 's/.*<\([^>]*\)>.* mtu \([0-9]*\) .*persist \([a-z]*\).*/标志 \1，MTU \2，persist \3/p'; }
+run_a() { # 日志文件：起 A 的 qiaod，等到它退出或隧道接口启用并带上组网地址（最多 10 秒）。结果写进 $W/g9.state：“exit 退出码”、“up”或“hang”
+  ip netns exec "$A" "$BIN/qiaod" --dir "$W/a" --unlock-file "$W/a.unlock" --listen "$(lab_ip a):4242" 2>"$1" >/dev/null &
+  G9PID=$!; PIDS+=($G9PID)
+  for _ in $(seq 100); do
+    kill -0 "$G9PID" 2>/dev/null || { set +e; wait "$G9PID"; local r=$?; set -e; echo "exit $r" >"$W/g9.state"; return 0; }
+    in_ns "$A" ip -4 addr show dev qiao0 2>/dev/null | grep -q "10.77.0.2/" && in_ns "$A" ip link show qiao0 | grep -q "LOWER_UP" && grep -q "端点已就绪" "$1" && { echo up >"$W/g9.state"; return 0; }
+    sleep 0.1
+  done
+  echo hang >"$W/g9.state"
+}
+kill_a() { kill -9 "$G9PID" 2>/dev/null || true; wait "$G9PID" 2>/dev/null || true; sleep 0.3; }
+probe_a() { in_ns "$A" ping -c 2 -W 1 10.77.0.3 >/dev/null 2>&1 || true; in_ns "$A" timeout 2 bash -c 'exec 3<>/dev/tcp/10.77.0.3/22' 2>/dev/null || true; }   # 第 5 步同样的两种流量
+# 以 nobody 账户试着附着到接口。发行版里 /dev/net/tun 通常是 0666，这个容器里是 0600；另建一个同设备号（10,200）的 0666 节点代替，不改系统的那个。
+G9NODE="$(mktemp -u "${TMPDIR:-/tmp}/qiao-g9-tun.XXXXXX")"; mknod -m 666 "$G9NODE" c 10 200
+as_nobody() { in_ns "$A" setpriv --reuid 65534 --regid 65534 --clear-groups python3 - "$@" "$G9NODE" <test/integration/lib/tunattach.py; }
+: >"$OUT/g9-qiaod.log"
+
+in_ns "$A" ip tuntap add dev qiao0 mode tun
+in_ns "$A" ip -d link show qiao0 >"$OUT/g9-tun-before.txt" 2>&1
+grep -q "tun type tun" "$OUT/g9-tun-before.txt" && grep -q "persist on" "$OUT/g9-tun-before.txt" && ok "造出同名的持久 TUN：qiao0 已存在、没有进程持有（ip tuntap add dev qiao0 mode tun；$(tun_state)）" || bad "持久 TUN 没有造出来：$(cat "$OUT/g9-tun-before.txt")"
+guard_on && ok "此时出站保护在内核里（第 5 步留下的，与隧道接口是否存在无关）" || bad "起 qiaod 之前出站保护已经不在"
+run_a "$W/a.g9.log"; G9="$(cat "$W/g9.state")"; cat "$W/a.g9.log" >>"$OUT/g9-qiaod.log"
+case "$G9" in
+  up) note "实际行为：qiaod 不拒绝，附着到已存在的接口并正常启动（日志“端点已就绪”；$(tun_state)，地址 $(in_ns "$A" ip -o -4 addr show dev qiao0 | awk '{print $4}')）。上游 1.12.0 的“拒绝已存在的 TUN”在这里不适用：隧道接口由 internal/hostnet 的 OpenTUN 打开，不带 IFF_TUN_EXCL";;
+  exit\ *) note "实际行为：qiaod 拒绝启动，退出码 ${G9#exit }，报错：$(tail -1 "$W/a.g9.log" | trunc 300)";;
+  *) bad "qiaod 既没有退出也没有把隧道接口启用（10 秒）：$(tail -2 "$W/a.g9.log" | tr '\n' ' ' | trunc 300)";;
+esac
+guard_on && ok "出站保护仍在内核里" || bad "出站保护不见了"
+if [ "$G9" = up ]; then
+  t0="$(tx)"; probe_a; t1="$(tx)"; n="$(leaked)"
+  [ "$t1" -gt "$t0" ] && [ "$n" = 0 ] && ok "附着在持久 TUN 上运行时：流量进隧道接口（发包计数 $t0 → $t1），物理链路上没有发往组网地址的包（G 计数 $n）" || bad "附着运行时：发包计数 $t0 → $t1，G 计数 $n"
+  in_ns "$A" ip -d link show qiao0 | grep -q "persist off" && ok "qiaod 附着后把接口改回不持久（$(tun_state)）" || bad "qiaod 没有把接口改回不持久：$(tun_state)"
+  kill_a
+  in_ns "$A" ip -d link show qiao0 >"$OUT/g9-tun-after-kill.txt" 2>&1 || true
+  in_ns "$A" ip -o -4 addr show dev qiao0 >>"$OUT/g9-tun-after-kill.txt" 2>&1 || true
+  in_ns "$A" ip route get 10.77.0.3 >>"$OUT/g9-tun-after-kill.txt" 2>&1 || true
+  if in_ns "$A" ip link show qiao0 >/dev/null 2>&1; then
+    bad "qiaod 被杀之后接口没有随进程消失：$(tun_state)；地址 $(in_ns "$A" ip -o -4 addr show dev qiao0 | awk '{print $4}' | tr '\n' ' ')；到 10.77.0.3 的路由：$(in_ns "$A" ip route get 10.77.0.3 2>&1 | sed -n 1p | trunc 90)（g9-tun-after-kill.txt）"
+  else
+    ok "qiaod 被杀之后接口随进程消失，与它自己新建的接口一样（第 5 步）"
+  fi
+  probe_a; n="$(leaked)"
+  guard_on && [ "$n" = 0 ] && ok "qiaod 被杀之后：出站保护仍在，ICMP 与 TCP 都没有出现在物理链路上（G 计数 $n）" || bad "qiaod 被杀后有 $n 个包从物理链路泄漏，或出站保护不在"
+  r="$(rc in_ns "$A" "$BIN/qiaoctl" doctor --dir "$W/a" --json)"; cp "$W/last.out" "$OUT/doctor-a-stale-tun.json"
+  DOC="$(python3 -c 'import json,sys
+c={x["id"]:x for x in json.load(open(sys.argv[1]))["checks"]}
+print(c["tun"]["status"], c["guard"]["status"], next((str(v) for k,v in c["tun"].items() if k not in ("id","status","title")), ""))' "$OUT/doctor-a-stale-tun.json" 2>/dev/null || echo "读不出 读不出")"
+  note "此时 qiaoctl doctor 退出码 $r：tun=$(echo "$DOC" | cut -d' ' -f1)，guard=$(echo "$DOC" | cut -d' ' -f2)；tun 一项写的是：$(echo "$DOC" | cut -d' ' -f3- | trunc 160)（doctor-a-stale-tun.json）"
+  [ "$(echo "$DOC" | cut -d' ' -f2)" = pass ] && ok "doctor 的 guard 一项为通过" || bad "doctor 的 guard 一项：$DOC"
+  run_a "$W/a.g9b.log"; G9B="$(cat "$W/g9.state")"; cat "$W/a.g9b.log" >>"$OUT/g9-qiaod.log"
+  [ "$G9B" = up ] && note "再起 qiaod：正常启动（接口已随上一个进程消失，由它新建）" || bad "再起 qiaod：$G9B；$(tail -1 "$W/a.g9b.log" | trunc 200)"
+  kill_a
+  in_ns "$A" ip tuntap del dev qiao0 mode tun 2>/dev/null || true
+
+  # 属主：持久 TUN 可以登记一个非 root 的属主账户（ip tuntap add … user），该账户不需要特权就能附着。
+  in_ns "$A" ip tuntap add dev qiao0 mode tun user nobody
+  run_a "$W/a.g9c.log"; G9C="$(cat "$W/g9.state")"; cat "$W/a.g9c.log" >>"$OUT/g9-qiaod.log"
+  [ "$G9C" = up ] && note "接口登记的属主是 nobody 时：qiaod 附着并启动，把属主与属组改成 root" || note "接口登记的属主是 nobody 时：$G9C；$(tail -1 "$W/a.g9c.log" | trunc 200)"
+  if [ "$G9C" = up ]; then
+    BUSY="$(as_nobody qiao0 1 2>&1 || true)"
+    [ "$BUSY" = "refused EPERM" ] && ok "qiaod 持有接口期间，原先登记的账户 nobody 附着不上（$BUSY：属主已改成 root）" || bad "qiaod 运行时 nobody 的附着结果：$BUSY"
+    kill_a
+    ( as_nobody qiao0 4 >"$W/g9-nobody.out" 2>&1 || true ) & NB=$!; PIDS+=($NB)
+    sleep 1; probe_a; wait "$NB" 2>/dev/null || true
+    n="$(leaked)"; NBOUT="$(cat "$W/g9-nobody.out")"
+    echo "qiaod 被杀之后，nobody 账户对 qiao0 做 TUNSETIFF 并读 4 秒：$NBOUT" >"$OUT/g9-nobody-attach.txt"
+    case "$NBOUT" in
+      refused\ *) ok "qiaod 被杀之后 nobody 附着不上：$NBOUT（接口已随进程消失，新建接口要特权）";;
+      *) bad "qiaod 被杀之后 nobody 仍附着上了 qiao0：$NBOUT（g9-nobody-attach.txt）";;
+    esac
+    [ "$n" = 0 ] && ok "这期间发往组网地址的包没有出现在物理链路上（G 计数 $n）" || bad "有 $n 个包从物理链路泄漏"
+  fi
+  kill_a
+  in_ns "$A" ip tuntap del dev qiao0 mode tun 2>/dev/null || true
+  in_ns "$A" ip link show qiao0 >/dev/null 2>&1 && bad "接口还在" || ok "两种情形之后都没有留下 qiao0"
+  run_a "$W/a.g9d.log"; G9D="$(cat "$W/g9.state")"
+  [ "$G9D" = up ] && ok "删掉之后 qiaod 正常启动（接口由它自己新建）" || bad "删掉持久 TUN 之后 qiaod 起不来：$G9D；$(tail -1 "$W/a.g9d.log" | trunc 200)"
+  kill_a
+  in_ns "$A" ip link show qiao0 >/dev/null 2>&1 && bad "qiaod 自己建的隧道接口没有随进程消失" || ok "qiaod 自己建的接口不是持久的：进程被杀后随即消失，回到第 5 步结束时的状态"
+else
+  in_ns "$A" ip tuntap del dev qiao0 mode tun 2>/dev/null || true
+fi
+n="$(leaked)"
+guard_on && [ "$n" = 0 ] && ok "本步全程出站保护都在，物理链路上没有出现过发往组网地址的包（G 计数 $n）" || bad "出站保护不在，或有 $n 个包泄漏"
+rm -f "$G9NODE"
+grep -qF -- "$(cat "$W/a.unlock")" "$OUT"/g9-* "$OUT/doctor-a-stale-tun.json" 2>/dev/null && bad "G9 的证据里有解锁秘密" || ok "G9 的证据文件里没有解锁秘密"
 
 say "== 6 网段冲突预检（T29）"
 in_ns "$C" ip link add m1adummy type veth peer name m1adummyp  # 容器内核未必有 dummy 模块

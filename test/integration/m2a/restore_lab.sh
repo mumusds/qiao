@@ -11,6 +11,11 @@
 #   5 管理端丢失，用旧备份恢复：签名器停发、拒绝撤销；只有撤销之前的检查点时保持恢复模式（缺最新确认记录）；
 #     按最新确认记录核对后解除；端点接受跳过余量的新一版且不隔离；撤销没有复活；已有授权与本机拒绝照旧
 #   6 并发与回退（T13）：同时批准同一入网申请；并发发布策略；重放老状态包
+#   6a 网关与签发端同时丢失（M3-A 第十九批）：两边都用第 1 步的旧备份，按 ADR 0020 第 9 条的顺序恢复——
+#     恢复网关（恢复模式）→ qiao-admin reconcile --no-gateway --evidence latest.json → 起签名器、网关解除 → redeliver；
+#     只有旧检查点时保持恢复模式；撤销没有复活；备份之后入网的 D、E 补交；端点不隔离，已有授权与本机拒绝照旧
+#   6b 恢复模式期间端点的证明到期（M3-A 第十九批）：证明寿命改为 30 秒，网关恢复后签名器一直不起；
+#     截止前业务照常，到截止各端停止业务；签名器起来、网关解除恢复模式后业务自动恢复，不用重新批准
 #   7 秘密
 #
 # 用法：test/integration/m2a/restore_lab.sh [证据输出目录]
@@ -235,6 +240,109 @@ POLB="$(rule b policy_version)"
 [ "$CODE" = 409 ] && grep -q rollback "$W/replay.out" && ok "重放撤销之前的老状态包：网关以 409 rollback 拒收" || bad "重放老状态包：$CODE $(cat "$W/replay.out")"
 sleep 4
 [ "$(rule b policy_version)" = "$POLB" ] && [ "$(gwdb "select state from enrollments where name = 'node-c'")" = revoked ] && ok "重放之后各端版本不变，C 仍为已撤销" || bad "重放影响了状态"
+
+say "== 6a 网关与签发端同时丢失：按 ADR 0020 第 9 条的顺序恢复（两边都用第 1 步的旧备份）"
+for n in a b d; do wait_eq "unsent $n" 0 30 || bad "$n 的审计没有传完：$(unsent $n) 批"; done
+T6=$(date +%s)
+CPBOTH="$(wait_cp_after "$T6")" && cp "$CPBOTH" "$W/cp-both.json" || bad "丢失之前没有等到新的检查点"
+heads "$W/g/gateway.db" >"$W/heads-before2.txt"
+SEQ_A="$(st a proof_sequence)"; POL_A="$(rule a policy_version)"
+stop_signer; stop_gw
+mv "$W/g" "$W/g.lost2"; mv "$W/s" "$W/s.lost2"
+note "丢失之前：A 的提交序号 ${SEQ_A}、策略第 ${POL_A} 版；网关目录与管理端目录都移走，只剩两份旧备份、独立目录里的检查点与 latest.json、各端点本机状态"
+# 第 9 条之 1：恢复网关
+"${GW[@]}" restore "${GD[@]}" --from "$W/gw.bak" >"$OUT/restore-both-gw.txt" && [ "$(gwdb 'select active from recovery')" = 1 ] && ok "（1）qiao-gateway restore：网关从旧备份恢复到空目录，处于恢复模式" || bad "网关恢复失败：$(cat "$OUT/restore-both-gw.txt")"
+[ "$(gwdb "select state from enrollments where name = 'node-c'")" != revoked ] && [ "$(gwdb "select count(*) from enrollments where name in ('node-d', 'node-e')")" = 0 ] \
+  && note "恢复出来的网关库是撤销之前的：C 的登记为 $(gwdb "select state from enrollments where name = 'node-c'")，没有 D、E" || bad "旧备份里的网关库不是预期的样子"
+start_gw; web_wait
+"${ADM[@]}" restore "${AF[@]}" --from "$W/adm.bak" >"$OUT/restore-both-adm.txt" && ok "qiao-admin restore：管理端从旧备份恢复到空目录，进入恢复模式" || bad "管理端恢复失败：$(cat "$OUT/restore-both-adm.txt")"
+start_signer
+signer_exited && grep -q "恢复模式" <(tail -3 "$W/signer.log") && [ "$(gwdb 'select active from recovery')" = 1 ] && ok "核对之前起签名器：拒绝签发并退出，网关仍在恢复模式（旧登记簿签不出东西）" || bad "核对之前签名器没有停下，或网关已解除恢复模式"
+sleep 7   # 端点同步两轮以上
+[ "$(st a proof_sequence)" -ge "$SEQ_A" ] && [ "$(rule a policy_version)" = "$POL_A" ] && [ -n "$(st a last_sync_error)" ] && [ -z "$(problem a)$(problem b)$(problem d)" ] \
+  && send a "${VIP[b]}" 9000 x >/dev/null && send b "${VIP[a]}" 9100 x >/dev/null && send d "${VIP[b]}" 9000 x >/dev/null \
+  && ok "两边都没恢复好的这段时间：端点不改动本机状态（A 仍是序号 $(st a proof_sequence)、第 ${POL_A} 版），已有业务照常（A→B、B→A、D→B）" || bad "同时丢失期间端点状态或业务变了：序号 $(st a proof_sequence) 策略 $(rule a policy_version) 问题 $(problem a)"
+! ctl b peers --json | grep -q "\"${VIP[c]}\"" && ok "恢复模式中的网关不给对端表：B 仍看不到已撤销的 C" || bad "B 又看到了 C"
+# 第 9 条之 2：只凭 --evidence 核对
+R="$(rc "${ADM[@]}" reconcile "${AF[@]}" --no-gateway --evidence "$W/cp-old.json")"
+cp "$W/last.out" "$OUT/restore-both-reconcile-old.txt"
+[ "$R" != 0 ] && grep -q "缺少最新确认记录" "$OUT/restore-both-reconcile-old.txt" && ok "--no-gateway 只给撤销之前的检查点：保持恢复模式（缺少最新确认记录）" || bad "只凭旧检查点就解除了恢复模式（退出码 $R）"
+R="$(rc "${ADM[@]}" reconcile "${AF[@]}" --no-gateway --evidence "$W/cp/latest.json")"
+cp "$W/last.out" "$OUT/restore-both-reconcile.txt"
+[ "$R" = 0 ] && grep -q "已解除恢复模式" "$OUT/restore-both-reconcile.txt" && ! grep -q "网关" <(grep "证据" "$OUT/restore-both-reconcile.txt") && ok "（2）qiao-admin reconcile --no-gateway --evidence latest.json：不向网关取证据，只凭最新提交记录核对后解除" || bad "核对失败（退出码 $R）：$(cat "$OUT/restore-both-reconcile.txt")"
+note "$(grep "^基准" "$OUT/restore-both-reconcile.txt" || true)；$(grep "^登记簿" "$OUT/restore-both-reconcile.txt" || true)；$(grep "^新的一版" "$OUT/restore-both-reconcile.txt" || true)"
+"${ADM[@]}" devices "${AF[@]}" >"$OUT/restore-both-devices.txt"
+grep "${DEV[c]}" "$OUT/restore-both-devices.txt" | grep -q revoked && grep -q "${DEV[d]}" "$OUT/restore-both-devices.txt" && grep -q "$EDEV" "$OUT/restore-both-devices.txt" && ok "登记簿按 latest.json 重建：C 为已撤销，备份之后入网的 D、E 补登" || bad "登记簿不对：$(cat "$OUT/restore-both-devices.txt")"
+[ "$(gwdb 'select active from recovery')" = 1 ] && ok "核对只动管理端：网关此时仍在恢复模式" || bad "网关在签名器推送之前就解除了恢复模式"
+# 第 9 条之 3：起签名器
+SIGLINES="$(wc -l <"$W/signer.log")"
+T0=$(ms); start_signer
+wait_eq "gwdb 'select active from recovery'" 0 30 && ok "（3）起签名器：推来新的一版，网关解除恢复模式（$(( $(ms) - T0 )) 毫秒）" || bad "网关没有解除恢复模式：$(tail -2 "$W/signer.log")"
+[ "$(gwdb "select state from enrollments where name = 'node-c'")" = revoked ] && ok "网关按撤销名单把 C 标为 revoked：两边都从撤销之前的备份恢复，撤销没有复活" || bad "C 的登记：$(gwdb "select state from enrollments where name = 'node-c'")"
+for n in a b; do wait_eq "[ \$(rule $n policy_version) -ge $(( POL_A + 100 )) ] && echo y" y 30 || bad "$n 没有接受新的一版"; done
+[ "$(rule a policy_version)" -ge $(( POL_A + 100 )) ] && ok "A、B 接受新的一版：策略 ${POL_A} → $(rule a policy_version)，提交序号 ${SEQ_A} → $(st a proof_sequence)" || bad "A 的策略版本 $(rule a policy_version)"
+[ -n "$(st d last_sync_error)" ] && ok "补交之前网关不认识 D，D 的同步被拒：$(st d last_sync_error)" || bad "补交之前 D 的同步没有出错"
+# 第 9 条之 4：补交
+"${ADM[@]}" redeliver "${AF[@]}" >"$OUT/restore-both-redeliver.txt" 2>&1 && grep -q "✓ ${DEV[d]}" "$OUT/restore-both-redeliver.txt" && grep -q "✓ $EDEV" "$OUT/restore-both-redeliver.txt" && ok "（4）qiao-admin redeliver：把 D、E 补交给网关" || bad "补交失败：$(cat "$OUT/restore-both-redeliver.txt")"
+"${ADM[@]}" redeliver "${AF[@]}" >"$W/redeliver3.txt" 2>&1 && grep -q "没有要补交" "$W/redeliver3.txt" && ok "再运行一次：网关的登记与签发端一致" || bad "第二次补交：$(cat "$W/redeliver3.txt")"
+wait_eq "st d last_sync_error" "" 30 && wait_eq "[ \$(rule d policy_version) -ge $(( POL_A + 100 )) ] && echo y" y 30 && wait_send d "${VIP[b]}" 9000 40 >/dev/null && ok "补交后 D 同步恢复并接受新的一版，D→B 连通" || bad "D 没有恢复：$(st d last_sync_error)"
+[ -z "$(problem a)$(problem b)$(problem d)" ] && ok "A、B、D 都没有报告分叉或隔离" || bad "有端点报告问题：A $(problem a) B $(problem b) D $(problem d)"
+kill -0 "$SIGPID" 2>/dev/null && ! tail -n +$(( SIGLINES + 1 )) "$W/signer.log" | grep -q "停止签发\|WARN" && ok "状态签名器照常运行，没有报回退或分叉" || bad "签名器又停了：$(tail -2 "$W/signer.log")"
+! ctl b peers --json | grep -q "\"${VIP[c]}\"" && ok "B 仍看不到 C" || bad "C 复活了"
+send a "${VIP[b]}" 9000 x >/dev/null && send b "${VIP[a]}" 9100 x >/dev/null && ok "已有授权照常：A→B 9000、B→A 9100（没有重新批准）" || bad "已有授权失效"
+[ "$(row b in "$IDDENY" state)" = denied ] && blocked a "${VIP[b]}" 9300 && ok "本机拒绝没有丢：A→B 9300 仍为 denied 且不通" || bad "本机拒绝丢了：$(row b in "$IDDENY" state)"
+for n in a b d; do wait_eq "unsent $n" 0 30 || bad "$n 的审计没有补传完"; done
+for _ in $(seq 50); do heads "$W/g/gateway.db" >"$W/heads-after2.txt"; [ -z "$(comm -23 "$W/heads-before2.txt" "$W/heads-after2.txt")" ] && break; sleep 0.2; done
+[ -z "$(comm -23 "$W/heads-before2.txt" "$W/heads-after2.txt")" ] && ok "端点补传：丢失前网关上的 $(wc -l <"$W/heads-before2.txt") 条审计链头都回到网关" || bad "仍缺：$(comm -23 "$W/heads-before2.txt" "$W/heads-after2.txt" | tr '\n' ' ')"
+R="$(rc "${GW[@]}" checkpoint-check --dir "$W/g" --file "$W/cp-both.json")"
+cp "$W/last.out" "$OUT/restore-both-checkpoint-check.txt"
+[ "$R" = 0 ] && ok "qiao-gateway checkpoint-check 对照丢失之前的最新检查点：$(tail -1 "$OUT/restore-both-checkpoint-check.txt")" || bad "检查点核对不一致：$(cat "$OUT/restore-both-checkpoint-check.txt")"
+
+say "== 6b 恢复模式期间端点的证明到期（证明寿命 30 秒；网关恢复后签名器一直不起）"
+LIFE=30
+left() { echo $(( $(rule "$1" proof_valid_until) - $(date +%s) )); }   # 节点 → 证明还剩几秒
+stop_signer
+SIGNER_ARGS=(--lifetime "${LIFE}s" --interval 5s --checkpoint-dir "$W/cp" --checkpoint-every 4s); start_signer
+for _ in $(seq 150); do [ "$(left a)" -le "$LIFE" ] && [ "$(left b)" -le "$LIFE" ] && [ "$(left d)" -le "$LIFE" ] && break; sleep 0.2; done
+[ "$(left a)" -le "$LIFE" ] && [ "$(left b)" -le "$LIFE" ] && ok "签名器改用 ${LIFE} 秒的证明寿命，各端手里的证明都是短寿命的" || bad "各端的证明还是长寿命的：A 剩 $(left a) 秒"
+"${GW[@]}" backup "${GD[@]}" --out "$W/gw2.bak" >/dev/null || bad "网关备份失败"
+for _ in $(seq 150); do [ "$(left a)" -ge $(( LIFE - 5 )) ] && [ "$(left b)" -ge $(( LIFE - 5 )) ] && break; sleep 0.2; done
+stop_signer; stop_gw; T0=$(ms)
+mv "$W/g" "$W/g.lost3"
+"${GW[@]}" restore "${GD[@]}" --from "$W/gw2.bak" >"$OUT/restore-expire-gw.txt" && [ "$(gwdb 'select active from recovery')" = 1 ] || bad "网关恢复失败：$(cat "$OUT/restore-expire-gw.txt")"
+start_gw; web_wait
+ENDA="$(rule a proof_valid_until)"; ENDB="$(rule b proof_valid_until)"; ENDD="$(rule d proof_valid_until)"
+END="$ENDA"; [ "$ENDB" -lt "$END" ] && END="$ENDB"          # A→B 两端里较早的一个截止
+ENDX="$ENDA"; for e in "$ENDB" "$ENDD"; do [ "$e" -gt "$ENDX" ] && ENDX="$e"; done   # 三台里最晚的一个截止
+ok "网关从刚做的备份恢复，处于恢复模式；签名器停着。此刻 A 的证明还剩 $(( ENDA - $(date +%s) )) 秒、B $(( ENDB - $(date +%s) )) 秒、D $(( ENDD - $(date +%s) )) 秒"
+: >"$W/expire-probe.log"
+( while :; do t=$(ms); if send a "${VIP[b]}" 9000 probe 1 >/dev/null 2>&1; then echo "$t ok"; else echo "$t fail"; fi; sleep 0.2; done >>"$W/expire-probe.log" ) & PROBE=$!; PIDS+=($PROBE)
+while [ "$(date +%s)" -lt $(( END - 4 )) ]; do sleep 0.5; done
+[ -n "$(st a last_sync_error)" ] && [ -z "$(problem a)$(problem b)" ] && send b "${VIP[a]}" 9100 x >/dev/null && send d "${VIP[b]}" 9000 x >/dev/null && tail -n 3 "$W/expire-probe.log" | grep -q " ok" \
+  && ok "截止前（还剩约 $(( END - $(date +%s) )) 秒）业务照常：A→B、B→A、D→B；A 本机记下：$(st a last_sync_error)" || bad "截止前业务已断，或 A 没有记下同步错误：$(problem a)"
+while [ "$(date +%s)" -lt $(( ENDX + 4 )) ]; do sleep 0.5; done
+LASTOK="$(awk '$2=="ok" {t=$1} END {print t+0}' "$W/expire-probe.log")"
+D=$(( LASTOK - END * 1000 ))
+[ "$D" -le 1500 ] && [ "$(tail -n 1 "$W/expire-probe.log" | cut -d' ' -f2)" = fail ] && ok "到截止 A→B 停止：最后一次连通比 A、B 较早的截止时刻$([ "$D" -lt 0 ] && echo "早 $(( -D ))" || echo "晚 $D") 毫秒（探测每 0.2 秒一次，另加每次约 0.1～1 秒的探测耗时）" || bad "截止后 A→B 仍通：最后一次连通比截止时刻晚 ${D} 毫秒"
+blocked b "${VIP[a]}" 9100 && blocked d "${VIP[b]}" 9000 && ok "B→A、D→B 也都停了（三台的证明都已过期）" || bad "证明过期后仍有业务连通"
+[ -n "$(problem a)" ] && [ -n "$(problem b)" ] && [ -n "$(problem d)" ] && ok "各端本机显示证明不可用：$(problem a)" || bad "有端点仍显示证明可用：A“$(problem a)” B“$(problem b)” D“$(problem d)”"
+ctl a peers >"$OUT/restore-expire-peers-a.txt" 2>&1 || true
+ctl a doctor >"$OUT/restore-expire-doctor-a.txt" 2>&1 || true
+grep -q "中央状态证明不可用" "$OUT/restore-expire-peers-a.txt" && note "A 的 qiaoctl peers（全文见 restore-expire-peers-a.txt）：$({ grep -E "证明|控制面" "$OUT/restore-expire-peers-a.txt" || true; } | tr '\n' ' ' | trunc 200)" || bad "qiaoctl peers 没有写明证明不可用"
+note "A 的 qiaoctl doctor（全文见 restore-expire-doctor-a.txt）：$({ grep -m1 "state-proof" "$OUT/restore-expire-doctor-a.txt" || true; } | tr '\n' ' ' | trunc 200)"
+[ "$(gwdb 'select active from recovery')" = 1 ] && ok "网关仍在恢复模式（已 $(( ($(ms) - T0) / 1000 )) 秒，超过证明寿命 ${LIFE} 秒）：没有签名器的推送，谁也解除不了" || bad "网关自己解除了恢复模式"
+sleep 5
+[ "$(awk '$2=="ok" {t=$1} END {print t+0}' "$W/expire-probe.log")" = "$LASTOK" ] && [ "$(gwdb 'select active from recovery')" = 1 ] && ok "再等 5 秒：一次也没有再连通，网关仍在恢复模式" || bad "证明过期后业务自己恢复了"
+T1=$(ms); start_signer
+wait_eq "gwdb 'select active from recovery'" 0 30 && ok "签名器起来后网关解除恢复模式（$(( $(ms) - T1 )) 毫秒）" || bad "网关没有解除恢复模式：$(tail -2 "$W/signer.log")"
+wait_proof a && wait_proof b && wait_proof d && ok "各端自动取得新证明（签名器起来后 $(( $(ms) - T1 )) 毫秒内）" || bad "各端没有取得新证明：A“$(problem a)” B“$(problem b)” D“$(problem d)”"
+for _ in $(seq 150); do tail -n 2 "$W/expire-probe.log" | grep -q " ok" && break; sleep 0.2; done
+FIRSTOK="$(awk -v t="$T1" '$1>t && $2=="ok" {print $1; exit}' "$W/expire-probe.log")"
+[ -n "$FIRSTOK" ] && ok "A→B 自动恢复：签名器起来后 $(( FIRSTOK - T1 )) 毫秒第一次连通；从停止到恢复共中断 $(( FIRSTOK - LASTOK )) 毫秒（取决于恢复模式拖了多久）" || bad "A→B 没有自动恢复"
+kill_tree "$PROBE"
+wait_send b "${VIP[a]}" 9100 20 >/dev/null && wait_send d "${VIP[b]}" 9000 20 >/dev/null && ok "B→A、D→B 也自动恢复：授权沿用各端本机的记录，没有重新申请或批准" || bad "B→A 或 D→B 没有恢复"
+[ "$(row b in "$IDDENY" state)" = denied ] && blocked a "${VIP[b]}" 9300 && [ "$(gwdb "select state from enrollments where name = 'node-c'")" = revoked ] && ok "恢复之后本机拒绝仍在（A→B 9300 不通），C 仍为已撤销" || bad "恢复之后本机拒绝或撤销变了"
+cp "$W/expire-probe.log" "$OUT/restore-expire-probe.txt"
 
 say "== 7 秘密"
 grep -qF "$UNLOCK" "$W"/*.log "$OUT"/restore-* "$W/ev-a.json" 2>/dev/null && bad "发现解锁秘密外泄" || ok "服务日志、命令输出与端点导出里没有解锁秘密"
