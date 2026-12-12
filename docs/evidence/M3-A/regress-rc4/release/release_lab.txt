@@ -1,0 +1,44 @@
+== 0 发行构建与发布者签名
+  记录  构建了 HEAD 8d705a68875d
+  通过  发布者初始化：发布根指纹 SHA256:a9afec184105f9f1b062ceddecc7526453854aca5997602a55e245f81bf2b0e3
+  通过  签出两份清单（序号 1、2）
+== 1 首次安装前的独立核对（不用本产品的程序）
+  通过  sha256sum：roots/1.json 与发布根指纹相符
+  通过  allowed_signers 与第 1 版根里的发布密钥一致（python3 从根里取出）
+  通过  ssh-keygen -Y verify：Good "qiao-release" signature for qiao-release with ED25519 key SHA256:G9fcoe8FV8R7tIRV84i8QMpY6MXRzQZ9qlnsPNlCWno
+  通过  sha256sum：qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz 与清单相符
+  通过  取出核对过的 qiao-install：qiao-install v1.0.0-rc.1 (commit 8d705a68875d, spec v1.5)
+  通过  ssh-keygen 拒绝改过的清单
+== 2 合法包能装
+  通过  装上 qiao-client：已装：qiao-client v1.0.0-rc.1 → /opt/qiao/qiao-client/releases/v1.0.0-rc.1
+  通过  经 /usr/local/bin 运行的 qiaoctl 报出 v1.0.0-rc.1
+  通过  current 指向 releases/v1.0.0-rc.1，qiaod.service 已放进 /etc/systemd/system
+  通过  同一台主机再装 qiao-gateway（用本机保存的发布根，不用再给指纹）
+  通过  同一台主机再装 qiao-admin（用本机保存的发布根，不用再给指纹）
+  通过  重装同一个包：沿用已解开的目录
+  通过  qiao-install verify：每个文件 ✓（verify.txt）
+  通过  序号 2 的清单装上，本机高水位前进
+== 3 装不上的五类包（另加缺文件）
+  通过  篡改包内一个字节（首次安装）：拒装，安装根没有任何变化（qiao-install：release: 文件与清单不符：qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz 的摘要或大小与清单不符）
+  通过  篡改包内一个字节（已装主机）：拒装，安装根没有任何变化（qiao-install：release: 文件与清单不符：qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz 的摘要或大小与清单不符）
+  通过  verify 指出被篡改的文件
+  通过  替换清单（签名不变）：拒装，安装根没有任何变化（qiao-install：release: 签名不足阈值：有效签名 0 个，须 1 个）
+  通过  过期清单：拒装，安装根没有任何变化（qiao-install：release: 元数据已过期：清单已于 2026-12-12T00:38:43Z 到期）
+  通过  他人发布根签的包（首次安装，给的是本发布者的指纹）：拒装，安装根没有任何变化（qiao-install：release: 签名不足阈值：根的指纹是 SHA256:36d1524bc1ae4dd2dcbaf7bcb1ca399711c63426faa8b8284162e667a1c7fa9a，与给出的 SHA256:a9afec184105f9f1b062ceddecc7526453854aca5997602a55e245f81bf2b0e3 不符）
+  通过  他人发布根签的包（已装主机）：拒装，安装根没有任何变化（qiao-install：release: 签名不足阈值：有效签名 0 个，须 1 个）
+  通过  已装主机上给出他人的发布根指纹：拒装，安装根没有任何变化（与给出的指纹不同。要换发布者，先确认原因，再删除 /var/tmp/qiao-regress/release/tmp.vRoOxFwdi3/hostA/var/lib/qiao/installed/trust.json 后重新安装）
+  通过  低于本机高水位（序号 1 < 2）：拒装，安装根没有任何变化（qiao-install：release: 比本机已见过的旧：清单序号 1 低于本机已见过的 2）
+  通过  缺少清单列出的包：拒装，安装根没有任何变化（qiao-install：release: 文件与清单不符：qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz：lstat /var/tmp/qiao-regress/release/tmp.vRoOxFwdi3/t5/qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz: no such file or directory）
+  通过  被拒的首次安装都没有留下程序、单元或解开的文件（只可能留下空目录与锁）
+== 4 根轮换
+  通过  轮换到第 2 版根（根密钥与发布密钥都换）
+  通过  已装主机从第 1 版根逐版前进，接受第 2 版根签的清单
+  通过  本机保存的发布根前进到第 2 版
+  通过  第 1 版根时期的发布密钥签的清单（本机已到第 2 版根）：拒装，安装根没有任何变化（qiao-install：release: 签名不足阈值：有效签名 0 个，须 1 个）
+  通过  新主机首次安装：从第 1 版根与指纹起步，逐版走到第 2 版
+== 5 秘密
+  通过  输出、证据与发行目录里没有解锁秘密
+  通过  发布密钥文件都是 0600（v1-release-1.key v1-root-1.key v2-release-1.key v2-root-1.key ）
+  通过  发行目录里没有密钥文件
+
+结果：全部通过

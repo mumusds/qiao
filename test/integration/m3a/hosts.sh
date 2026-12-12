@@ -37,6 +37,13 @@ build() { # 版本 提交 输出目录 [old：给旧提交配上当前的打包�
   git -C "$src" checkout -q "$c"
   if [ "${4:-}" = old ]; then
     git -C "$REPO" archive HEAD scripts/release | tar -x -C "$src"
+    # 旧提交的 go.mod 钉的工具链可能已从当前的 toolchain.sum 换下（第十一批升到 go1.27.5）：
+    # 只在这份临时克隆里，从本仓库 toolchain.sum 的历史取回那一版当时登记的摘要；build.sh 照常核对
+    local tcv="v0.0.1-$(awk '$1=="toolchain"{print $2}' "$src/go.mod").linux-amd64"
+    if ! awk -v v="$tcv" '$1=="golang.org/toolchain" && $2==v {f=1} END{exit !f}' "$src/scripts/release/toolchain.sum"; then
+      git -C "$REPO" log -p --format= -- scripts/release/toolchain.sum |
+        awk -v v="$tcv" '/^[-+]golang.org\/toolchain /{sub(/^[-+]/,""); if ($2==v) {print; exit}}' >>"$src/scripts/release/toolchain.sum"
+    fi
     # 旧版本的客户端还没有开机保护单元
     python3 - "$src/scripts/release/relkit/main.go" <<'EOF'
 import sys
