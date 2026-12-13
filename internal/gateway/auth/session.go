@@ -173,6 +173,9 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	})
 }
 
+// secondKey 是登录第二步（动态码、恢复码）按账号累计错误次数的限速键。
+func secondKey(account int64) string { return fmt.Sprintf("second/%d", account) }
+
 func (s *Service) seedAD(account int64) []byte { return []byte(fmt.Sprintf("totp-seed:%d", account)) }
 
 // VerifyTOTP 用受限临时凭据加动态码换取管理会话。同一时间步的码只能用一次；
@@ -210,6 +213,12 @@ func (s *Service) VerifyTOTP(ctx context.Context, token, code string) (string, e
 			_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
 			return err
 		}
+		if !s.lim.peek(secondKey(acct), s.o.SecondFactorFails, now) {
+			// 这个账号跨凭据的错误次数已到上限：这张受限凭据作废，等窗口过去再从邮件验证码开始。
+			fail = ErrNoSession
+			_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
+			return err
+		}
 		seed, err := s.keys.Box("totp-seed").Open(sealed, s.seedAD(acct))
 		if err != nil {
 			return errors.New("auth: 动态码种子解不开")
@@ -217,6 +226,7 @@ func (s *Service) VerifyTOTP(ctx context.Context, token, code string) (string, e
 		step, verr := VerifyTOTP(seed, code, now, s.o.TOTPSkew, last)
 		if verr != nil {
 			fail = ErrBadCode
+			s.lim.allow(secondKey(acct), s.o.SecondFactorFails, now)
 			if attempts <= 1 {
 				_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
 				return err
@@ -313,6 +323,7 @@ func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, code string) (
 	}
 	var codes []string
 	var tok string
+	expired := false
 	err := s.db.Update(ctx, func(tx *sql.Tx) error {
 		var sealed, pending []byte
 		var st int
@@ -324,6 +335,16 @@ func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, code string) (
 			return ErrTOTPState
 		}
 		if rebind {
+			// 待确认的种子只在生成后的一段时间内可确认：否则日后拿到一个会话、又留着当时二维码的人，
+			// 不经邮件码和当前动态码就能换掉认证器。
+			s.pmu.Lock()
+			at, ok := s.pending[sess.AccountID]
+			s.pmu.Unlock()
+			if !ok || now.Sub(at) > s.o.PendingTTL {
+				expired = true
+				_, err := tx.Exec(`update accounts set totp_pending = null where id = ?`, sess.AccountID)
+				return err
+			}
 			sealed = pending
 		}
 		seed, err := s.keys.Box("totp-seed").Open(sealed, s.seedAD(sess.AccountID))
@@ -354,6 +375,9 @@ func (s *Service) ConfirmTOTP(ctx context.Context, sess *Session, code string) (
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if expired {
+		return nil, "", ErrPendingExpired
 	}
 	return codes, tok, nil
 }

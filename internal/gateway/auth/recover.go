@@ -235,6 +235,9 @@ func (s *Service) setup(acct int64, email string, tx *sql.Tx, now time.Time) (*T
 	if _, err := tx.Exec(`update accounts set totp_pending = ?, updated_at = ? where id = ?`, sealed, now.Unix(), acct); err != nil {
 		return nil, err
 	}
+	s.pmu.Lock()
+	s.pending[acct] = now
+	s.pmu.Unlock()
 	return &TOTPSetup{URI: TOTPURI(s.o.SiteName, email, seed), Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(seed)}, nil
 }
 
@@ -384,7 +387,7 @@ func (s *Service) RecoverWithCode(ctx context.Context, token, code string) (stri
 		if err := tx.QueryRow(`select email, totp_state, disabled from accounts where id = ?`, acct).Scan(&email, &st, &dis); err != nil {
 			return err
 		}
-		if stage != StageTOTP || !now.Before(time.Unix(max, 0)) || attempts <= 0 || st != 2 || dis != 0 {
+		if stage != StageTOTP || !now.Before(time.Unix(max, 0)) || attempts <= 0 || st != 2 || dis != 0 || !s.lim.peek(secondKey(acct), s.o.SecondFactorFails, now) {
 			fail = ErrNoSession
 			_, err := tx.Exec(`delete from web_sessions where id = ? and stage = ?`, id, StageTOTP)
 			return err
@@ -395,6 +398,7 @@ func (s *Service) RecoverWithCode(ctx context.Context, token, code string) (stri
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			fail = ErrBadCode
+			s.lim.allow(secondKey(acct), s.o.SecondFactorFails, now)
 			if attempts <= 1 {
 				_, err := tx.Exec(`delete from web_sessions where id = ?`, id)
 				return err

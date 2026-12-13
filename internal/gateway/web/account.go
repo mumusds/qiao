@@ -152,6 +152,8 @@ func (s *Server) totpConfirm(w http.ResponseWriter, r *http.Request) {
 		msg := "这一步现在不能完成，请重新开始。"
 		if errors.Is(err, auth.ErrTooManyTries) {
 			msg = "尝试次数过多，请稍后再试。"
+		} else if errors.Is(err, auth.ErrPendingExpired) {
+			msg = "新认证器没有在有效期内确认，没有更换：旧认证器照常有效。请重新开始更换。"
 		} else if !errors.Is(err, auth.ErrTOTPState) && !errors.Is(err, auth.ErrNoSession) {
 			s.cfg.Log.Error("确认动态码失败", "error", err)
 		}
