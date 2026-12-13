@@ -102,13 +102,13 @@ netns 实验网全量回归（`test/integration/regress.sh`，当前源码编译
 - 装上 openssh、取全历史后重跑这 14 个：12 个通过，2 个不过：
   - `renew`：一项时间断言不过。原因是本轮的行为变化——冒用的证书进了握手阻断名单后，后续尝试不再形成会话，也就不再刷新“最近一次不符”，事件比脚本预期的早恢复。断言的起算点改为第一次不符（仍要求 `--alert-after` 的 10 秒内不恢复）。**这带来一个可见性上的变化，见第 5 节第 2 项。**
   - `overload`：各项全部通过，退出码非零出在收尾——本轮新加的临时目录清理删不动挂着 tmpfs 的目录。已在 `lib/lab.sh` 里先卸载。
-- 改完重跑这 2 个：见下表最后两行。
+- 改完重跑这 2 个：都通过。
 
 | 脚本 | 结果 |
 |---|---|
 | relay_ciphertext、smtp_lab、tun_leak、install、paths、local、site、tray、web、audit、links、open、account、restore、revoke、audit_local、adversary、propagate | 通过（第一轮） |
 | grants、business、firstuse、mail、rotate、failover、interrupt、secrecy、underlay、release、upgrade、egress | 通过（第二轮） |
-| renew、overload | 改后重跑中，结果随下一次提交补上 |
+| renew、overload | 通过（第三轮，改后重跑） |
 
 回归的原始输出在容器的临时目录里，没有入库（按 [dev/08](../../dev/08-测试策略与证据规范.md) 的格式整理成运行记录应针对新的候选包做，见第 5 节第 1 项）。
 
