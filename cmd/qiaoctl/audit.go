@@ -50,7 +50,7 @@ func parseWhen(flagName, s string, now time.Time) (int64, error) {
 	return 0, usageErr(fmt.Sprintf("%s 须为日期（2026-12-10）、日期加时间（\"2026-12-10 15:04\"）或多久以前（30m、2h、7d）：%q", flagName, s))
 }
 
-func auditCmd(fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool) error {
+func auditCmd(fs *flag.FlagSet, parse func(int) []string, cl func() *ipc.Client, asJSON *bool) error {
 	since := fs.String("since", "", "只看这之后的：日期、日期加时间或多久以前（30m、2h、7d）")
 	until := fs.String("until", "", "只看这之前的")
 	peer := fs.String("peer", "", "只看这个对端：设备编号、组网地址或名称")
@@ -59,15 +59,8 @@ func auditCmd(fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool) error {
 	out := fs.String("out", "", "export：写入的新文件（不覆盖已有文件）")
 	fp := fs.String("trust-fingerprint", "", "verify：经独立途径得到的信任根指纹（与入网时核对的是同一个）")
 	boot := fs.String("bootstrap", "", "verify：或本组网的引导文件 bootstrap.json，取其中信任根的指纹")
-	// 子命令与文件名可以写在选项前后任意位置：逐段解析，收集位置参数。
-	var pos []string
-	for args := os.Args[2:]; ; {
-		fs.Parse(args)
-		if fs.NArg() == 0 {
-			break
-		}
-		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
-	}
+	// 子命令与文件名可以写在选项前后任意位置。
+	pos := parse(2)
 	sub := ""
 	if len(pos) > 0 {
 		sub, pos = pos[0], pos[1:]

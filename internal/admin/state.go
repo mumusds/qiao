@@ -27,6 +27,10 @@ import (
 // 成员或撤销变了就出新版本；策略在规则变了或成员版本变了时出新版本（策略绑定成员版本）。
 // 状态签名器是另一个进程、另一把密钥（freshness），只读取这里已提交的对象，不接受外部给的摘要。
 
+// genFloorKey 是 rule_gens 里记“没见过的规则的世代下限”的那一行的键（规则编号不会是空串）。
+// 只有 reconcile 写它：恢复出的登记簿不知道备份之后新建又删除过哪些规则，它们再建时不能回到世代 1。
+const genFloorKey = ""
+
 var migrationsV3 = `
 create table state_objects(
   kind       text not null check(kind in ('membership','revocation')),
@@ -238,7 +242,12 @@ func (a *Admin) signStateStep(ctx context.Context, tx *sql.Tx, desired *[]core.R
 		e := tx.QueryRowContext(ctx, `select gen, present from rule_gens where rule_id = ?`, r.RuleID).Scan(&gen, &present)
 		switch {
 		case errors.Is(e, sql.ErrNoRows):
-			gen = 1
+			// 没见过的规则：从 1 起；核对（reconcile）之后从记下的下限之上起。
+			var floor uint64
+			if fe := tx.QueryRowContext(ctx, `select gen from rule_gens where rule_id = ?`, genFloorKey).Scan(&floor); fe != nil && !errors.Is(fe, sql.ErrNoRows) {
+				return nil, 0, fe
+			}
+			gen = floor + 1
 		case e != nil:
 			return nil, 0, e
 		case present == 0:
@@ -338,19 +347,25 @@ type State struct {
 }
 
 func currentState(ctx context.Context, db *store.DB) (*State, error) {
-	st := &State{}
-	err := db.View(ctx, func(tx *sql.Tx) error {
-		e := tx.QueryRowContext(ctx, `select raw from policies order by version desc limit 1`).Scan(&st.Policy)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return e
-		}
-		var err error
-		if _, st.Membership, err = latestState(ctx, tx, "membership"); err != nil {
-			return err
-		}
-		_, st.Revocation, err = latestState(ctx, tx, "revocation")
+	var st *State
+	err := db.View(ctx, func(tx *sql.Tx) (err error) {
+		st, err = currentStateTx(ctx, tx)
 		return err
 	})
+	return st, err
+}
+
+func currentStateTx(ctx context.Context, tx *sql.Tx) (*State, error) {
+	st := &State{}
+	e := tx.QueryRowContext(ctx, `select raw from policies order by version desc limit 1`).Scan(&st.Policy)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return nil, e
+	}
+	var err error
+	if _, st.Membership, err = latestState(ctx, tx, "membership"); err != nil {
+		return nil, err
+	}
+	_, st.Revocation, err = latestState(ctx, tx, "revocation")
 	return st, err
 }
 
@@ -622,9 +637,19 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*IssuedStat
 		return nil, err
 	}
 	var st *State
+	var views []freshness.ViewProof
+	var missing []string
 	for try := 0; ; try++ {
-		var err error
-		if st, err = currentState(ctx, s.db); err != nil {
+		// 三份对象与各设备的视图在同一个只读事务里读：分两次读，其间管理端签了新策略（旧版本的视图随之删去），
+		// 这一轮所有设备就都拿不到证明。
+		err := s.db.View(ctx, func(tx *sql.Tx) (err error) {
+			if st, err = currentStateTx(ctx, tx); err != nil || st.Policy == nil {
+				return err
+			}
+			views, missing, err = s.views(ctx, tx, st.Policy)
+			return err
+		})
+		if err != nil {
 			return nil, err
 		}
 		if st.Policy == nil || st.Membership == nil || st.Revocation == nil {
@@ -661,10 +686,6 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*IssuedStat
 		return nil, err
 	}
 	out := &IssuedState{Bundle: freshness.Bundle{Proof: proof, Policy: st.Policy, Membership: st.Membership, Revocation: st.Revocation}}
-	views, missing, err := s.views(ctx, st.Policy)
-	if err != nil {
-		return nil, err
-	}
 	out.Missing = missing
 	for _, v := range views {
 		// 签名器重算每份视图、逐字节比较之后才签；对不上的说明登记簿被改过，整轮不发（只紧不松）。
@@ -679,12 +700,12 @@ func (s *Signer) Issue(ctx context.Context, lifetime time.Duration) (*IssuedStat
 }
 
 // views 读出当前策略版本的全部视图，以及登记簿里有、却没有视图的设备。
-func (s *Signer) views(ctx context.Context, polRaw []byte) (views []freshness.ViewProof, missing []string, err error) {
+func (s *Signer) views(ctx context.Context, tx *sql.Tx, polRaw []byte) (views []freshness.ViewProof, missing []string, err error) {
 	var pol core.PolicySnapshot
 	if err := core.Verify(polRaw, s.Trust.NetworkID, s.Trust.Resolver(), &pol); err != nil {
 		return nil, nil, err
 	}
-	err = s.db.View(ctx, func(tx *sql.Tx) error {
+	err = func() error {
 		rows, err := tx.QueryContext(ctx, `select d.device_id, v.raw from devices d
 			left join policy_views v on v.device_id = d.device_id and v.version = ? order by d.device_id`, pol.Version)
 		if err != nil {
@@ -704,6 +725,6 @@ func (s *Signer) views(ctx context.Context, polRaw []byte) (views []freshness.Vi
 			views = append(views, freshness.ViewProof{DeviceID: id, Policy: raw})
 		}
 		return rows.Err()
-	})
+	}()
 	return views, missing, err
 }

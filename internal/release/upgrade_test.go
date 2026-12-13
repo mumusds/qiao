@@ -1,6 +1,7 @@
 package release
 
 import (
+	"archive/tar"
 	"net"
 	"os"
 	"path/filepath"
@@ -149,5 +150,55 @@ func TestActivateAndDescribe(t *testing.T) {
 	}
 	if _, err := Describe(root, "qiao-client", "../x"); err == nil {
 		t.Error("版本写法不对应拒绝")
+	}
+}
+
+// 管理员改过的单元不被安装、升级、回退覆盖：新版本的单元写到旁边的 .new；没改过的照常替换。
+func TestActivateKeepsModifiedUnit(t *testing.T) {
+	root := t.TempDir()
+	unitTar := func(ver, unit string) []byte {
+		base := "qiao-client_" + ver + "_linux-amd64"
+		return mkTar(t, []tarEntry{
+			{name: base + "/", typ: tar.TypeDir, mode: 0o755},
+			{name: base + "/bin/", typ: tar.TypeDir, mode: 0o755},
+			{name: base + "/bin/qiaod", mode: 0o755, data: "daemon " + ver},
+			{name: base + "/systemd/", typ: tar.TypeDir, mode: 0o755},
+			{name: base + "/systemd/qiaod.service", mode: 0o644, data: unit},
+		})
+	}
+	p := filepath.Join(root, UnitDir, "qiaod.service")
+	read := func(path string) string { b, _ := os.ReadFile(path); return string(b) }
+	if _, err := Install(signedDir(t, "v1.0.0", 1, unitTar("v1.0.0", "PACKAGED 1\n")), "qiao-client", "linux-amd64", root); err != nil {
+		t.Fatal(err)
+	}
+	// 没改过：升级时换成新版本的
+	res, err := Install(signedDir(t, "v1.1.0", 2, unitTar("v1.1.0", "PACKAGED 2\n")), "qiao-client", "linux-amd64", root)
+	if err != nil || len(res.KeptUnits) != 0 || read(p) != "PACKAGED 2\n" {
+		t.Fatalf("没改过的单元应替换：%v %v %q", err, res.KeptUnits, read(p))
+	}
+	// 改过：不覆盖，新单元在 .new，结果里说明
+	os.WriteFile(p, []byte("EDITED BY ADMIN\n"), 0o644)
+	res, err = Install(signedDir(t, "v1.2.0", 3, unitTar("v1.2.0", "PACKAGED 3\n")), "qiao-client", "linux-amd64", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read(p) != "EDITED BY ADMIN\n" || read(p+UnitNewSuffix) != "PACKAGED 3\n" || len(res.KeptUnits) != 1 || res.KeptUnits[0] != "/etc/systemd/system/qiaod.service" {
+		t.Fatalf("改过的单元被覆盖或没有说明：%q %q %v", read(p), read(p+UnitNewSuffix), res.KeptUnits)
+	}
+	// 回退同样不覆盖
+	old, err := Describe(root, "qiao-client", "v1.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Activate(root, old); err != nil || read(p) != "EDITED BY ADMIN\n" || read(p+UnitNewSuffix) != "PACKAGED 2\n" || len(old.KeptUnits) != 1 {
+		t.Fatalf("回退覆盖了改过的单元：%v %q %q", err, read(p), read(p+UnitNewSuffix))
+	}
+	// 管理员把它改回与包里一致：.new 收走
+	os.WriteFile(p, []byte("PACKAGED 2\n"), 0o644)
+	if err := Activate(root, old); err != nil || len(old.KeptUnits) != 0 {
+		t.Fatal(err, old.KeptUnits)
+	}
+	if _, err := os.Stat(p + UnitNewSuffix); err == nil {
+		t.Error(".new 没有收走")
 	}
 }

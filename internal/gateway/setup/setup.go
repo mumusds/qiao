@@ -61,8 +61,17 @@ func SaveSMTP(dir string, cfg *conf.Config, sc mail.Config, password, unlock []b
 		if err != nil {
 			return err
 		}
-		os.Remove(path) // Save 不覆盖已有文件
-		if err := keystore.Save(path, blob); err != nil {
+		// 先把新口令写成旁边的文件再改名顶替：写到一半出错时旧口令原样还在（Save 不覆盖已有文件，所以先清掉上次留下的）。
+		next := path + ".new"
+		os.Remove(next)
+		if err := keystore.Save(next, blob); err != nil {
+			return err
+		}
+		if err := os.Rename(next, path); err != nil {
+			os.Remove(next)
+			return err
+		}
+		if err := conf.SyncDir(dir); err != nil {
 			return err
 		}
 	default:

@@ -65,8 +65,10 @@ type ReconcileReport struct {
 	NewVersions                     [3]uint64
 	Active, Revoked, Updated, Added int
 	Missing                         []string // 找不到绑定的设备
-	Used, Rejected                  []string // 验签通过 / 不通过的证据
-	Current                         []string // 验签通过的最新确认记录
+	// KeptRevoked 是本机登记簿里已撤销、基准成员里却还有的设备：撤销不可逆，保持撤销，随核对后的第一版状态发布。
+	KeptRevoked    []string
+	Used, Rejected []string // 验签通过 / 不通过的证据
+	Current        []string // 验签通过的最新确认记录
 }
 
 type evBundle struct {
@@ -358,6 +360,16 @@ func (a *Admin) rebuild(ctx context.Context, tx *sql.Tx, base *evBundle, pool ma
 		return ErrEvidenceMissing
 	}
 
+	// 撤销不可逆：本机登记为已撤销的设备，即使基准成员里还有它（管理员撤销之后签名器还没提交就做了备份），
+	// 也保持撤销，不因证据改回活跃。随后的 signStateStep 把它签进撤销名单。
+	for id := range active {
+		if d, ok := own[id]; ok && d.state != "active" {
+			delete(active, id)
+			r.KeptRevoked = append(r.KeptRevoked, id)
+		}
+	}
+	sort.Strings(r.KeptRevoked)
+
 	// 先撤销：撤销名单上的、以及本机登记为活跃却不在基准成员里的（成员只因撤销而减少）。
 	for id, d := range own {
 		if _, ok := active[id]; ok || d.state != "active" {
@@ -389,12 +401,12 @@ func (a *Admin) rebuild(ctx context.Context, tx *sql.Tx, base *evBundle, pool ma
 			r.Added++
 			continue
 		}
-		if !bytes.Equal(d.binding, pb.raw) || d.state != "active" {
+		if !bytes.Equal(d.binding, pb.raw) {
 			cert := pb.cert
 			if cert == "" {
 				cert = d.cert // 证据里没有证书：留着旧的，下次续证换新
 			}
-			if _, err := tx.ExecContext(ctx, `update devices set state = 'active', revoked_at = null, binding = ?, cert_pem = ?, virtual_ip = ? where device_id = ?`,
+			if _, err := tx.ExecContext(ctx, `update devices set binding = ?, cert_pem = ?, virtual_ip = ? where device_id = ?`,
 				pb.raw, cert, pb.b.VirtualIP, id); err != nil {
 				return err
 			}
@@ -438,13 +450,24 @@ func (a *Admin) rebuild(ctx context.Context, tx *sql.Tx, base *evBundle, pool ma
 	if _, err := tx.ExecContext(ctx, `update rule_gens set gen = gen + ?, present = 0`, margin); err != nil {
 		return err
 	}
+	floor := margin
 	for _, rl := range pol.Rules {
 		if _, err := tx.ExecContext(ctx, `insert into rule_gens(rule_id, gen, present) values(?,?,1)
 			on conflict(rule_id) do update set gen = max(excluded.gen, rule_gens.gen - ?), present = 1`, rl.RuleID, rl.GrantGeneration, margin); err != nil {
 			return err
 		}
+		floor = max(floor, rl.GrantGeneration+margin)
 	}
-	return nil
+	// 本机与基准都没见过的规则编号（备份之后新建又删除的）：日后再建时世代从这个下限之上起，
+	// 不回到 1。下限取本机与基准里见过的最大世代再加 margin，只升不降。
+	var seen sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `select max(gen) from rule_gens`).Scan(&seen); err != nil {
+		return err
+	}
+	floor = max(floor, uint64(seen.Int64)+margin)
+	_, err = tx.ExecContext(ctx, `insert into rule_gens(rule_id, gen, present) values(?,?,0)
+		on conflict(rule_id) do update set gen = max(excluded.gen, rule_gens.gen)`, genFloorKey, floor)
+	return err
 }
 
 type ownDevice struct {

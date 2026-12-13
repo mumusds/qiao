@@ -8,9 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -26,20 +26,20 @@ import (
 
 const program = "qiaoctl"
 
-const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--json] [--non-interactive]
+const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--json]　　各命令的选项：qiaoctl <命令> --help
 
   status   显示本机入网状态与指纹
   peers    显示对端（名称、组网地址、指纹）与当前数据路径（直连 / 经自有网关中继 / 无可用路径）
-  out      出口策略 · 我可访问谁：[--filter all|pending|allowed|ended]
-  in       入口策略 · 谁可访问我：[--filter all|pending|allowed|ended]
+  out      出口策略 · 我可访问谁（只查看）：[--filter all|pending|allowed|ended]
+  in       入口策略 · 谁可访问我（只查看）：[--filter all|pending|allowed|ended]
   show     显示一条申请的卡片（双方名称、地址、完整指纹、方向、端口、时长、修订与摘要）：--id 编号
   request  申请访问另一台设备的端口
              --to 设备编号、组网地址或名称 --port 端口 [--proto tcp|udp] [--for 1h|8h|24h|permanent] [--draft]
              [--note 说明] 写给对方的一句话（至多 200 个字符），显示在对方的批准卡片上
              --port "*" 申请对方的全部 TCP 与 UDP 端口（须加引号；中央规则可以不允许）
              --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消
-  approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]
-             交互时先显示卡片并要求输入 yes；非交互须给 --expect 修订号:摘要
+  approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]（不给 --for 时按对方申请的时长，超出中央上限时取可批准的最长一档）
+             交互时先显示卡片并要求输入 yes；非交互（管道、脚本，或加了 --yes）须给 --expect 修订号:摘要
              --from-file 文件 从权限受限的文件导入事先批准的精确范围
   deny     拒绝一条待处理的入站申请：--id 编号 [--delete]
   withdraw 立即阻断一条已批准的入站访问：--id 编号 [--delete]（新旧连接立即停止，不依赖网关或对端）
@@ -64,25 +64,67 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
 退出码：0 成功；1 失败；2 参数错误；3 入网待批准；5 当前账户无权限；6 申请已变化，请重新查看；7 本机服务未运行。
 `
 
+// synopsis 是各命令用法第一行里命令名之后的部分；没列的写成“[选项]”。
+var synopsis = map[string]string{
+	"out": "[--filter all|pending|allowed|ended]", "in": "[--filter all|pending|allowed|ended]", "inbox": "[--filter all|pending|allowed|ended]",
+	"show":         "--id 编号",
+	"request":      "--to 对端 --port 端口 [--proto tcp|udp] [--for 时长] [--note 说明] [--draft] | --submit 编号 | --edit 编号 [...] | --cancel 编号",
+	"approve":      "--id 编号 [--for 时长] [--expect 修订号:摘要] | --from-file 文件",
+	"deny":         "--id 编号 [--expect 修订号:摘要] [--delete]",
+	"withdraw":     "--id 编号 [--expect 修订号:摘要] [--delete]",
+	"shorten":      "--id 编号 --for 1h|8h|24h [--expect 修订号:摘要]",
+	"delete":       "--id 编号 --direction in|out",
+	"check":        "--id 编号",
+	"simulate":     "--direction out|in --peer 对端 --port 端口 [--proto tcp|udp]",
+	"audit":        "[筛选选项] | export --out 文件 | verify 导出文件 --trust-fingerprint 指纹",
+	"diag":         "[--out 目录] [--yes]",
+	"export-state": "--out 文件",
+}
+
+// noAccess 把“读不了状态目录”说清楚：状态目录仅 root 可读，普通账户（含操作组）不是“尚未入网”。
+func noAccess(dir string) error {
+	return fmt.Errorf("当前账户读不了状态目录 %s（仅 root 可读）：用 root 运行本命令；不用 root 也可以用 qiaoctl peers 经本机服务查看", dir)
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
 	}
 	cmd := os.Args[1]
-	fs := flag.NewFlagSet(program+" "+cmd, flag.ExitOnError)
+	if cli.IsHelp(cmd) {
+		fmt.Print(usage)
+		return
+	}
+	fs := cli.NewFlagSet(program, cmd, synopsis[cmd])
 	dir := fs.String("dir", cli.DefaultClientDir, "端点状态目录")
-	tun := fs.String("tun", cli.DefaultTun, "隧道接口名")
 	asJSON := fs.Bool("json", false, "输出 JSON")
 	socket := fs.String("socket", "", "qiaod 本机接口的套接字路径")
+	tun := new(string)
+	*tun = cli.DefaultTun
+	if cmd == "doctor" || cmd == "diag" {
+		fs.StringVar(tun, "tun", cli.DefaultTun, "隧道接口名")
+	}
+	// parse 解析本命令的选项：多余的位置参数、写错的选项都以退出码 2 报出，不会悄悄落到默认目录上。
+	parse := func(maxPos int) []string {
+		pos := cli.ParseFlags(fs, os.Args[2:], maxPos)
+		*dir = filepath.Clean(*dir) // “/var/lib/qiao/client/”与不带斜杠的是同一个目录
+		return pos
+	}
 	client := func() *ipc.Client { return ipc.NewClient(ipc.SocketFor(*dir, cli.DefaultClientDir, *socket)) }
 	switch cmd {
 	case "--version", "version":
 		fmt.Println(version.String(program))
 	case "status":
-		fs.Parse(os.Args[2:])
+		parse(0)
 		st, err := endpoint.LoadState(*dir)
+		if errors.Is(err, os.ErrPermission) {
+			cli.Die(program, cli.ExitForbidden, noAccess(*dir))
+		}
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				err = fmt.Errorf("状态目录 %s 里没有入网记录。入网：qiao-install client；状态目录在别处时用 --dir 指出", *dir)
+			}
 			cli.Die(program, cli.ExitFailed, fmt.Errorf("本机尚未入网：%w", err))
 		}
 		if *asJSON {
@@ -99,7 +141,7 @@ func main() {
 	case "doctor":
 		meshOnly := fs.String("mesh-only", "", "声明仅组网可达的本机 TCP 端口，逗号分隔；它们在其他接口也可达时自检不通过")
 		warn := fs.Duration("cert-warn-before", doctor.DefaultCertWarnBefore, "隧道证书剩余有效期不足这么久时提示续证")
-		fs.Parse(os.Args[2:])
+		parse(0)
 		var ports []uint16
 		for _, f := range strings.Split(*meshOnly, ",") {
 			if f = strings.TrimSpace(f); f == "" {
@@ -127,11 +169,14 @@ func main() {
 				}
 			}
 		}
+		if r.Forbidden {
+			os.Exit(cli.ExitForbidden)
+		}
 		if !r.OK {
 			os.Exit(cli.ExitFailed)
 		}
 	case "peers":
-		fs.Parse(os.Args[2:])
+		parse(0)
 		st, err := client().Status(context.Background())
 		if err != nil {
 			cli.Die(program, exitFor(err), err)
@@ -160,7 +205,7 @@ func main() {
 				line += "\t（成员目录；与本机之间没有中央规则）"
 			}
 			if p.Online != "" {
-				line += fmt.Sprintf("\t%s（网关上报于 %s）", map[string]string{"online": "在线", "stale": "状态陈旧", "unknown": "未知"}[p.Online], time.Unix(p.OnlineAt, 0).Local().Format("15:04:05"))
+				line += fmt.Sprintf("\t%s（网关上报于 %s）", map[string]string{"online": "近期在线", "stale": "状态陈旧", "unknown": "状态未知"}[p.Online], time.Unix(p.OnlineAt, 0).Local().Format("15:04:05"))
 			}
 			fmt.Println(line)
 		}
@@ -213,39 +258,40 @@ func main() {
 			fmt.Printf("有 %d 条访问申请待本机处理（qiaoctl in --filter pending）\n", st.PendingIn)
 		}
 	case "request", "out", "inbox", "in", "show", "approve", "deny", "withdraw", "shorten", "delete", "check", "events", "connections", "rules", "simulate":
-		if err := grantCmd(cmd, fs, client, asJSON); err != nil {
+		if err := grantCmd(cmd, fs, parse, client, asJSON); err != nil {
 			cli.Die(program, exitFor(err), err)
 		}
 	case "audit":
-		if err := auditCmd(fs, client, asJSON); err != nil {
+		if err := auditCmd(fs, parse, client, asJSON); err != nil {
 			cli.Die(program, exitFor(err), err)
 		}
 	case "diag":
-		if err := diagCmd(fs, dir, socket, tun, client); err != nil {
+		if err := diagCmd(fs, parse, dir, socket, tun, client); err != nil {
 			cli.Die(program, exitFor(err), err)
 		}
 	case "export-state":
 		out := fs.String("out", "", "写入的新文件")
-		fs.Parse(os.Args[2:])
+		parse(0)
+		if *out == "" {
+			cli.Die(program, cli.ExitUsage, errors.New("需要 --out 文件"))
+		}
 		if err := exportState(*dir, *out); err != nil {
-			code := cli.ExitFailed
 			if errors.Is(err, os.ErrPermission) {
-				code = cli.ExitForbidden
+				cli.Die(program, cli.ExitForbidden, noAccess(*dir))
 			}
-			cli.Die(program, code, err)
+			cli.Die(program, cli.ExitFailed, err)
 		}
 	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(cli.ExitUsage)
+		cli.UnknownCommand(program, cmd)
 	}
 }
 
 // exportState 写出本机持有的签名状态（T10、ADR 0020）。状态目录仅 root 可读，所以须以 root 运行。
 func exportState(dir, out string) error {
-	if out == "" {
-		return errors.New("需要 --out")
-	}
 	boot, err := endpoint.LoadBootstrap(dir)
+	if errors.Is(err, os.ErrPermission) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("本机尚未入网：%w", err)
 	}

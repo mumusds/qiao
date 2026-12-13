@@ -232,6 +232,10 @@ func (s *Service) Enroll(ctx context.Context, invite string, rawRequest []byte) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
+	// "*" 在策略里是“任意设备”（ADR 0016）：不让一台设备叫这个名字，免得按名字写的规则被读成通配。
+	if display == core.AnyDevice {
+		return nil, fmt.Errorf("%w: 名称不能是 %q", ErrBadRequest, core.AnyDevice)
+	}
 
 	var out *Enrollment
 	err = s.db.Update(ctx, func(tx *sql.Tx) error {
@@ -669,7 +673,6 @@ func (s *Service) Reject(ctx context.Context, id, reason string) error {
 	})
 }
 
-// CheckAdmin 验证一次管理调用的凭据：签发密钥签署、动作相符、正文摘要相符、在时间窗口内、未被用过。
 // notRecovering 在恢复模式期间拒绝入网、签发、续证与改名（ADR 0020）：网关的库落后，名称、地址与登记的判断都可能是错的。
 func notRecovering(ctx context.Context, tx *sql.Tx) error {
 	rec, err := recovery.Load(ctx, tx)
@@ -682,6 +685,8 @@ func notRecovering(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// CheckAdmin 验证一次管理调用的凭据：签发密钥签署、动作相符、正文摘要相符、在时间窗口内、未被用过。
+// 库写不进或读不出时返回存储错误（store.IsStorage），不说成凭据无效：操作者该去看磁盘，而不是密钥与时钟（T12）。
 func (s *Service) CheckAdmin(ctx context.Context, rawAuth []byte, action string, body []byte) error {
 	var r core.IssuerRequest
 	if err := core.Verify(rawAuth, s.trust.NetworkID, s.trust.Resolver(), &r); err != nil {
@@ -706,6 +711,9 @@ func (s *Service) CheckAdmin(ctx context.Context, rawAuth []byte, action string,
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `insert into admin_nonces(nonce, seen_at) values(?,?)`, r.Nonce, now.Unix()); err != nil {
+			if store.IsStorage(err) {
+				return err // 写不进不是重放
+			}
 			return fmt.Errorf("%w: 凭据已被使用过", ErrAdminAuth)
 		}
 		return nil

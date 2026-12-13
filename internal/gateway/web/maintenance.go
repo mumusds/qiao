@@ -28,7 +28,7 @@ func (s *Server) maintenancePage(w http.ResponseWriter, r *http.Request) {
 	}
 	bk, err := s.cfg.Net.LastBackup(r.Context())
 	if err != nil {
-		s.fail(w, "读取备份记录失败", err)
+		s.fail(w, r, "读取备份记录失败", err)
 		return
 	}
 	var (

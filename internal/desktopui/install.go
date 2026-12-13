@@ -100,15 +100,16 @@ func Apply(src fs.FS, o Options) (Result, error) {
 	if python == "" {
 		python = DefaultPython
 	}
-	// 路径会写进启动器脚本：只接受不含空白与引号的绝对路径。
-	if !filepath.IsAbs(python) || strings.ContainsAny(python, " \t\n'\"\\$`;&|<>()") {
-		return Result{}, fmt.Errorf("解释器须为不含空白与特殊字符的绝对路径：%q", python)
-	}
 	switch o.Mode {
 	case ModeCLI:
+		// 只移除：用不到解释器，不检查它
 		removed, err := remove(root)
 		return Result{Removed: removed, Reason: "选择了只用命令行"}, err
 	case ModeAuto, ModeTray:
+		// 路径会写进启动器脚本：只接受不含空白与引号的绝对路径。
+		if !filepath.IsAbs(python) || strings.ContainsAny(python, " \t\n'\"\\$`;&|<>()") {
+			return Result{}, fmt.Errorf("解释器须为不含空白与特殊字符的绝对路径：%q", python)
+		}
 		if err := probe(python); err != nil {
 			if o.Mode == ModeTray {
 				return Result{}, fmt.Errorf("不能安装托盘：%w", err)
@@ -116,7 +117,7 @@ func Apply(src fs.FS, o Options) (Result, error) {
 			return Result{Reason: err.Error()}, nil
 		}
 	default:
-		return Result{}, fmt.Errorf("--ui 须为 auto、cli 或 tray：%q", o.Mode)
+		return Result{}, fmt.Errorf("操作界面的方式须为 auto、cli 或 tray：%q", o.Mode)
 	}
 	if len(o.Unit) == 0 {
 		return Result{}, errors.New("缺少用户服务单元的内容")

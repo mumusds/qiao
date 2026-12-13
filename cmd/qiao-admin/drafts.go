@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/mumusds/qiao/internal/admin"
@@ -87,12 +85,15 @@ func diff(a, b []string) (removed, added []string) {
 }
 
 func printDraft(d *control.Draft, curVer uint64, cur []string) {
-	fmt.Printf("草稿 #%d　%s\n  提交人：%s　提交于 %s\n  基线：策略第 %d 版（本地当前为第 %d 版）\n", d.ID, draftState(d), d.Author,
+	fmt.Printf("草稿 #%d　%s\n  提交人：%s　提交于 %s\n  基线：策略第 %d 版（本地当前为第 %d 版）\n", d.ID, draftState(d), cleanLine(d.Author),
 		time.Unix(d.CreatedAt, 0).Local().Format("2006-01-02 15:04:05"), d.BaseVersion, curVer)
 	if d.Note != "" {
-		fmt.Printf("  说明：%s\n", d.Note)
+		fmt.Printf("  说明：%s\n", cleanLine(d.Note))
 	}
 	lines := d.Lines()
+	for i := range lines { // 草稿里的设备写法由网关给出
+		lines[i] = cleanLine(lines[i])
+	}
 	fmt.Printf("  草稿的全部规则（%d 条）：\n", len(lines))
 	for _, l := range lines {
 		fmt.Println("    " + l)
@@ -139,13 +140,13 @@ func cmdDrafts(ctx context.Context, c common, fs *flag.FlagSet, sub string, args
 			}
 			for i := range resp.Drafts {
 				d := &resp.Drafts[i]
-				fmt.Printf("#%d\t%s\t%s\t%s\t基线第 %d 版\t%d 条规则\n", d.ID, draftState(d), d.Author, time.Unix(d.CreatedAt, 0).Local().Format("01-02 15:04"), d.BaseVersion, len(d.Rules))
+				fmt.Printf("#%d\t%s\t%s\t%s\t基线第 %d 版\t%d 条规则\n", d.ID, draftState(d), cleanLine(d.Author), time.Unix(d.CreatedAt, 0).Local().Format("01-02 15:04"), d.BaseVersion, len(d.Rules))
 			}
 			fmt.Println("查看：qiao-admin policy show --id <编号>；签署：qiao-admin policy sign --id <编号>")
 			return nil
 		}
 		if *id == 0 {
-			return errors.New("需要 --id")
+			return cli.Usagef("需要 --id")
 		}
 		resp, err := gw.Drafts(ctx, a, control.DraftsRequest{ID: *id})
 		if err != nil {
@@ -186,15 +187,8 @@ func cmdDrafts(ctx context.Context, c common, fs *flag.FlagSet, sub string, args
 			fmt.Println("草稿与当前策略相同：没有签署新版本，草稿已关闭。")
 			return nil
 		}
-		if !*yes {
-			if !cli.IsTTY(os.Stdin) {
-				return errors.New("非交互运行须加 --yes（请先用 policy show 核对差异）")
-			}
-			fmt.Print("签署并发布以上规则？输入 yes 确认：")
-			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			if strings.TrimSpace(line) != "yes" {
-				return errors.New("已取消，未签署")
-			}
+		if err := confirm(*yes, "签署并发布以上规则？", "已取消，未签署", "非交互运行须加 --yes（请先用 policy show 核对差异）"); err != nil {
+			return err
 		}
 		pf := &admin.PolicyFile{}
 		for _, r := range d.Rules {

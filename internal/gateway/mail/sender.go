@@ -9,12 +9,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/smtp"
 	"net/textproto"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -159,6 +161,23 @@ func byCode(err error, def Class) *Error {
 	return &Error{Class: def, Temporary: def == ClassConnect, Err: errors.New(brief(err))}
 }
 
+// interrupted 报告一次失败是不是时限到了或连接断了（而不是服务器明确说了“不”）。
+// 这类失败按连不上处理：邮件留在队列里重试（WEB-04、T18），不因为服务器卡了一下就把验证码邮件丢掉。
+func interrupted(ctx context.Context, err error) bool {
+	var ne net.Error
+	return ctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+}
+
+// tlsErr 给 TLS 握手阶段的失败分类：证书验不过、协议谈不拢是永久的（不降级、不重试）；握手途中超时或断线是临时的。
+func tlsErr(ctx context.Context, err error) *Error {
+	var ce *tls.CertificateVerificationError
+	if !errors.As(err, &ce) && interrupted(ctx, err) {
+		return &Error{Class: ClassConnect, Temporary: true, Err: errors.New(brief(err))}
+	}
+	return &Error{Class: ClassTLS, Err: errors.New(brief(err))}
+}
+
 // brief 去掉错误文字里可能带出的服务器横幅等长内容。
 func brief(err error) string {
 	s := strings.Join(strings.Fields(err.Error()), " ")
@@ -187,7 +206,7 @@ func (s *Sender) Send(ctx context.Context, to string, msg []byte) error {
 	if s.cfg.TLS == TLSImplicit {
 		tc := tls.Client(conn, s.tlsConfig())
 		if err := tc.HandshakeContext(ctx); err != nil {
-			return &Error{Class: ClassTLS, Err: errors.New(brief(err))}
+			return tlsErr(ctx, err)
 		}
 		conn = tc
 	}
@@ -204,7 +223,7 @@ func (s *Sender) Send(ctx context.Context, to string, msg []byte) error {
 			return &Error{Class: ClassTLS, Err: errors.New("服务器不支持 STARTTLS；不降级为明文")}
 		}
 		if err := c.StartTLS(s.tlsConfig()); err != nil {
-			return &Error{Class: ClassTLS, Err: errors.New(brief(err))}
+			return tlsErr(ctx, err)
 		}
 	}
 	if s.cfg.Username != "" {
@@ -213,6 +232,13 @@ func (s *Sender) Send(ctx context.Context, to string, msg []byte) error {
 		}
 		// PlainAuth 自己也拒绝在未加密的连接上发送口令。
 		if err := c.Auth(smtp.PlainAuth("", s.cfg.Username, string(s.password), host)); err != nil {
+			var te *textproto.Error
+			switch {
+			case interrupted(ctx, err):
+				return &Error{Class: ClassConnect, Temporary: true, Err: errors.New(brief(err))}
+			case errors.As(err, &te) && te.Code >= 400 && te.Code < 500:
+				return &Error{Class: ClassTemporary, Temporary: true, Err: fmt.Errorf("服务器应答 %d", te.Code)}
+			}
 			return &Error{Class: ClassAuth, Err: errors.New(brief(err))}
 		}
 	}

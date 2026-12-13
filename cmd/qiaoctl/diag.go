@@ -29,15 +29,12 @@ const diagLeftOut = "不包含：私钥与解锁秘密、邀请码、验证码�
 
 const diagEvents = 200
 
-func diagCmd(fs *flag.FlagSet, dir, socket, tun *string, cl func() *ipc.Client) error {
+func diagCmd(fs *flag.FlagSet, parse func(int) []string, dir, socket, tun *string, cl func() *ipc.Client) error {
 	out := fs.String("out", "", "写入诊断包的目录（须已存在；在其下新建 qiao-diag-时间 子目录）。不给则只预览")
 	yes := fs.Bool("yes", false, "不再询问，直接写入（非交互时必须）")
 	logFile := fs.String("log", "", "qiaod 的日志文件；不给则取 journalctl -u qiaod")
 	lines := fs.Int("lines", 300, "日志取最后多少行（至多 5000）")
-	fs.Parse(os.Args[2:])
-	if fs.NArg() > 0 {
-		return usageErr("diag 不接受位置参数")
-	}
+	parse(0)
 	if *lines < 1 || *lines > 5000 {
 		return usageErr("--lines 须在 1～5000")
 	}

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/auth"
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/identity"
+	"github.com/mumusds/qiao/internal/ratelimit"
 	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/store"
 )
@@ -88,7 +90,7 @@ create table state_views(
   proof     blob not null,
   policy    blob not null
 ) strict;
-`}, store.Migration{Version: 12, SQL: migrationLeave}, store.Migration{Version: 13, SQL: migrationBackup})
+`}, store.Migration{Version: 12, SQL: migrationLeave}, store.Migration{Version: 13, SQL: migrationBackup}, migrationAuditIndex)
 
 var (
 	ErrStale = errors.New("sync: 策略版本不高于网关已有的版本")
@@ -157,7 +159,28 @@ type Service struct {
 	// 状态提示（watch.go）：wake 是挂着的请求共用的通道，收到新状态时关掉、换新；watching 是挂着的请求数。
 	wake     atomic.Pointer[chan struct{}]
 	watching atomic.Int32
+	// 每台设备挂着的状态提示请求数（watch.go）：一台设备占不满全部名额。
+	watchMu  sync.Mutex
+	watchers map[string]int
+
+	// refreshMu 让视图刷新一个一个来：后开始的刷新读到的库一定不比先开始的旧，较旧的视图因此盖不掉较新的。
+	// refreshStarted、refreshDone 是已开始、已完成的刷新的序号，供凭据验不过时的合并刷新用（refreshForAuth）。
+	refreshMu      sync.Mutex
+	refreshStarted atomic.Uint64
+	refreshDone    atomic.Uint64
+	authMu         sync.Mutex
+	authLast       time.Time // 上一次因凭据验不过而刷新的时刻
+	authUseless    bool      // 上一次这样的刷新之后凭据仍验不过：之后的同类刷新至少间隔 authRefreshGap
+
+	// 审计上传的每设备限速与留存上限（audit.go）。
+	auditLim        *ratelimit.Limiter
+	auditRate       atomic.Pointer[ratelimit.Limit]
+	auditMaxBatches atomic.Int64
 }
+
+// authRefreshGap 是“凭据验不过就刷新视图”在刷新无济于事时的最小间隔：
+// 设备接口不需要任何凭据就能触发这种刷新，而刷新要把全部登记重新验签一遍。
+const authRefreshGap = time.Second
 
 // EventFunc 接收管理接口上发生的、值得进操作记录的事：策略发布、草稿被签署或拒绝。
 type EventFunc = enroll.EventFunc
@@ -196,7 +219,8 @@ func NewService(ctx context.Context, db *store.DB, trust *core.TrustBundle, now 
 	if now == nil {
 		now = time.Now
 	}
-	s := &Service{db: db, trust: trust, now: now}
+	s := &Service{db: db, trust: trust, now: now, watchers: map[string]int{}, auditLim: ratelimit.New()}
+	s.SetAuditLimits(0, 0, 0)
 	s.directory.Store(true)
 	s.staleAfter.Store(int64(DefaultStaleAfter))
 	s.cur.Store(&view{})
@@ -205,6 +229,9 @@ func NewService(ctx context.Context, db *store.DB, trust *core.TrustBundle, now 
 
 // Refresh 重新从库里算出视图。发布策略后、以及定期（新设备签发后）调用。
 func (s *Service) Refresh(ctx context.Context) error {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	seq := s.refreshStarted.Add(1)
 	v := &view{byID: map[string]*member{}, byKeyID: map[string]*member{}, revoked: map[string]*member{}, pairs: map[[2]netip.Addr]struct{}{},
 		wide: map[netip.Addr]struct{}{}, ips: map[netip.Addr]struct{}{}}
 	err := s.db.View(ctx, func(tx *sql.Tx) error {
@@ -337,7 +364,40 @@ func (s *Service) Refresh(ctx context.Context) error {
 		}
 	}
 	s.cur.Store(v)
+	s.refreshDone.Store(seq)
 	return nil
+}
+
+// refreshForAuth 在一份设备凭据验不过时刷新视图（可能是刚签发、视图还没刷新的设备），返回是否真的换了视图。
+// 同时到的请求合用一次刷新；上一次这样的刷新没有让凭据通过时（多半是乱填的凭据），之后至多每 authRefreshGap 刷一次，
+// 这期间到的请求等到那一次刷完再验。
+func (s *Service) refreshForAuth(ctx context.Context) error {
+	want := s.refreshStarted.Load() + 1 // 在这之后才开始的刷新才算数
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if s.refreshDone.Load() >= want {
+		return nil
+	}
+	if s.authUseless {
+		if d := authRefreshGap - time.Since(s.authLast); d > 0 {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	s.authLast = time.Now()
+	return s.Refresh(ctx)
+}
+
+// authRefreshed 记下刚才那次因凭据验不过的刷新有没有用。
+func (s *Service) authRefreshed(useful bool) {
+	s.authMu.Lock()
+	s.authUseless = !useful
+	s.authMu.Unlock()
 }
 
 // Allowed 判定 querier 能否得知 target 的候选地址：两者之间存在策略规则才行。
@@ -578,12 +638,16 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 		if e != nil {
 			return e
 		}
-		if _, e := tx.ExecContext(ctx, `delete from state_views`); e != nil {
-			return e
-		}
-		for _, vp := range b.Views {
-			if _, e := tx.ExecContext(ctx, `insert into state_views(device_id, proof, policy) values(?,?,?)`, vp.DeviceID, vp.Proof, vp.Policy); e != nil {
+		// 各设备的证明与视图只随更新的一轮替换。同一份全网证明再推一次（序号、签发时刻都没变）时不动已存的：
+		// 这个接口不要调用凭据，拿到全网证明原文的人不能借重推一份不带视图的，把各设备的证明删掉。
+		if newer {
+			if _, e := tx.ExecContext(ctx, `delete from state_views`); e != nil {
 				return e
+			}
+			for _, vp := range b.Views {
+				if _, e := tx.ExecContext(ctx, `insert into state_views(device_id, proof, policy) values(?,?,?)`, vp.DeviceID, vp.Proof, vp.Policy); e != nil {
+					return e
+				}
 			}
 		}
 		// 名单上的设备在入网表里记为已撤销：名称释放给新设备，地址不回收（ADR 0019）。
@@ -612,6 +676,10 @@ func (s *Service) PushState(ctx context.Context, b control.StateBundle) (*contro
 		slog.Info("收到恢复之后签发的状态，网关退出恢复模式", "sequence", st.Proof.Sequence)
 	}
 	if err := s.Publish(ctx, b.Policy); err != nil && !errors.Is(err, ErrStale) {
+		// 新的撤销名单已经入库：策略没存成也要让它进视图，不等下一次定时刷新。
+		if rerr := s.Refresh(ctx); rerr != nil {
+			slog.Warn("刷新成员视图失败", "error", rerr)
+		}
 		return nil, err
 	}
 	// 策略版本没变时 Publish 不刷新视图，但撤销名单与恢复模式可能变了。
@@ -765,13 +833,23 @@ type DeviceStatus struct {
 	AckRevocation uint64 `json:"ack_revocation"`
 }
 
+// State 是这台设备的策略状态，与网站用同一个判定（PolicyState）。
+func (d *DeviceStatus) State() string {
+	return PolicyState(d.Published, d.Delivered, d.AckVersion, d.AckApplied, d.AckAt)
+}
+
 // Status 列出每台已入网设备的策略三态。
 func (s *Service) Status(ctx context.Context) ([]DeviceStatus, error) {
 	v := s.cur.Load()
+	// 与网站同一个“已发布”：设备实际会拿到的那份策略的版本（有签名器的一组对象时取其中的策略）。
+	pub, err := s.PublishedVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := []DeviceStatus{}
-	err := s.db.View(ctx, func(tx *sql.Tx) error {
+	err = s.db.View(ctx, func(tx *sql.Tx) error {
 		for id := range v.byID {
-			d := DeviceStatus{DeviceID: id, Published: v.version, Revocation: v.revVersion}
+			d := DeviceStatus{DeviceID: id, Published: pub, Revocation: v.revVersion}
 			var ap int
 			e := tx.QueryRowContext(ctx, `select delivered_version, delivered_at, ack_version, ack_applied, ack_reason, ack_at, ack_revocation from policy_status where device_id = ?`, id).
 				Scan(&d.Delivered, &d.DeliveredAt, &d.AckVersion, &ap, &d.AckReason, &d.AckAt, &d.AckRevocation)
@@ -812,14 +890,22 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 		return true
 	}
 	read := func(w http.ResponseWriter, r *http.Request, v any) bool { return readLimit(w, r, v, control.MaxBody) }
+	// adminDenied 回管理凭据没通过的应答。库写不进时一次性随机数记不下来，那是存储故障，不是凭据无效（T12）。
+	adminDenied := func(w http.ResponseWriter, action string, err error) {
+		if store.IsStorage(err) {
+			internalErr(w, "核对管理凭据失败", err)
+			return
+		}
+		l.Warn("管理调用凭据无效", "action", action)
+		fail(w, http.StatusUnauthorized, control.CodeAdminAuth, "管理凭据无效")
+	}
 	mux.HandleFunc("POST "+control.PathAdminPolicy, func(w http.ResponseWriter, r *http.Request) {
 		var env control.AdminEnvelope
 		if !read(w, r, &env) {
 			return
 		}
 		if err := checkAdmin(r.Context(), env.Auth, control.ActionPolicy, env.Payload); err != nil {
-			l.Warn("管理调用凭据无效", "action", control.ActionPolicy)
-			fail(w, http.StatusUnauthorized, control.CodeAdminAuth, "管理凭据无效")
+			adminDenied(w, control.ActionPolicy, err)
 			return
 		}
 		if s.Recovery().Active {
@@ -851,8 +937,7 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 				return
 			}
 			if err := checkAdmin(r.Context(), env.Auth, action, env.Payload); err != nil {
-				l.Warn("管理调用凭据无效", "action", action)
-				fail(w, http.StatusUnauthorized, control.CodeAdminAuth, "管理凭据无效")
+				adminDenied(w, action, err)
 				return
 			}
 			out, status, code := fn(r, env.Payload)
@@ -981,6 +1066,9 @@ func (s *Service) Register(mux *http.ServeMux, l *slog.Logger, checkAdmin func(c
 			fail(w, http.StatusUnauthorized, control.CodeDeviceAuth, err.Error())
 		case errors.Is(err, ErrBadAudit):
 			fail(w, http.StatusBadRequest, control.CodeBadRequest, err.Error())
+		case errors.Is(err, ErrAuditBusy):
+			// 设备把批次留在本机队列里，下一轮再传。
+			fail(w, http.StatusTooManyRequests, control.CodeRateLimited, err.Error())
 		default:
 			internalErr(w, "保存审计批次失败", err)
 		}
@@ -1071,7 +1159,7 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 	var r core.DeviceRequest
 	if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
 		// 可能是刚签发、视图还没刷新的设备：刷新一次再试。
-		if err := s.Refresh(ctx); err != nil {
+		if err := s.refreshForAuth(ctx); err != nil {
 			if store.IsStorage(err) {
 				return nil, nil, err // 存储故障不说成凭据无效（T12）
 			}
@@ -1079,8 +1167,10 @@ func (s *Service) deviceAuth(ctx context.Context, rawAuth []byte, action string)
 		}
 		v = s.cur.Load()
 		if err := core.Verify(rawAuth, s.trust.NetworkID, resolver, &r); err != nil {
+			s.authRefreshed(false)
 			return nil, nil, ErrDeviceAuth
 		}
+		s.authRefreshed(true)
 	}
 	now := s.now()
 	if who == nil || r.DeviceID != who.deviceID || r.Action != action || len(r.Nonce) < 16 {

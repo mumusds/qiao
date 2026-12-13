@@ -12,14 +12,24 @@ type Limit struct {
 	Window time.Duration
 }
 
+// sweepEvery 是清理过期键的间隔。清理按各键自己的窗口判断，与触发清理的那次调用用什么窗口无关。
+const sweepEvery = time.Minute
+
+type entry struct {
+	hits   []time.Time
+	window time.Duration // 这个键最近一次调用所用的窗口：过了它，记录才算过期
+}
+
 // Limiter 是按键计数的滑动窗口限速器。计数只在内存里，进程重启后清零。
+// 同一个键应始终用同一个 Limit；不同的键可以用不同的窗口。
 type Limiter struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
+	mu    sync.Mutex
+	hits  map[string]*entry
+	swept time.Time
 }
 
 // New 建立限速器。
-func New() *Limiter { return &Limiter{hits: map[string][]time.Time{}} }
+func New() *Limiter { return &Limiter{hits: map[string]*entry{}} }
 
 // Allow 在窗口内未达上限时记一次并返回真；已达上限返回假且不记。
 func (l *Limiter) Allow(key string, lim Limit, now time.Time) bool {
@@ -28,36 +38,54 @@ func (l *Limiter) Allow(key string, lim Limit, now time.Time) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.sweep(now)
+	e := l.hits[key]
+	if e == nil {
+		e = &entry{}
+		l.hits[key] = e
+	}
+	if lim.Window > e.window {
+		e.window = lim.Window
+	}
 	cut := now.Add(-lim.Window)
-	old := l.hits[key]
-	kept := old[:0]
-	for _, t := range old {
+	kept := e.hits[:0]
+	for _, t := range e.hits {
 		if t.After(cut) {
 			kept = append(kept, t)
 		}
 	}
+	e.hits = kept
 	if len(kept) >= lim.N {
-		l.hits[key] = kept
 		return false
 	}
-	l.hits[key] = append(kept, now)
-	if len(l.hits) > 50_000 { // 键太多时丢掉已空的
-		for k, v := range l.hits {
-			if len(v) == 0 || !v[len(v)-1].After(cut) {
-				delete(l.hits, k)
-			}
+	e.hits = append(kept, now)
+	return true
+}
+
+// sweep 每隔 sweepEvery 丢掉已过期的键：最后一次命中早于该键自己的窗口。键再多，摊到每次调用上也只是常数。
+func (l *Limiter) sweep(now time.Time) {
+	if d := now.Sub(l.swept); d >= 0 && d < sweepEvery {
+		return
+	}
+	l.swept = now
+	for k, e := range l.hits {
+		if len(e.hits) == 0 || !e.hits[len(e.hits)-1].After(now.Add(-e.window)) {
+			delete(l.hits, k)
 		}
 	}
-	return true
 }
 
 // Peek 报告是否还有余量，不记数。
 func (l *Limiter) Peek(key string, lim Limit, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	e := l.hits[key]
+	if e == nil {
+		return lim.N > 0
+	}
 	n := 0
 	cut := now.Add(-lim.Window)
-	for _, t := range l.hits[key] {
+	for _, t := range e.hits {
 		if t.After(cut) {
 			n++
 		}

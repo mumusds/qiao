@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -31,5 +32,32 @@ func TestSlidingWindow(t *testing.T) {
 	}
 	if l.Allow("a", lim, now.Add(60500*time.Millisecond)) {
 		t.Error("只恢复一次额度")
+	}
+}
+
+// 清理按各键自己的窗口：短窗口的调用不得清掉长窗口的计数；过期的键不论总数多少都会被清掉。
+func TestSweepUsesEachKeysWindow(t *testing.T) {
+	l := New()
+	t0 := time.Unix(1_800_000_000, 0)
+	long, short := Limit{N: 2, Window: 15 * time.Minute}, Limit{N: 1000, Window: time.Minute}
+	l.Allow("verify/s/a", long, t0)
+	l.Allow("verify/s/a", long, t0)
+	for i := 0; i < 60_000; i++ {
+		l.Allow("k"+strconv.Itoa(i), short, t0)
+	}
+	// 5 分钟后一次短窗口的调用触发清理：长窗口的键仍在、仍然满额；短窗口的键都已过期被清掉。
+	t1 := t0.Add(5 * time.Minute)
+	l.Allow("send/g", short, t1)
+	if l.Allow("verify/s/a", long, t1) {
+		t.Fatal("长窗口的计数被短窗口的清理清零了")
+	}
+	l.mu.Lock()
+	n := len(l.hits)
+	l.mu.Unlock()
+	if n != 2 {
+		t.Errorf("清理后剩 %d 个键，应只剩 2 个", n)
+	}
+	if !l.Allow("verify/s/a", long, t0.Add(16*time.Minute)) {
+		t.Error("窗口过去后仍被拒")
 	}
 }

@@ -313,12 +313,12 @@ P2="$("${CTL2[@]}" 2>/dev/null | jget proof_problem 2>/dev/null || true)"
 echo "$P2" | grep -q "撤销" && ok "A 的旧状态副本起来后得知自己已被撤销：$P2" || bad "旧状态副本的状态：$P2"
 in_ns "$A" timeout 5 bash -c "exec 3<>/dev/tcp/${VIP[b]}/22" 2>/dev/null && bad "旧状态副本还能连上 B" || ok "旧状态副本连不上 B 的 SSH"
 kill_tree "$COPY"; in_ns "$A" nft delete table inet qiao_guard 2>/dev/null || true
-r="$(rc in_ns "$A" "$NI" uninstall --root "${R[a]}" --component qiao-client --state-dir "$W/a" --systemctl "$W/svc/systemctl-a")"; cp "$W/last.out" "$OUT/uninstall-after-leave.txt"
+r="$(rc in_ns "$A" "$NI" uninstall --yes --root "${R[a]}" --component qiao-client --state-dir "$W/a" --systemctl "$W/svc/systemctl-a")"; cp "$W/last.out" "$OUT/uninstall-after-leave.txt"
 [ "$r" = 0 ] && [ ! -e "$(IB a qiaod)" ] && [ ! -e "${R[a]}/etc/systemd/system/qiao-guard.service" ] && [ ! -e "${R[a]}/opt/qiao" ] && ! grep -q "状态目录.*保留" "$W/last.out" \
   && ok "退网后卸载：程序、链接与两个单元都删掉，本机信任与退网说明留下" || bad "A 卸载：退出码 $r：$(tail -3 "$W/last.out")"
 
 say "== 8 B 先卸载、再离线退网"
-r="$(rc in_ns "$B" "$NI" uninstall --root "${R[b]}" --component qiao-client --state-dir "$W/b" --systemctl "$W/svc/systemctl-b")"; cp "$W/last.out" "$OUT/uninstall-state-kept.txt"
+r="$(rc in_ns "$B" "$NI" uninstall --yes --root "${R[b]}" --component qiao-client --state-dir "$W/b" --systemctl "$W/svc/systemctl-b")"; cp "$W/last.out" "$OUT/uninstall-state-kept.txt"
 [ "$r" = 0 ] && grep -q "留下了 /etc/systemd/system/qiao-guard.service：本机状态还在" "$W/last.out" && grep -q "这台设备仍是组网成员" "$W/last.out" \
   && [ -f "${R[b]}/etc/systemd/system/qiao-guard.service" ] && [ ! -e "${R[b]}/etc/systemd/system/qiaod.service" ] && [ -d "$W/b" ] && [ -z "$(pidof_unit b qiaod.service)" ] \
   && ok "B 卸载程序：状态还在，留下 qiao-guard.service（回退前的新版本带来的）并提示仍是成员、要退网用 qiao-install leave" || bad "B 卸载：退出码 $r：$(tail -4 "$W/last.out")"

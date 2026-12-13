@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -117,11 +116,16 @@ func main() {
 		id := fs.String("id", "", "入网申请编号")
 		reason := fs.String("reason", "", "原因（会显示给申请设备）")
 		fs.Parse(args)
+		if *id == "" {
+			err = cli.Usagef("需要 --id 入网申请编号")
+			break
+		}
 		err = withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
-			if *id == "" {
-				return errors.New("需要 --id")
+			if err := gw.Reject(ctx, a, control.RejectPayload{EnrollmentID: *id, Reason: *reason}); err != nil {
+				return err
 			}
-			return gw.Reject(ctx, a, control.RejectPayload{EnrollmentID: *id, Reason: *reason})
+			fmt.Printf("已拒绝入网申请 %s。申请设备下次查询时会看到结果；它要入网须重新申请。\n", cleanLine(*id))
+			return nil
 		})
 	case "devices":
 		history := fs.String("history", "", "设备编号：列出它的续证与改名历史")
@@ -136,7 +140,7 @@ func main() {
 	case "revoke":
 		dev := fs.String("device", "", "设备编号")
 		fs.Parse(args)
-		err = withAdmin(ctx, c, func(a *admin.Admin) error { return a.Revoke(ctx, *dev) })
+		err = cmdRevoke(ctx, c, *dev)
 	case "backup":
 		out := fs.String("out", "", "写入加密备份的新文件（仅属主可读）")
 		secretFile := fs.String("secret-file", "", "备份秘密文件；不给时用 --unlock-file 的解锁秘密")
@@ -161,26 +165,9 @@ func main() {
 		pub := fs.String("pub", "", "网关安装时导出的隧道公钥文件")
 		out := fs.String("out", "", "写入证书的文件")
 		replace := fs.Bool("replace", false, "网关已登记另一把公钥时仍然更换")
+		yes := fs.Bool("yes", false, "--replace：不再询问（非交互时必须给出）")
 		fs.Parse(args)
-		err = withAdmin(ctx, c, func(a *admin.Admin) error {
-			data, err := os.ReadFile(*pub)
-			if err != nil {
-				return fmt.Errorf("需要 --pub：%w", err)
-			}
-			raw, err := hex.DecodeString(strings.TrimSpace(string(data)))
-			if err != nil {
-				return errors.New("公钥文件格式不对")
-			}
-			pem, err := a.GatewayCert(ctx, raw, *replace)
-			if err != nil {
-				return err
-			}
-			if *out == "" {
-				return errors.New("需要 --out")
-			}
-			fmt.Printf("网关隧道公钥指纹：%s\n请与网关安装时显示的指纹核对一致后，再把证书交给网关。\n", core.KeyFingerprint(raw))
-			return os.WriteFile(*out, pem, 0o644)
-		})
+		err = cmdGatewayCert(ctx, c, *pub, *out, *replace, *yes)
 	case "policy":
 		if len(args) > 0 && (args[0] == "drafts" || args[0] == "show" || args[0] == "sign" || args[0] == "reject") {
 			err = cmdDrafts(ctx, c, fs, args[0], args[1:])
@@ -229,7 +216,13 @@ func main() {
 		os.Exit(cli.ExitUsage)
 	}
 	if err != nil {
-		cli.Die(program, cli.ExitFailed, err)
+		// 错误信息里可能带着网关给的文字：过滤终端控制字符后再打印。参数错误的退出码是 ExitUsage。
+		code := cli.ExitFailed
+		var ue *cli.UsageError
+		if errors.As(err, &ue) {
+			code = cli.ExitUsage
+		}
+		cli.Die(program, code, errors.New(cleanText(err.Error())))
 	}
 }
 
@@ -374,10 +367,10 @@ func cmdPending(ctx context.Context, c common) error {
 		for _, it := range items {
 			rv, err := a.Inspect(it.Request, it.CandidateIP)
 			if err != nil {
-				fmt.Printf("%s\t（申请无效，建议拒绝：%v）\n", it.EnrollmentID, err)
+				fmt.Printf("%s\t（申请无效，建议拒绝：%s）\n", cleanLine(it.EnrollmentID), cleanLine(err.Error()))
 				continue
 			}
-			fmt.Printf("编号 %s\n  名称 %s\n  候选地址 %s\n  指纹 %s\n", it.EnrollmentID, rv.Name, rv.CandidateIP, rv.Fingerprint)
+			fmt.Printf("编号 %s\n  名称 %s\n  候选地址 %s\n  指纹 %s\n", cleanLine(it.EnrollmentID), cleanLine(rv.Name), cleanLine(rv.CandidateIP), rv.Fingerprint)
 		}
 		if len(items) > 0 {
 			fmt.Println("批准前，请与设备屏幕上显示的指纹逐位核对；指纹以设备一侧为准。")
@@ -401,7 +394,7 @@ func cmdPending(ctx context.Context, c common) error {
 		fmt.Println("申请退网、等待撤销的设备：")
 		for _, l := range leaves {
 			d := names[l.DeviceID]
-			fmt.Printf("  %s\t%s\t%s\t申请于 %s\n", d.Name, l.DeviceID, d.Fingerprint, time.Unix(l.RequestedAt, 0).Format("2006-01-02 15:04"))
+			fmt.Printf("  %s\t%s\t%s\t申请于 %s\n", d.Name, cleanLine(l.DeviceID), d.Fingerprint, time.Unix(l.RequestedAt, 0).Format("2006-01-02 15:04"))
 		}
 		fmt.Println("核对后撤销：qiao-admin revoke --device 设备编号。撤销后这台设备的身份失效，不能撤回；它要回来须重新入网。")
 		return nil
@@ -410,7 +403,7 @@ func cmdPending(ctx context.Context, c common) error {
 
 func cmdApprove(ctx context.Context, c common, id, fp string, life time.Duration) error {
 	if id == "" || fp == "" {
-		return errors.New("需要 --id 与 --fingerprint（从设备屏幕带外读到的完整指纹）")
+		return cli.Usagef("需要 --id 与 --fingerprint（从设备屏幕带外读到的完整指纹）")
 	}
 	if err := checkLifetime(life); err != nil {
 		return err
@@ -492,19 +485,19 @@ const (
 
 func cmdSigner(ctx context.Context, c common, life, every, pollEvery time.Duration, once bool, cp checkpointOpts) error {
 	if cp.every < 0 || cp.keep <= 0 {
-		return errors.New("--checkpoint-every 不能为负，--checkpoint-keep 须大于 0")
+		return cli.Usagef("--checkpoint-every 不能为负，--checkpoint-keep 须大于 0")
 	}
 	if life <= 0 || life > freshness.DefaultMaxProofLifetime {
-		return fmt.Errorf("--lifetime 须在 0 与 %s 之间", freshness.DefaultMaxProofLifetime)
+		return cli.Usagef("--lifetime 须在 0 与 %s 之间", freshness.DefaultMaxProofLifetime)
 	}
 	if every <= 0 {
 		every = life / 3
 	}
 	if every >= life {
-		return errors.New("--interval 须小于 --lifetime，否则证明会在续签之前到期")
+		return cli.Usagef("--interval 须小于 --lifetime，否则证明会在续签之前到期")
 	}
 	if pollEvery <= 0 || pollEvery > every {
-		return errors.New("--poll 须大于 0、不大于 --interval")
+		return cli.Usagef("--poll 须大于 0、不大于 --interval")
 	}
 	// 签名器不得与网关同机：网关被控时不应同时拿到签发新鲜度证明的能力（部署参数“状态签名器承载点”）。
 	if _, err := os.Stat(filepath.Join(cli.DefaultGatewayDir, "gateway.json")); err == nil {
@@ -562,11 +555,19 @@ func cmdSigner(ctx context.Context, c common, life, every, pollEvery time.Durati
 			return fmt.Errorf("未发布：刚签的证明验不过：%w", err)
 		}
 		if p.Sequence != latestSeq {
-			if err := checkpoint.CheckLatest(cp.dir, sg.Trust, p); err != nil {
+			bad, err := checkpoint.CheckLatest(cp.dir, sg.Trust, p)
+			if errors.Is(err, checkpoint.ErrAhead) {
 				if herr := sg.Halt(ctx); herr != nil {
 					log.Error("置恢复模式失败", "error", herr)
 				}
 				return fmt.Errorf("%w：%v", errDiverged, err)
+			}
+			if err != nil {
+				// 记录在而读不出：不知道它是不是比本机新，这一轮不覆盖、不发布，修好独立盘后自动继续。
+				return fmt.Errorf("未发布：%w", err)
+			}
+			if bad != "" {
+				log.Warn("独立盘上原有的最新提交记录验不过（损坏，或属于别的网络、上一个信任世代），已改名留存，另写新的", "file", bad)
 			}
 			bindings, certs, names, err := sg.Devices(ctx)
 			if err != nil {

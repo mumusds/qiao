@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,10 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mumusds/qiao/desktop"
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/desktopui"
 	"github.com/mumusds/qiao/internal/endpoint"
+	"github.com/mumusds/qiao/internal/gateway/conf"
 	"github.com/mumusds/qiao/internal/hostnet"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/release"
@@ -41,7 +44,7 @@ const (
 )
 
 func leave(args []string) (int, error) {
-	fs := flag.NewFlagSet(program+" leave", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "leave", "[--dir 状态目录] [--unlock-file 文件] [--wait-revoke 时长 | --no-wait] [--yes]")
 	root := fs.String("root", "/", "安装根；实验网指向暂存目录")
 	dir := fs.String("dir", "", "客户端状态目录；默认 /var/lib/qiao/client（在安装根下）")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（与 qiaod 的相同）；用 --unlock-local 安装的不用给")
@@ -49,17 +52,18 @@ func leave(args []string) (int, error) {
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
 	timeout := fs.Duration("notify-timeout", defaultLeaveTimeout, "与网关每次通信等应答的最长时间；连不上网关按离线卸载处理")
 	waitRevoke := fs.Duration("wait-revoke", defaultWaitRevoke, "通知网关后等管理员撤销的最长时间；确认撤销后才擦除密钥（CL-06）")
-	noWait := fs.Bool("no-wait", false, "不等撤销，立即清理（按离线卸载处理，留下待远端撤销的提示）")
-	fs.Parse(args)
-	if fs.NArg() != 0 || *timeout <= 0 || *waitRevoke <= 0 {
-		return cli.ExitUsage, errors.New("用法：qiao-install leave [--dir 状态目录] [--unlock-file 文件] [--wait-revoke 时长 | --no-wait] [--yes]")
+	noWait := fs.Bool("no-wait", false, "不等撤销，立即清理（按离线卸载处理，留下待远端撤销的提示）；读不出本机身份或授权密钥时只有加它才清理")
+	cli.ParseFlags(fs, args, 0)
+	if *timeout <= 0 || *waitRevoke <= 0 {
+		return cli.ExitUsage, errors.New("--notify-timeout 与 --wait-revoke 须为正的时长，如 15s、10m")
 	}
-	d := *dir
-	if d == "" {
+	d := filepath.Clean(*dir)
+	if *dir == "" {
 		d = filepath.Join(*root, cli.DefaultClientDir)
 	}
-	if _, err := os.Stat(d); err != nil {
-		return cli.ExitFailed, fmt.Errorf("没有客户端状态目录 %s：本机没有入网，或已经退网", d)
+	// 先认清目录：退网要擦除并删掉整个目录，给错了（例如网关的状态目录）不能照删。
+	if err := checkClientDir(d); err != nil {
+		return cli.ExitFailed, err
 	}
 	if err := cli.LockDir(d); err != nil {
 		return cli.ExitFailed, err
@@ -97,10 +101,22 @@ func leave(args []string) (int, error) {
 	fmt.Println("退网先撤销，再删除本机密钥与服务（CL-06）：")
 	fmt.Println("  1. 停止 qiaod，取消 qiaod 与 qiao-guard 的开机启动：本机的组网流量全部停止，出站保护仍在")
 	fmt.Println("  2. 告诉网关本机要退网，网关记为待撤销；撤销只能由管理员在签发端执行")
-	fmt.Printf("  3. 等管理员撤销本机，直到本机收到签名的撤销状态（最多等 %s）\n", *waitRevoke)
+	fmt.Printf("  3. 等管理员撤销本机，直到本机收到签名的撤销状态（最多等 %s）\n", control.DurationText(*waitRevoke))
 	fmt.Printf("  4. 撤掉出站保护：之后发往 %s 的包按系统路由发出，可能从物理网卡明文发出（L140）\n", overlay)
 	fmt.Printf("  5. 擦除本机密钥，删除状态目录 %s 与升级留下的状态快照；本机不能再以这个身份入网\n", d)
 	fmt.Println("连不上网关或加了 --no-wait 时不等第 3 步，照样清理，并留下待远端撤销的提示（离线卸载）。")
+	// 通知网关要用本机授权密钥签名：在改动任何东西之前确认拿得到。拿不到时不悄悄按离线卸载处理——
+	// 多半只是忘了给 --unlock-file，那样会在没通知网关的情况下把密钥擦掉；确实拿不到的，加 --no-wait 明确选择离线卸载。
+	var auth *keystore.Key
+	var keyErr error
+	if idErr == nil {
+		if auth, keyErr = loadAuth(d, *unlockFile); keyErr == nil {
+			defer auth.Destroy()
+		}
+	}
+	if err := leaveBlocked(idErr, keyErr, *noWait); err != nil {
+		return cli.ExitFailed, err
+	}
 	if !*yes {
 		if !cli.IsTTY(os.Stdin) {
 			return cli.ExitUsage, errors.New("非交互运行须加 --yes")
@@ -128,14 +144,11 @@ func leave(args []string) (int, error) {
 
 	// 2. 通知网关
 	notified, confirmed, why := false, false, ""
-	var auth *keystore.Key
 	if idErr != nil {
 		why = "读不出本机身份"
-	} else if k, err := loadAuth(d, *unlockFile); err != nil {
-		why = "读不出本机授权密钥：" + err.Error()
+	} else if keyErr != nil {
+		why = "读不出本机授权密钥：" + keyErr.Error()
 	} else {
-		auth = k
-		defer auth.Destroy()
 		err := notifyLeave(ctx, auth, en, now, *timeout)
 		var ae *control.APIError
 		switch {
@@ -159,10 +172,10 @@ func leave(args []string) (int, error) {
 
 	// 3. 等撤销：只认本机已验签的状态，不认网关的一面之词
 	if notified && !*noWait {
-		fmt.Printf("等管理员在签发端运行 qiao-admin revoke --device %s（最多 %s）……\n", devID, *waitRevoke)
+		fmt.Printf("等管理员在签发端运行 qiao-admin revoke --device %s（最多 %s）……\n", devID, control.DurationText(*waitRevoke))
 		var last string
 		if confirmed, last = waitRevoked(ctx, d, en, auth, *waitRevoke, *timeout); !confirmed {
-			fmt.Printf("✗ %s 内没有确认撤销：%s\n", *waitRevoke, last)
+			fmt.Printf("✗ %s 内没有确认撤销：%s\n", control.DurationText(*waitRevoke), last)
 			fmt.Println("本机保持：qiaod 已停止、不再开机启动，出站保护仍在，密钥与状态目录保留。")
 			fmt.Println("管理员撤销后再运行 qiao-install leave 完成清理；不能等的话加 --no-wait，按离线卸载处理。")
 			return cli.ExitPending, nil
@@ -197,13 +210,57 @@ func leave(args []string) (int, error) {
 	if *unlockFile != "" {
 		fmt.Printf("解锁秘密文件 %s 没有删：它是部署时放的，不再需要就删掉。\n", *unlockFile)
 	}
+	// 托盘是 qiao-install client 在默认安装位置装的；别的状态目录（测试、同机多实例）没装过，不动系统目录。
+	if d == filepath.Join(*root, cli.DefaultClientDir) {
+		removeTray(*root)
+	}
 	fmt.Println("程序还在：要删程序运行 qiao-install uninstall --component qiao-client。")
 	if !confirmed {
-		fmt.Printf("待远端撤销：请管理员在签发端运行 qiao-admin revoke --device %s。说明已写在 %s\n", orUnknown(devID), note)
+		fmt.Printf("待远端撤销：请管理员在签发端运行 qiao-admin revoke --device %s。说明已写在 %s\n", orUnknown(devID), filepath.Join(*root, note))
 		return cli.ExitPending, nil
 	}
-	fmt.Printf("说明已写在 %s\n", note)
+	fmt.Printf("说明已写在 %s\n", filepath.Join(*root, note))
 	return cli.ExitOK, nil
+}
+
+// checkClientDir 核对 dir 是客户端状态目录：有入网状态文件，且不是网关的状态目录。
+func checkClientDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("没有客户端状态目录 %s：本机没有入网，或已经退网", dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, conf.FileConfig)); err == nil {
+		return fmt.Errorf("%s 是网关的状态目录，不是客户端的：没有改动。退网只用于入网的设备，--dir 给客户端状态目录（默认 %s）", dir, cli.DefaultClientDir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, clientStateFile)); err != nil {
+		return fmt.Errorf("%s 不是客户端状态目录（里面没有 %s）：没有改动。--dir 给 qiao-install client 用的那个目录（默认 %s）", dir, clientStateFile, cli.DefaultClientDir)
+	}
+	return nil
+}
+
+// clientStateFile 是客户端状态目录里的入网状态文件（internal/endpoint 从申请入网起就写它）。
+const clientStateFile = "state.json"
+
+// leaveBlocked 决定读不出本机身份或授权密钥时是否停下：没加 --no-wait 就停，什么都不改。
+func leaveBlocked(idErr, keyErr error, noWait bool) error {
+	switch {
+	case noWait || (idErr == nil && keyErr == nil):
+		return nil
+	case idErr != nil:
+		return fmt.Errorf("读不出本机身份，不能通知网关：没有改动。确实要在不通知网关的情况下清理，加 --no-wait（按离线卸载处理，之后请管理员撤销这台设备）")
+	}
+	return fmt.Errorf("读不出本机授权密钥（%v），不能通知网关：没有改动。用解锁秘密文件安装的请给 --unlock-file（与 qiaod 用的相同）；确实拿不到，加 --no-wait 按离线卸载处理", keyErr)
+}
+
+// removeTray 移除 qiao-install client 装的桌面托盘；失败只提示，不影响退网或卸载的结果。
+func removeTray(root string) {
+	r, err := desktopui.Apply(desktop.Files, desktopui.Options{Mode: desktopui.ModeCLI, Root: root})
+	switch {
+	case err != nil:
+		fmt.Printf("注意：移除桌面托盘失败：%v\n", err)
+	case r.Removed:
+		fmt.Println("桌面托盘 qiao-tray 已移除（已登录的图形会话里它会在下次登录时消失）。")
+	}
 }
 
 // loadAuth 解锁并读出本机授权密钥。
@@ -282,18 +339,23 @@ func checkGW(ctx context.Context, dir string, en *endpoint.Enrolled, auth *keyst
 	return false, "管理员还没有撤销"
 }
 
-// eraseState 擦除状态目录里的密钥文件与本地解锁秘密，再删除整个目录。
+// eraseState 擦除状态目录（含子目录）里的密钥文件与本地解锁秘密，再删除整个目录。
 func eraseState(dir string) error {
-	es, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range es {
-		if n := e.Name(); strings.HasSuffix(n, ".key") || n == cli.LocalUnlockFile {
-			if err := keystore.Erase(filepath.Join(dir, n)); err != nil {
-				return fmt.Errorf("擦除 %s 失败：%w", n, err)
+	// 连子目录一起找：换世代时归档的旧状态（archive/gen-*/）里也有旧密钥。不进符号链接指向的目录。
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n := e.Name(); !e.IsDir() && (strings.HasSuffix(n, ".key") || n == cli.LocalUnlockFile) {
+			if err := keystore.Erase(p); err != nil {
+				rel, _ := filepath.Rel(dir, p)
+				return fmt.Errorf("擦除 %s 失败：%w", rel, err)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	return os.RemoveAll(dir)
 }
@@ -359,19 +421,39 @@ func writeLeaveNote(root, devID, who string, notified, confirmed bool, why strin
 }
 
 func uninstall(args []string) (int, error) {
-	fs := flag.NewFlagSet(program+" uninstall", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "uninstall", "--component 组件 [--yes]")
 	root := fs.String("root", "/", "安装根；实验网指向暂存目录")
 	component := fs.String("component", "", "要卸载的组件："+strings.Join(release.Components, "、"))
-	stateDir := fs.String("state-dir", "", "组件的状态目录（只用来提示是否保留）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	stateDir := fs.String("dir", "", "组件的状态目录（只用来提示是否保留）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	fs.StringVar(stateDir, "state-dir", "", "同 --dir（旧名）")
 	systemctl := fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
-	fs.Parse(args)
-	info, ok := components[*component]
-	if fs.NArg() != 0 || !ok {
-		return cli.ExitUsage, errors.New("用法：qiao-install uninstall --component 组件")
+	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
+	cli.ParseFlags(fs, args, 0)
+	info, err := componentOf(*component)
+	if err != nil {
+		return cli.ExitUsage, err
 	}
-	sd := *stateDir
-	if sd == "" {
+	sd := filepath.Clean(*stateDir)
+	if *stateDir == "" {
 		sd = filepath.Join(*root, info.stateDir)
+	}
+	// 没装就到此为止，不在安装根下新建任何东西。
+	cur := release.CurrentVersion(*root, *component)
+	if cur == "" {
+		return cli.ExitFailed, fmt.Errorf("没有装 %s（安装根 %s）", *component, *root)
+	}
+	if !*yes {
+		fmt.Printf("将卸载 %s %s：停止并取消它的服务，删除 /%s/%s、/%s 里指向它的程序与它的服务单元。状态目录 %s 与本机信任不动。\n",
+			*component, cur, release.OptDir, *component, release.BinDir, sd)
+		if !cli.IsTTY(os.Stdin) {
+			return cli.ExitUsage, errors.New("非交互运行须加 --yes")
+		}
+		fmt.Print("确认卸载请输入 yes：")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if strings.TrimSpace(line) != "yes" {
+			fmt.Println("没有卸载，什么都没改。")
+			return cli.ExitFailed, nil
+		}
 	}
 	ld, err := release.EnsureLockDir(*root)
 	if err != nil {
@@ -395,10 +477,6 @@ func uninstall(args []string) (int, error) {
 		if _, err := os.Stat(filepath.Join(sd, hostnet.GuardFileName)); err == nil {
 			keep = append(keep, guardUnit)
 		}
-	}
-	cur := release.CurrentVersion(*root, *component)
-	if cur == "" {
-		return cli.ExitFailed, fmt.Errorf("没有装 %s", *component)
 	}
 	shipped, err := release.ShippedUnits(*root, *component)
 	if err != nil {
@@ -436,6 +514,9 @@ func uninstall(args []string) (int, error) {
 		} else {
 			fmt.Printf("留下了 %s：与包里的不同（改过），请自行处理\n", u)
 		}
+	}
+	if *component == "qiao-client" {
+		removeTray(*root)
 	}
 	fmt.Printf("本机信任（发布根与高水位）保留在 /%s：以后重装不会接受更旧的发行\n", release.TrustDir)
 	if kept {

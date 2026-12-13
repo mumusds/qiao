@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mumusds/qiao/internal/admin"
@@ -16,6 +18,7 @@ import (
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // 签发端的加密备份、恢复与核对（T10、T13、ADR 0020）。
@@ -26,7 +29,7 @@ import (
 
 func cmdBackup(ctx context.Context, c common, out, secretFile string) error {
 	if out == "" {
-		return errors.New("需要 --out")
+		return cli.Usagef("需要 --out")
 	}
 	dir := c.dir
 	secret, err := cli.BackupSecret(*dir, secretFile, *c.unlockFile, false)
@@ -41,7 +44,11 @@ func cmdBackup(ctx context.Context, c common, out, secretFile string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp("", "qiao-admin-backup-") // 0700：快照与原库一样敏感，用完即删
+	// 明文快照与原库一样敏感：放在状态目录里（0700，与原库同一块盘、同样的保护），不放系统临时目录；
+	// 读进内存后立刻删掉。收到中断信号时快照中止，下面的清理照常执行。
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	tmp, err := os.MkdirTemp(*dir, ".backup-")
 	if err != nil {
 		return err
 	}
@@ -54,6 +61,12 @@ func cmdBackup(ctx context.Context, c common, out, secretFile string) error {
 	data, err := os.ReadFile(snap)
 	if err != nil {
 		return err
+	}
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.New("已中断，没有写出备份")
 	}
 	files, others, err := keystore.ReadDirFiles(*dir, admin.BackupSkip)
 	if err != nil {
@@ -73,9 +86,14 @@ func cmdBackup(ctx context.Context, c common, out, secretFile string) error {
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
+		os.Remove(out)
 		return err
 	}
 	if err := f.Close(); err != nil {
+		os.Remove(out)
+		return err
+	}
+	if err := store.SyncDir(filepath.Dir(out)); err != nil {
 		return err
 	}
 	names := make([]string, 0, len(files))
@@ -96,7 +114,7 @@ func cmdBackup(ctx context.Context, c common, out, secretFile string) error {
 
 func cmdRestore(ctx context.Context, c common, from, secretFile string) error {
 	if from == "" {
-		return errors.New("需要 --from")
+		return cli.Usagef("需要 --from")
 	}
 	dir := c.dir
 	if ents, err := os.ReadDir(*dir); err == nil && len(ents) > 0 {
@@ -169,6 +187,9 @@ func cmdRestore(ctx context.Context, c common, from, secretFile string) error {
 		return err
 	}
 	done = true
+	if err := store.SyncDir(filepath.Dir(clean)); err != nil {
+		return err
+	}
 	fmt.Printf("管理端已从备份恢复到 %s\n", clean)
 	fmt.Printf("  备份时间  %s\n", time.Unix(hdr.CreatedAt, 0).Format("2006-01-02 15:04:05"))
 	fmt.Printf("  网络      %s（第 %d 代）\n", trust.NetworkID, trust.Generation)
@@ -188,7 +209,7 @@ func (e *evidenceFlag) Set(v string) error { *e = append(*e, v); return nil }
 
 func cmdReconcile(ctx context.Context, c common, files []string, margin uint64, noGateway bool) error {
 	if margin == 0 {
-		return errors.New("--margin 须大于 0")
+		return cli.Usagef("--margin 须大于 0")
 	}
 	var evs []admin.Evidence
 	for _, p := range files {
@@ -269,6 +290,10 @@ func printReconcile(r *admin.ReconcileReport, err error) {
 	v := r.BaseVersions
 	fmt.Printf("基准    %s：状态序号 %d；策略 %d、成员 %d、撤销 %d\n", r.Base, r.BaseSeq, v[0], v[1], v[2])
 	fmt.Printf("登记簿  活跃 %d 台、已撤销 %d 台；补登 %d 台、更新 %d 台\n", r.Active, r.Revoked, r.Added, r.Updated)
+	if len(r.KeptRevoked) > 0 {
+		// 本机已撤销、证据里却还是成员：撤销是在签名器提交之前做的。撤销不可逆，保持撤销，随新的一版发布。
+		fmt.Printf("保持撤销  %s（本机登记簿里已撤销，证据里还是成员：撤销不因证据撤回）\n", strings.Join(r.KeptRevoked, " "))
+	}
 	n := r.NewVersions
 	fmt.Printf("新的一版  状态序号 %d；策略 %d、成员 %d、撤销 %d\n", r.NewSeq, n[0], n[1], n[2])
 	fmt.Println("管理端已解除恢复模式。")

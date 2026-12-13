@@ -85,6 +85,7 @@ func Uninstall(root, component string, keep []string) (*Removed, error) {
 	names := slices.Sorted(maps.Keys(shipped))
 	for _, u := range names {
 		p := filepath.Join(root, UnitDir, u)
+		os.Remove(p + UnitNewSuffix) // 安装时因为单元被改过而放在旁边的新单元：程序都卸了，不再留
 		if slices.Contains(keep, u) {
 			res.KeptUnits = append(res.KeptUnits, filepath.Join("/", UnitDir, u))
 			continue

@@ -8,6 +8,7 @@ import (
 
 	"rsc.io/qr"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/gateway/auth"
 )
 
@@ -74,10 +75,22 @@ func (s *Server) totpStart(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/account")
 		return
 	}
-	if _, err := s.cfg.Auth.Start(r.Context(), auth.PurposeTOTPEnroll, se.Email, se.CSRF, source(r)); err != nil {
+	ch, err := s.cfg.Auth.Start(r.Context(), auth.PurposeTOTPEnroll, se.Email, se.CSRF, limitKey(r))
+	switch {
+	case err != nil:
 		s.cfg.Log.Error("发起开启动态码失败", "error", err)
+		s.accountView(w, r, se, "确认邮件没有发出：服务暂时不可用，请稍后再试。", "")
+	case ch != nil && ch.Held:
+		s.accountView(w, r, se, s.heldText(), "")
+	default:
+		redirect(w, r, "/account")
 	}
-	redirect(w, r, "/account")
+}
+
+// heldText 说明“这一次没有发信”。
+func (s *Server) heldText() string {
+	return "这一次没有发出新的确认邮件：距上次发送不到 " + control.DurationText(s.cfg.Auth.Options().ResendAfter) +
+		"，或短时间内发送次数过多。已收到的验证码在有效期内仍然可用；没有收到时请稍后再试。"
 }
 
 // setupView 显示配对二维码与密钥（只此一次）。se 为受限恢复会话时不显示导航。
@@ -215,6 +228,7 @@ type opData struct {
 	Op, Intro, Button string
 	Danger, Pending   bool
 	Email, OldMasked  string
+	CodeTTL           string
 }
 
 func (s *Server) op(w http.ResponseWriter, r *http.Request) (*auth.Session, string, secOp, bool) {
@@ -242,7 +256,7 @@ func (s *Server) opView(w http.ResponseWriter, r *http.Request, se *auth.Session
 	}
 	p := s.base(r, op.title, se, "")
 	p.Flash = flash
-	s.render(w, http.StatusOK, "secure_op", opData{p, name, op.intro, op.button, op.danger, pend != nil, email, auth.MaskEmail(se.Email)})
+	s.render(w, http.StatusOK, "secure_op", opData{p, name, op.intro, op.button, op.danger, pend != nil, email, auth.MaskEmail(se.Email), control.DurationText(s.cfg.Auth.Options().CodeTTL)})
 }
 
 func (s *Server) opPage(w http.ResponseWriter, r *http.Request) {
@@ -258,11 +272,16 @@ func (s *Server) opStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := r.PostForm.Get("email")
-	if err := s.cfg.Auth.StartSecure(r.Context(), se, op.purpose, email, source(r)); err != nil {
+	ch, err := s.cfg.Auth.StartSecure(r.Context(), se, op.purpose, email, limitKey(r))
+	if err != nil {
 		s.opView(w, r, se, name, op, s.codeErr(err, "发起账号安全操作失败"), email)
 		return
 	}
-	s.opView(w, r, se, name, op, "", email)
+	flash := ""
+	if ch != nil && ch.Held {
+		flash = s.heldText()
+	}
+	s.opView(w, r, se, name, op, flash, email)
 }
 
 // opConfirm 核对邮件码（更换邮箱时两个）与当前动态码，做这项操作。

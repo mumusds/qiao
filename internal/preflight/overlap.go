@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/hex"
 	"fmt"
+	"github.com/mumusds/qiao/internal/hostnet"
 	"io"
 	"net"
 	"net/netip"
@@ -52,8 +53,10 @@ func FindConflicts(overlay netip.Prefix, nets []LocalNet, ownTun string) []Confl
 	return out
 }
 
-// LocalNets 读取本机当前的 IPv4 接口地址与路由表。不需要特权。
-// 容器网桥、其他 VPN 的隧道口、LAN、VPC 都会以接口地址或路由的形式出现在这里。
+// LocalNets 读取本机当前的 IPv4 接口地址、主路由表（/proc/net/route）与其余路由表里的单播路由
+// （策略路由，经 hostnet 的只读 netlink 转储）。不需要特权。
+// 容器网桥、LAN、VPC 的网段以接口地址或主表路由出现；只把路由放进别的路由表的 VPN 由第三项覆盖。
+// 其余路由表读不出时不算失败：前两项照常返回。
 func LocalNets() ([]LocalNet, error) {
 	var out []LocalNet
 	ifs, err := net.Interfaces()
@@ -86,7 +89,13 @@ func LocalNets() ([]LocalNet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, routes...), nil
+	out = append(out, routes...)
+	if more, err := hostnet.PolicyRoutesV4(); err == nil {
+		for _, r := range more {
+			out = append(out, LocalNet{Prefix: r.Prefix, Iface: r.Iface, Source: fmt.Sprintf("路由（表 %d）", r.Table)})
+		}
+	}
+	return out, nil
 }
 
 // parseProcRoute 解析 /proc/net/route。目的地址与掩码是小端十六进制。

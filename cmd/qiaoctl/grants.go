@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
@@ -47,7 +45,7 @@ func forText(sec uint64) string {
 	case 24 * 3600:
 		return "24 小时"
 	}
-	return (time.Duration(sec) * time.Second).String()
+	return control.DurationText(time.Duration(sec) * time.Second)
 }
 
 // allowedDurations 给出在中央上限与申请时长之内可批准的选项（UX-06）。
@@ -109,7 +107,7 @@ func span(r *ipc.Row, now time.Time) string {
 	if !end.After(now) {
 		return "已于 " + end.Local().Format("2006-01-02 15:04:05 MST") + " 到期"
 	}
-	return fmt.Sprintf("剩余 %s（至 %s）", end.Sub(now).Round(time.Second), end.Local().Format("2006-01-02 15:04:05 MST"))
+	return fmt.Sprintf("剩余 %s（至 %s）", control.DurationText(end.Sub(now)), end.Local().Format("2006-01-02 15:04:05 MST"))
 }
 
 var serviceText = map[string]string{"open": "有服务应答", "refused": "对端主机拒绝连接（该端口没有服务在监听）", "timeout": "无响应（对端未放行、服务挂起或被对端防火墙丢弃）",
@@ -154,10 +152,10 @@ func card(st *ipc.Status, r *ipc.Row) {
 	peer := nameOf(r.PeerName, r.PeerIP, r.Peer)
 	if r.Direction == "in" {
 		fmt.Printf("%s 申请访问本机 %s 的 %s，申请 %s\n", peer, me, target(r.Proto, r.Port), forText(r.Seconds))
-		fmt.Printf("  方向　　　　入口（对方访问本机）\n  来源设备　　%s　编号 %s\n  来源身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
+		fmt.Printf("  方向　　　　入站（对方访问本机）\n  来源设备　　%s　编号 %s\n  来源身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
 	} else {
 		fmt.Printf("本机 %s 申请访问 %s 的 %s，申请 %s\n", me, peer, target(r.Proto, r.Port), forText(r.Seconds))
-		fmt.Printf("  方向　　　　出口（本机访问对方）\n  目的设备　　%s　编号 %s\n  目的身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
+		fmt.Printf("  方向　　　　出站（本机访问对方）\n  目的设备　　%s　编号 %s\n  目的身份指纹 %s\n  本机身份指纹 %s\n", peer, r.Peer, dash(r.PeerFingerprint), st.Self.Fingerprint)
 	}
 	if r.Proto == core.ProtoAny && r.Direction == "in" {
 		fmt.Println("  " + allPortsWarning)
@@ -265,6 +263,9 @@ func printRows(title string, rows []ipc.Row, arrow string, pending int) {
 	}
 }
 
+// opName 是出错信息里对操作的称呼。
+var opName = map[string]string{"deny": "拒绝", "withdraw": "立即阻断", "shorten": "缩短"}
+
 type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
@@ -299,12 +300,6 @@ func findRow(rows []ipc.Row, id string) *ipc.Row {
 		}
 	}
 	return nil
-}
-
-// isTTY 报告 f 是否是终端。/dev/null 之类的字符设备不算：要能真的向人提问。
-func isTTY(f *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
 }
 
 // parseExpect 解析 --expect “修订:摘要”。摘要可以只给前 16 位以上，由本命令对照当前申请补全。
@@ -388,53 +383,112 @@ func eventText(e grants.Event) string {
 	return s
 }
 
-func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool) error {
+func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() *ipc.Client, asJSON *bool) error {
 	ctx := context.Background()
-	id := fs.String("id", "", "申请编号")
-	dur := fs.String("for", "", "时长：1h、8h、24h 或 permanent")
-	proto := fs.String("proto", "tcp", "tcp 或 udp")
-	portArg := fs.String("port", "", "端口；\"*\" 表示全部端口")
-	nonInteractive := fs.Bool("non-interactive", false, "不提问；批准须同时给 --expect")
-	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile, note *string
-	var limit *int
-	var draft, yes, del, follow *bool
-	switch cmd {
-	case "request", "out":
-		to = fs.String("to", "", "目的设备的编号、组网地址或名称")
-		draft = fs.Bool("draft", false, "只建草稿，不发出")
-		subm = fs.String("submit", "", "提交这条草稿")
-		edit = fs.String("edit", "", "修改这条申请（已发出的会作为新修订重新提交，原批准作废）")
-		cancel = fs.String("cancel", "", "取消这条申请")
-		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
-		note = fs.String("note", "", "申请说明：写给对方的一句话，至多 200 个字符（可选；--edit 时给空串表示删除）")
-	case "inbox", "in":
-		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
-	case "approve":
-		expect = fs.String("expect", "", "所见申请的“修订号:摘要”；非交互批准必须给")
-		yes = fs.Bool("yes", false, "已核对卡片，不再提问（仍须 --expect）")
-		fromFile = fs.String("from-file", "", "从权限受限的文件导入事先批准的精确范围")
-	case "deny", "withdraw":
-		expect = fs.String("expect", "", "所见申请的“修订号:摘要”（可选；给了就必须相符）")
-		del = fs.Bool("delete", false, "同时从列表里删除")
-	case "shorten":
-		expect = fs.String("expect", "", "所见申请的“修订号:摘要”（可选；给了就必须相符）")
-	case "delete":
-		direction = fs.String("direction", "", "in 或 out")
-	case "simulate":
-		direction = fs.String("direction", "out", "out：本机访问对端；in：对端访问本机")
-		peer = fs.String("peer", "", "对端设备编号、组网地址或名称")
-	case "events":
-		follow = fs.Bool("follow", false, "持续等待新事件")
-	case "connections":
-		peer = fs.String("peer", "", "只看这个对端：设备编号、组网地址或名称")
-		limit = fs.Int("limit", 50, "最多显示多少条")
+	// 每个命令只登记自己的选项：写了不属于它的选项会报“未知选项”，不会被悄悄忽略。
+	// 没登记的保持零值（下面统一按零值判断），所以用变量而不是各处判空指针。
+	var id, dur, portArg, to, subm, edit, cancel, direction, peer, expect, fromFile, note string
+	proto, filter, limit := "tcp", "all", 50
+	var nonInteractive, draft, yes, del, follow bool
+	withID := func() { fs.StringVar(&id, "id", "", "申请编号") }
+	withFor := func(text string) { fs.StringVar(&dur, "for", "", text) }
+	withScope := func() {
+		fs.StringVar(&proto, "proto", "tcp", "tcp 或 udp")
+		fs.StringVar(&portArg, "port", "", "端口；\"*\" 表示全部端口（须加引号）")
 	}
-	fs.Parse(os.Args[2:])
+	withExpect := func(text string) { fs.StringVar(&expect, "expect", "", text) }
+	switch cmd {
+	case "request":
+		withFor("时长：1h、8h、24h 或 permanent；不给取永久（直到撤回），中央规则另有上限时以上限为准")
+		withScope()
+		fs.StringVar(&to, "to", "", "目的设备的编号、组网地址或名称")
+		fs.BoolVar(&draft, "draft", false, "只建草稿，不发出")
+		fs.StringVar(&subm, "submit", "", "提交这条草稿")
+		fs.StringVar(&edit, "edit", "", "修改这条申请（已发出的会作为新修订重新提交，原批准作废）")
+		fs.StringVar(&cancel, "cancel", "", "撤回这条申请（草稿则取消）")
+		fs.StringVar(&filter, "filter", "all", "不带其他选项时列出出口策略：all、pending、allowed 或 ended")
+		fs.StringVar(&note, "note", "", "申请说明：写给对方的一句话，至多 200 个字符（可选；--edit 时给空串表示删除）")
+	case "out", "inbox", "in":
+		fs.StringVar(&filter, "filter", "all", "all、pending、allowed 或 ended")
+	case "show", "check":
+		withID()
+	case "approve":
+		withID()
+		withFor("时长：1h、8h、24h 或 permanent；不给时按对方申请的时长，超出中央上限时取可批准的最长一档")
+		withExpect("所见申请的“修订号:摘要”；非交互批准必须给")
+		fs.BoolVar(&yes, "yes", false, "已核对卡片，不再提问（须同时给 --expect）")
+		fs.BoolVar(&nonInteractive, "non-interactive", false, "同 --yes（保留的旧名）")
+		fs.StringVar(&fromFile, "from-file", "", "从权限受限的文件导入事先批准的精确范围")
+	case "deny", "withdraw":
+		withID()
+		withExpect("所见申请的“修订号:摘要”（可选；给了就必须相符）")
+		fs.BoolVar(&del, "delete", false, "同时从列表里删除")
+	case "shorten":
+		withID()
+		withFor("从现在起再放行多久：1h、8h 或 24h（只能比现在的截止更早）")
+		withExpect("所见申请的“修订号:摘要”（可选；给了就必须相符）")
+	case "delete":
+		withID()
+		fs.StringVar(&direction, "direction", "", "in 或 out")
+	case "simulate":
+		withScope()
+		fs.StringVar(&direction, "direction", "out", "out：本机访问对端；in：对端访问本机")
+		fs.StringVar(&peer, "peer", "", "对端设备编号、组网地址或名称")
+	case "events":
+		fs.BoolVar(&follow, "follow", false, "持续等待新事件")
+	case "connections":
+		fs.StringVar(&peer, "peer", "", "只看这个对端：设备编号、组网地址或名称")
+		fs.IntVar(&limit, "limit", 50, "最多显示多少条")
+	}
+	parse(0)
 	seconds := uint64(grants.DefaultSeconds)
-	if *dur != "" {
+	if dur != "" {
 		var err error
-		if seconds, err = parseFor(*dur); err != nil {
+		if seconds, err = parseFor(dur); err != nil {
 			return usageErr(err.Error())
+		}
+	}
+	// 先校验参数，再连本机服务：服务没起来时，写错的参数也报成参数错误（退出码 2），不被“服务未运行”盖住。
+	if _, err := filterRows(nil, filter); err != nil {
+		return err
+	}
+	switch cmd {
+	case "show", "check", "deny", "withdraw", "shorten", "delete":
+		if id == "" {
+			return usageErr("需要 --id 申请编号")
+		}
+	case "approve":
+		if id == "" && fromFile == "" {
+			return usageErr("需要 --id 申请编号（或 --from-file 文件）")
+		}
+	}
+	switch cmd {
+	case "shorten":
+		if dur == "" || seconds == 0 {
+			return usageErr("缩短须给 --for 1h、8h 或 24h：从现在起再放行多久（只能比现在的截止更早）")
+		}
+	case "delete":
+		if direction != "in" && direction != "out" {
+			return usageErr("--direction 须为 in 或 out")
+		}
+	case "simulate":
+		if direction != "in" && direction != "out" {
+			return usageErr("--direction 须为 out 或 in")
+		}
+		if peer == "" || portArg == "" {
+			return usageErr("需要 --peer 对端 与 --port 端口（\"*\" 表示全部端口）")
+		}
+	case "connections":
+		if limit < 1 {
+			return usageErr("--limit 须为正数")
+		}
+	}
+	if cmd == "request" || cmd == "simulate" {
+		if _, _, err := parsePort(proto, portArg); err != nil {
+			return err
+		}
+		if proto != "tcp" && proto != "udp" {
+			return usageErr("--proto 须为 tcp 或 udp")
 		}
 	}
 	c := cl()
@@ -462,7 +516,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		return nil
 	}
-	wantProto, wantPort := *proto, 0
+	wantProto, wantPort := proto, 0
 	parsed := false
 	scopeArgs := func() error {
 		if parsed {
@@ -470,44 +524,38 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		parsed = true
 		var err error
-		wantProto, wantPort, err = parsePort(*proto, *portArg)
+		wantProto, wantPort, err = parsePort(proto, portArg)
 		return err
-	}
-	need := func() error {
-		if *id == "" {
-			return usageErr("需要 --id")
-		}
-		return nil
 	}
 	switch cmd {
 	case "request", "out":
 		switch {
-		case *subm != "":
-			return do(ipc.Op{Kind: ipc.OpSubmit, ID: *subm})
-		case *cancel != "":
-			return do(ipc.Op{Kind: ipc.OpCancel, ID: *cancel})
-		case *edit != "":
+		case subm != "":
+			return do(ipc.Op{Kind: ipc.OpSubmit, ID: subm})
+		case cancel != "":
+			return do(ipc.Op{Kind: ipc.OpCancel, ID: cancel})
+		case edit != "":
 			if err := scopeArgs(); err != nil {
 				return err
 			}
-			op := ipc.Op{Kind: ipc.OpEdit, ID: *edit, Proto: wantProto, Port: wantPort, Seconds: seconds}
+			op := ipc.Op{Kind: ipc.OpEdit, ID: edit, Proto: wantProto, Port: wantPort, Seconds: seconds}
 			fs.Visit(func(f *flag.Flag) {
 				if f.Name == "note" {
-					op.Note = note // 给了才改；没给保留原来的说明
+					op.Note = &note // 给了才改；没给保留原来的说明
 				}
 			})
 			return do(op)
-		case *to != "":
+		case to != "":
 			if err := scopeArgs(); err != nil {
 				return err
 			}
 			kind := ipc.OpRequest
-			if *draft {
+			if draft {
 				kind = ipc.OpDraft
 			}
-			op := ipc.Op{Kind: kind, Peer: *to, Proto: wantProto, Port: wantPort, Seconds: seconds}
-			if *note != "" {
-				op.Note = note
+			op := ipc.Op{Kind: kind, Peer: to, Proto: wantProto, Port: wantPort, Seconds: seconds}
+			if note != "" {
+				op.Note = &note
 			}
 			return do(op)
 		}
@@ -515,7 +563,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err != nil {
 			return err
 		}
-		rows, err := filterRows(st.Outbound, *filter)
+		rows, err := filterRows(st.Outbound, filter)
 		if err != nil {
 			return err
 		}
@@ -528,7 +576,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err != nil {
 			return err
 		}
-		rows, err := filterRows(st.Inbound, *filter)
+		rows, err := filterRows(st.Inbound, filter)
 		if err != nil {
 			return err
 		}
@@ -537,19 +585,16 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		printRows("入口策略 · 谁可访问我", rows, "←", st.PendingIn)
 	case "show":
-		if err := need(); err != nil {
-			return err
-		}
 		st, err := c.Status(ctx)
 		if err != nil {
 			return err
 		}
-		r := findRow(st.Inbound, *id)
+		r := findRow(st.Inbound, id)
 		if r == nil {
-			r = findRow(st.Outbound, *id)
+			r = findRow(st.Outbound, id)
 		}
 		if r == nil {
-			return ipc.Errf(ipc.CodeNotFound, "没有这条记录：%s", *id)
+			return ipc.Errf(ipc.CodeNotFound, "没有这条记录：%s", id)
 		}
 		if *asJSON {
 			return json.NewEncoder(os.Stdout).Encode(r)
@@ -560,8 +605,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err != nil {
 			return err
 		}
-		if *fromFile != "" {
-			list, err := loadApprovals(*fromFile)
+		if fromFile != "" {
+			list, err := loadApprovals(fromFile)
 			if err != nil {
 				return err
 			}
@@ -591,26 +636,23 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			fmt.Printf("共批准 %d 条；文件里没有列出的申请未动。\n", n)
 			return nil
 		}
-		if err := need(); err != nil {
-			return err
-		}
-		r := findRow(st.Inbound, *id)
+		r := findRow(st.Inbound, id)
 		if r == nil {
-			return ipc.Errf(ipc.CodeNotFound, "入口里没有这条申请：%s", *id)
+			return ipc.Errf(ipc.CodeNotFound, "入口策略里没有这条申请：%s（qiaoctl in 查看）", id)
 		}
-		if *dur == "" {
+		if dur == "" {
 			// 没有指定时按对方申请的时长批准（在中央上限之内；超出时取可批准的最长一档），
 			// 与托盘卡片的默认选项一致（UX-06、ADR 0015）。要缩短用 --for。
 			seconds = defaultApprove(r)
 		}
-		interactive := !*nonInteractive && !*yes && *expect == "" && isTTY(os.Stdin)
+		interactive := !nonInteractive && !yes && expect == "" && cli.IsTTY(os.Stdin)
 		switch {
-		case *expect != "":
-			if err := parseExpect(*expect, r); err != nil {
+		case expect != "":
+			if err := parseExpect(expect, r); err != nil {
 				return err
 			}
 		case !interactive:
-			return usageErr("非交互批准须给 --expect 修订号:摘要（取自 qiaoctl show --id " + *id + "），以确认批准的就是你核对过的那一份")
+			return usageErr("非交互批准须给 --expect 修订号:摘要（取自 qiaoctl show --id " + id + "），以确认批准的就是你核对过的那一份")
 		}
 		if interactive {
 			card(st, r)
@@ -625,53 +667,44 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 				return errors.New("未批准")
 			}
 		}
-		return do(ipc.Op{Kind: ipc.OpApprove, ID: *id, Seconds: seconds, ExpectRevision: r.Revision, ExpectDigest: r.Digest})
+		return do(ipc.Op{Kind: ipc.OpApprove, ID: id, Seconds: seconds, ExpectRevision: r.Revision, ExpectDigest: r.Digest})
 	case "deny", "withdraw", "shorten":
-		if err := need(); err != nil {
-			return err
-		}
-		op := ipc.Op{Kind: cmd, ID: *id}
+		op := ipc.Op{Kind: cmd, ID: id}
 		if cmd == "shorten" {
-			if *dur == "" || seconds == 0 {
-				return usageErr("缩短须给 --for 1h、8h 或 24h：从现在起再放行多久（只能比现在的截止更早）")
-			}
 			op.Seconds = seconds
 		}
-		if *expect != "" {
+		if expect != "" {
 			st, err := c.Status(ctx)
 			if err != nil {
 				return err
 			}
-			r := findRow(st.Inbound, *id)
+			r := findRow(st.Inbound, id)
 			if r == nil {
-				return ipc.Errf(ipc.CodeNotFound, "入口里没有这条申请：%s", *id)
+				return ipc.Errf(ipc.CodeNotFound, "入口策略里没有这条申请：%s（qiaoctl in 查看）", id)
 			}
-			if err := parseExpect(*expect, r); err != nil {
+			if err := parseExpect(expect, r); err != nil {
 				return err
 			}
 			op.ExpectRevision, op.ExpectDigest = r.Revision, r.Digest
 		}
 		res, err := c.Do(ctx, op)
-		if err == nil && del != nil && *del {
-			_, err = c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: "in"})
-		}
 		if err := done(res, err); err != nil {
 			return err
 		}
 		if sty := cli.StyleFor(os.Stdout); sty.On && !*asJSON {
-			fmt.Println(sty.Dim("→ " + nextStep(cmd, *id)))
+			fmt.Println(sty.Dim("→ " + nextStep(cmd, id)))
+		}
+		if del {
+			// 主操作已经生效；删除只是把记录从列表里拿掉，失败了单独说，不让人以为没阻断成。
+			if _, err := c.Do(ctx, ipc.Op{Kind: ipc.OpDelete, ID: id, Direction: "in"}); err != nil {
+				return fmt.Errorf("%s 已完成并生效，但没能从列表删除这条记录（稍后用 qiaoctl delete --id %s --direction in）：%w", opName[cmd], id, err)
+			}
 		}
 		return nil
 	case "delete":
-		if err := need(); err != nil {
-			return err
-		}
-		return do(ipc.Op{Kind: ipc.OpDelete, ID: *id, Direction: *direction})
+		return do(ipc.Op{Kind: ipc.OpDelete, ID: id, Direction: direction})
 	case "check":
-		if err := need(); err != nil {
-			return err
-		}
-		res, err := c.Check(ctx, *id)
+		res, err := c.Check(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -694,7 +727,10 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			if err != nil {
 				return err
 			}
-			if *asJSON && !*follow {
+			if *asJSON && !follow {
+				if evs == nil {
+					evs = []grants.Event{} // 没有事件时输出 []，不输出 null
+				}
 				return json.NewEncoder(os.Stdout).Encode(evs)
 			}
 			for _, e := range evs {
@@ -707,7 +743,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 					fmt.Println(eventText(e))
 				}
 			}
-			if !*follow {
+			if !follow {
 				if len(evs) == 0 {
 					fmt.Println("没有事件。")
 				} else if sty := cli.StyleFor(os.Stdout); sty.On && !*asJSON {
@@ -717,11 +753,14 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			}
 		}
 	case "connections":
-		ls, err := c.Links(ctx, *peer, *limit)
+		ls, err := c.Links(ctx, peer, limit)
 		if err != nil {
 			return err
 		}
 		if *asJSON {
+			if ls == nil {
+				ls = []ipc.Link{} // 没有记录时输出 []，不输出 null
+			}
 			return json.NewEncoder(os.Stdout).Encode(ls)
 		}
 		if len(ls) == 0 {
@@ -775,7 +814,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		if err := scopeArgs(); err != nil {
 			return err
 		}
-		res, err := simulate(st, *direction, *peer, wantProto, wantPort)
+		res, err := simulate(st, direction, peer, wantProto, wantPort)
 		if err != nil {
 			return err
 		}

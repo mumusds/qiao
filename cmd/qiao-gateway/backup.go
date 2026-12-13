@@ -44,7 +44,7 @@ func cmdBackup(dir string, args []string) error {
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	fs.Parse(args)
 	if *out == "" {
-		return errors.New("需要 --out")
+		return cli.Usagef("需要 --out")
 	}
 	secret, err := cli.BackupSecret(dir, *secretFile, *unlockFile, false)
 	if err != nil {
@@ -69,14 +69,10 @@ func cmdBackup(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	var seq uint64
-	if err := db.View(ctx, func(tx *sql.Tx) error {
-		e := tx.QueryRowContext(ctx, `select sequence from state_bundle where id = 1`).Scan(&seq)
-		if errors.Is(e, sql.ErrNoRows) {
-			return nil
-		}
-		return e
-	}); err != nil {
+	// 序号从快照里读，不从正在运行的库读：快照做完之后签名器可能又推来新状态，
+	// 那样记下的序号会比备份里实际的新，恢复后的核对（ADR 0020）就对不上。
+	seq, err := snapshotSeq(ctx, snap)
+	if err != nil {
 		return err
 	}
 	files, others, err := keystore.ReadDirFiles(dir, backupSkip)
@@ -135,7 +131,21 @@ func cmdBackup(dir string, args []string) error {
 	return nil
 }
 
-// verifyBackup 读回刚写的备份：解密，库通过完整性检查，元数据里的状态序号与写入时相同。
+// snapshotSeq 读一份库文件（快照或从备份里解出的）里的状态序号；还没有状态时为 0。
+func snapshotSeq(ctx context.Context, path string) (seq uint64, err error) {
+	sdb, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return 0, err
+	}
+	defer sdb.Close()
+	err = sdb.QueryRowContext(ctx, `select sequence from state_bundle where id = 1`).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return seq, err
+}
+
+// verifyBackup 读回刚写的备份：解密，库通过完整性检查，元数据里的状态序号、解出的库里实际的状态序号都与写入时相同。
 func verifyBackup(ctx context.Context, path string, secret []byte, seq uint64) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -161,7 +171,17 @@ func verifyBackup(ctx context.Context, path string, secret []byte, seq uint64) e
 		if err := os.WriteFile(p, f.Data, 0o600); err != nil {
 			return err
 		}
-		return store.CheckIntegrity(ctx, p)
+		if err := store.CheckIntegrity(ctx, p); err != nil {
+			return err
+		}
+		got, err := snapshotSeq(ctx, p)
+		if err != nil {
+			return fmt.Errorf("读备份里的库：%w", err)
+		}
+		if got != seq {
+			return fmt.Errorf("备份里的库状态序号是 %d，不是 %d", got, seq)
+		}
+		return nil
 	}
 	return fmt.Errorf("备份里没有 %s", conf.FileDB)
 }
@@ -173,7 +193,7 @@ func cmdRestore(dir string, args []string) error {
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（备份默认用它加密；也用来核对隧道密钥能否打开）")
 	fs.Parse(args)
 	if *from == "" {
-		return errors.New("需要 --from")
+		return cli.Usagef("需要 --from")
 	}
 	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 {
 		return fmt.Errorf("%s 不是空目录：恢复只写进干净的目录，不覆盖现有的网关", dir)
@@ -304,7 +324,7 @@ func cmdCheckpointCheck(dir string, args []string) error {
 	asJSON := fs.Bool("json", false, "输出 JSON")
 	fs.Parse(args)
 	if *file == "" {
-		return errors.New("需要 --file")
+		return cli.Usagef("需要 --file")
 	}
 	ctx := context.Background()
 	_, trust, db, err := open(ctx, dir)

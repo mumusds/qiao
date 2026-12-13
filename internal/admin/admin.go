@@ -116,7 +116,7 @@ func SetDefaultPolicy(dir, v string) error {
 	if v != "open" && v != "closed" {
 		return fmt.Errorf("admin: default-policy 须为 open 或 closed")
 	}
-	return writeFileAtomic(filepath.Join(dir, fileDefaultPolicy), []byte(v+"\n"), 0o644)
+	return store.WriteFileAtomic(filepath.Join(dir, fileDefaultPolicy), []byte(v+"\n"), 0o644)
 }
 
 // HasDefaultPolicy 报告是否已经记过默认策略。
@@ -252,34 +252,10 @@ func create(dir string, t *core.TrustBundle, prev *core.TrustBundle, secret []by
 	}
 	data, _ := json.MarshalIndent(t, "", "  ")
 	// 信任根最后写：它存在即表示初始化完成。
-	if err := writeFileAtomic(filepath.Join(dir, fileTrust), data, 0o644); err != nil {
+	if err := store.WriteFileAtomic(filepath.Join(dir, fileTrust), data, 0o644); err != nil {
 		return nil, err
 	}
 	return t, nil
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // Open 打开已初始化的管理端，解锁签发密钥。
@@ -318,9 +294,15 @@ func Open(ctx context.Context, dir string, secret []byte, now func() time.Time) 
 		db.Close()
 		return nil, fmt.Errorf("admin: 策略密钥文件与信任根不符")
 	}
+	// 没有这个文件：按 ADR 0016 的默认（open）。文件在而读不出：不猜，打不开；写了别的值一律按 closed。
 	open := true
-	if v, err := os.ReadFile(filepath.Join(dir, fileDefaultPolicy)); err == nil && strings.TrimSpace(string(v)) != "open" {
-		open = false // 写了别的值一律按 closed：默认拒绝
+	switch v, err := os.ReadFile(filepath.Join(dir, fileDefaultPolicy)); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		db.Close()
+		return nil, fmt.Errorf("admin: 读不出默认策略设置 %s: %w", fileDefaultPolicy, err)
+	case strings.TrimSpace(string(v)) != "open":
+		open = false
 	}
 	return &Admin{Trust: t, issuer: issuer, policy: policy, db: db, now: now, CertLifetime: DefaultCertLifetime, DefaultOpen: open}, nil
 }
@@ -466,8 +448,12 @@ func (a *Admin) approveTx(ctx context.Context, tx *sql.Tx, rv *Review) (out *Iss
 	}
 	if _, err := tx.ExecContext(ctx, `insert into devices(device_id, auth_key, virtual_ip, name, state, binding, cert_pem, created_at, name_obj) values(?,?,?,?,'active',?,?,?,?)`,
 		deviceID, req.AuthPublicKey, rv.CandidateIP, rv.Name, raw, string(pem), now.Unix(), nameObj); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
+		// 只有“活跃设备的地址唯一”这条索引冲突才是地址被占；其余约束冲突（设备编号、授权公钥重复）原样报出。
+		if strings.Contains(err.Error(), "devices.virtual_ip") || strings.Contains(err.Error(), "devices_active_ip") {
 			return nil, false, fmt.Errorf("%w: %v", identity.ErrIPInUse, err)
+		}
+		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
+			return nil, false, fmt.Errorf("admin: 登记设备与已有记录冲突（设备编号或授权公钥已登记过）: %w", err)
 		}
 		return nil, false, err
 	}

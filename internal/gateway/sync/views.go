@@ -50,15 +50,40 @@ func (d *Device) RevocationConfirmed() bool {
 	return d.AckRevocation >= d.Revocation
 }
 
-// Effective 报告这台设备是否已签名确认当前发布的版本在本机生效。
-func (d *Device) Effective() bool {
-	return d.Published > 0 && d.AckApplied && d.AckVersion == d.Published
+// 一台设备对当前发布的策略所处的状态。网站与 qiao-gateway policy-status 都用 PolicyState 判定，说法因此一致。
+const (
+	PolicyNone         = "none"          // 还没有发布过策略
+	PolicyApplied      = "applied"       // 设备签名确认当前版本已在本机生效
+	PolicyFailed       = "failed"        // 设备签名报告当前版本应用失败
+	PolicyDelivered    = "delivered"     // 当前版本已送达，还没有收到对它的确认
+	PolicyNotDelivered = "not_delivered" // 当前版本还没有送达（设备离线、尚未同步，或手里是别的版本）
+)
+
+// PolicyState 判定策略状态。只有对“当前发布的这一版”的签名确认才算数：确认的是别的版本（更旧或更新）一律不算已生效。
+func PolicyState(published, delivered, ackVersion uint64, ackApplied bool, ackAt int64) string {
+	switch {
+	case published == 0:
+		return PolicyNone
+	case ackVersion == published && ackApplied:
+		return PolicyApplied
+	case ackVersion == published && ackAt > 0:
+		return PolicyFailed
+	case delivered == published:
+		return PolicyDelivered
+	}
+	return PolicyNotDelivered
 }
 
-// Failed 报告设备是否签名报告了当前版本应用失败。
-func (d *Device) Failed() bool {
-	return d.Published > 0 && !d.AckApplied && d.AckVersion == d.Published && d.AckAt > 0
+// State 是这台设备的策略状态。
+func (d *Device) State() string {
+	return PolicyState(d.Published, d.Delivered, d.AckVersion, d.AckApplied, d.AckAt)
 }
+
+// Effective 报告这台设备是否已签名确认当前发布的版本在本机生效。
+func (d *Device) Effective() bool { return d.State() == PolicyApplied }
+
+// Failed 报告设备是否签名报告了当前版本应用失败。
+func (d *Device) Failed() bool { return d.State() == PolicyFailed }
 
 // publishedVersion 返回设备实际会拿到的策略版本：有签名器的一组对象时取其中的策略。
 func (s *Service) published(ctx context.Context) (raw []byte, p *core.PolicySnapshot, err error) {

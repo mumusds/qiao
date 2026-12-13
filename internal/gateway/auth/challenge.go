@@ -30,6 +30,9 @@ type Challenge struct {
 	Masked    string
 	ExpiresAt time.Time
 	ResendAt  time.Time
+	// Held：这一次没有发信，因为距上次发送不足重发间隔，或发信配额已用尽。配额对真实与未知的邮箱同样计数，
+	// 所以它同样不反映邮箱是否存在。页面据此告诉用户“没有重发”，免得他一直等一封不会来的邮件。
+	Held bool
 }
 
 type chRow struct {
@@ -85,7 +88,7 @@ func (s *Service) start(ctx context.Context, purpose, email, browser, source str
 	now := s.now()
 	norm, nerr := NormalizeEmail(email)
 	if nerr != nil {
-		norm = "invalid:" + clip(email, 200) // 当作未知邮箱处理，对外不区分
+		norm = "invalid:" + clipBytes(email, 200) // 当作未知邮箱处理，对外不区分
 	}
 	bkey := hashToken(browser)
 	emailMAC := s.keys.MAC("email", []byte(norm))
@@ -122,7 +125,7 @@ func (s *Service) start(ctx context.Context, purpose, email, browser, source str
 		}
 		resend := cur != nil && cur.consumed == 0 && cur.expires > now.Unix() && subtle.ConstantTimeCompare(cur.emailMAC, emailMAC) == 1
 		if resend && now.Unix() < cur.lastSent+int64(s.o.ResendAfter/time.Second) {
-			view = Challenge{ExpiresAt: time.Unix(cur.expires, 0), ResendAt: time.Unix(cur.lastSent, 0).Add(s.o.ResendAfter)}
+			view = Challenge{ExpiresAt: time.Unix(cur.expires, 0), ResendAt: time.Unix(cur.lastSent, 0).Add(s.o.ResendAfter), Held: true}
 			return nil
 		}
 		// 配额对真实与未知邮箱同样计数，行为因此一致。先看全部三项都有余量，再各记一次。
@@ -135,7 +138,7 @@ func (s *Service) start(ctx context.Context, purpose, email, browser, source str
 		}
 		if resend {
 			if !allowed {
-				view = Challenge{ExpiresAt: time.Unix(cur.expires, 0), ResendAt: now.Add(s.o.ResendAfter)}
+				view = Challenge{ExpiresAt: time.Unix(cur.expires, 0), ResendAt: now.Add(s.o.ResendAfter), Held: true}
 				return nil
 			}
 			// 新码有自己的有效期，但整个挑战从创建起不超过两倍有效期；失败计数保持不变。
@@ -161,7 +164,13 @@ func (s *Service) start(ctx context.Context, purpose, email, browser, source str
 		if _, err := tx.Exec(`delete from login_challenges where expires_at <= ?`, now.Unix()-3600); err != nil {
 			return err
 		}
-		if real && allowed {
+		if !allowed {
+			// 发信配额已用尽：不发信，也不再建占位记录——否则换着浏览器标识来的请求每个都能在库里留一行。
+			// 没有记录与占位记录对外一样：提交什么码都是“不正确或已失效”。
+			view = Challenge{ExpiresAt: now.Add(s.o.CodeTTL), ResendAt: now.Add(s.o.ResendAfter), Held: true}
+			return nil
+		}
+		if real {
 			var active int
 			if err := tx.QueryRow(`select count(*) from login_challenges where account_id = ? and consumed = 0 and expires_at > ?`, acct, now.Unix()).Scan(&active); err != nil {
 				return err
@@ -191,7 +200,7 @@ func (s *Service) start(ctx context.Context, purpose, email, browser, source str
 	if err != nil {
 		return nil, err
 	}
-	view.Masked = MaskEmail(clip(email, 254))
+	view.Masked = MaskEmail(clipBytes(email, 254))
 	return &view, nil
 }
 

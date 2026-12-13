@@ -1,5 +1,11 @@
 # 网关控制服务。先完成 qiao-install gateway 再启用。
-# 尚待内网真机验证：同 qiaod.service。
+# 尚待内网真机验证：同 qiaod.service；以及下面的服务账户与状态目录属主。
+#
+# 服务账户：本单元以 qiao-gateway 账户运行，不以 root 运行。账户要先建：
+#   useradd --system --no-create-home --shell /usr/sbin/nologin qiao-gateway
+# 建好后再运行一次 qiao-install gateway：它把状态目录 /var/lib/qiao/gateway 整棵交给这个账户
+# （--service-user 可换账户，换了要把下面的 User=、Group= 改成一致）。以 root 在状态目录上运行过
+# qiao-gateway 的管理命令（web-set、smtp-set、restore 等）之后，同样再运行一次把新文件交还。
 [Unit]
 Description=qiao gateway control service
 Documentation=https://github.com/mumusds/qiao

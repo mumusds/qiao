@@ -1,4 +1,5 @@
-// qiao-gateway：网关服务。本里程碑提供入网接口与邀请码管理（GW-01）。
+// qiao-gateway：网关服务。控制面（入网、状态与策略同步、审计收集）、后台网站与可选的中继都由 serve 运行；
+// 其余子命令是网关主机控制台上的管理操作（邀请码、账号、SMTP、备份与恢复）。
 //
 // 网关不持有任何签名私钥，也不持有端点私钥；它只保存并转交经信任根验证过的对象。
 package main
@@ -86,6 +87,10 @@ func main() {
 		os.Exit(cli.ExitUsage)
 	}
 	cmd := os.Args[1]
+	if cli.IsHelp(cmd) { // 显式求助：写到标准输出，退出码 0
+		fmt.Print(usage)
+		return
+	}
 	fs := flag.NewFlagSet(program+" "+cmd, flag.ExitOnError)
 	dir := fs.String("dir", cli.DefaultGatewayDir, "网关状态目录")
 	var err error
@@ -127,11 +132,15 @@ func main() {
 		fs.Parse(os.Args[2:])
 		err = invite(*dir, *ttl, *out)
 	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(cli.ExitUsage)
+		cli.UnknownCommand(program, cmd)
 	}
 	if err != nil {
-		cli.Die(program, cli.ExitFailed, err)
+		code := cli.ExitFailed
+		var ue *cli.UsageError
+		if errors.As(err, &ue) { // 缺必填选项、子命令写错：参数错误
+			code = cli.ExitUsage
+		}
+		cli.Die(program, code, err)
 	}
 }
 
@@ -168,7 +177,7 @@ func stripDir(args []string) (out []string) {
 
 func invite(dir string, ttl time.Duration, out string) error {
 	if out == "" {
-		return errors.New("需要 --out：邀请码只写进文件，不打印到终端或日志")
+		return cli.Usagef("需要 --out：邀请码只写进文件，不打印到终端或日志")
 	}
 	ctx := context.Background()
 	_, trust, db, err := open(ctx, dir)
@@ -212,6 +221,7 @@ func serve(dir, unlockFile, installRoot string) error {
 	syn.SetRelay(cfg.RelayEnabled())
 	syn.SetStaleAfter(cfg.StaleAfter(gwsync.DefaultStaleAfter))
 	syn.SetAuditKeep(cfg.AuditKeep(gwsync.DefaultAuditKeep))
+	syn.SetAuditLimits(cfg.AuditLimits())
 	cert, pin, err := keystore.EnsureServerTLS(dir, nil)
 	if err != nil {
 		return err
@@ -389,21 +399,13 @@ func policyStatus(dir string, asJSON bool) error {
 	}
 	rows := make([]row, 0, len(list))
 	for _, d := range list {
-		st := "applied"
-		switch {
-		case d.Delivered < d.Published:
-			st = "not_delivered" // 设备离线或尚未同步
-		case d.AckVersion < d.Published:
-			st = "delivered" // 已送达，设备还没有确认
-		case !d.AckApplied:
-			st = "failed"
-		}
-		rows = append(rows, row{d, st})
+		rows = append(rows, row{d, d.State()})
 	}
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(rows)
 	}
-	text := map[string]string{"applied": "已生效（设备签名确认）", "delivered": "已送达，未确认", "not_delivered": "未送达", "failed": "设备报告未生效"}
+	text := map[string]string{gwsync.PolicyApplied: "已生效（设备签名确认）", gwsync.PolicyDelivered: "已送达，未确认", gwsync.PolicyNotDelivered: "未送达",
+		gwsync.PolicyFailed: "设备报告未生效", gwsync.PolicyNone: "尚无策略"}
 	for _, r := range rows {
 		fmt.Printf("%s\t发布 %d\t送达 %d\t确认 %d\t%s", r.DeviceID, r.Published, r.Delivered, r.AckVersion, text[r.State])
 		if r.State == "failed" {

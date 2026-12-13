@@ -9,6 +9,9 @@ import (
 	"github.com/mumusds/qiao/internal/control"
 )
 
+// maxWatchPerDevice 是同一台设备同时挂着的状态提示请求的上限。端点只挂一个；留一个余量给上一个请求还没收尾时的重连。
+const maxWatchPerDevice = 2
+
 // ErrBusy：挂着的状态提示请求已到上限（control.MaxWatchers）。设备改按同步周期拉取。
 var ErrBusy = errors.New("sync: 状态提示请求已到上限，请按同步周期拉取")
 
@@ -18,9 +21,25 @@ var ErrBusy = errors.New("sync: 状态提示请求已到上限，请按同步周
 // 恢复模式中答 0（不提示）：那时网关的状态可能过时，同步也只会得到“恢复中”。
 // 被撤销的设备不能挂（deviceAuth 只许它同步）：它照常按同步周期得知自己已被撤销。
 func (s *Service) Watch(ctx context.Context, rawAuth []byte, known uint64) (uint64, error) {
-	if _, _, err := s.deviceAuth(ctx, rawAuth, control.ActionWatch); err != nil {
+	_, who, err := s.deviceAuth(ctx, rawAuth, control.ActionWatch)
+	if err != nil {
 		return 0, err
 	}
+	// 每台设备至多挂 maxWatchPerDevice 个：一台设备（或拿到它密钥的人）占不满全部名额、挤掉别的设备的提示。
+	s.watchMu.Lock()
+	if s.watchers[who.deviceID] >= maxWatchPerDevice {
+		s.watchMu.Unlock()
+		return 0, ErrBusy
+	}
+	s.watchers[who.deviceID]++
+	s.watchMu.Unlock()
+	defer func() {
+		s.watchMu.Lock()
+		if s.watchers[who.deviceID]--; s.watchers[who.deviceID] <= 0 {
+			delete(s.watchers, who.deviceID)
+		}
+		s.watchMu.Unlock()
+	}()
 	if s.watching.Add(1) > control.MaxWatchers {
 		s.watching.Add(-1)
 		return 0, ErrBusy

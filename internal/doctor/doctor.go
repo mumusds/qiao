@@ -55,6 +55,8 @@ type Report struct {
 	DefaultV4 string  `json:"default_route_v4"`
 	DefaultV6 string  `json:"default_route_v6"`
 	Checks    []Check `json:"checks"`
+	// Forbidden：当前账户读不了状态目录，自检没有进行。调用方据此用“无权限”的退出码，而不是“检查未通过”。
+	Forbidden bool `json:"-"`
 }
 
 // Options 是自检的输入。
@@ -96,6 +98,12 @@ func Run(ctx context.Context, o Options) *Report {
 	r.DefaultV4, r.DefaultV6 = defaultRoutes()
 
 	boot, err := endpoint.LoadBootstrap(o.Dir)
+	if errors.Is(err, fs.ErrPermission) {
+		// 状态目录仅 root 可读：读不了不等于没入网，也不该叫人去重新安装。
+		r.Forbidden = true
+		r.add("enrollment", Fail, "当前账户读不了状态目录 "+o.Dir+"（仅 root 可读），自检没有进行", "用 root 运行 qiaoctl doctor；不用 root 也可以用 qiaoctl peers 经本机服务查看")
+		return r.finish()
+	}
 	if err != nil {
 		r.add("enrollment", Fail, "本机尚未入网："+short(err), "运行 qiao-install client")
 		return r.finish()
@@ -182,6 +190,11 @@ func (r *Report) checkPerms(dir string) {
 		bad = append(bad, short(err))
 	} else if fi.Mode().Perm()&0o077 != 0 {
 		bad = append(bad, fmt.Sprintf("目录 %s 权限 %04o", dir, fi.Mode().Perm()))
+	}
+	// 目录列不出来（当前账户没有权限）时数到的是 0 个文件：那是没查，不是通过。
+	if _, err := os.ReadDir(dir); err != nil {
+		r.add("key-permissions", Skip, "列不出状态目录，没有检查其中的密钥文件："+short(err), "用 root 运行 qiaoctl doctor")
+		return
 	}
 	n := 0
 	for _, pat := range []string{"*.key", "invite.pending", "unlock.local"} {
@@ -436,6 +449,7 @@ func (r *Report) checkDataPath(st *ipc.Status) {
 	case len(down) > 0 && st.Relay == ipc.RelayOff:
 		r.add("data-path", Fail, "没有可用数据路径："+strings.Join(down, "、")+" 直连不通，网关没有开启中继。"+strings.Join(parts, "；"),
 			"确认对端在线；直连不通的设备之间需要中继：在网关配置里开启 relay")
+	case len(down) > 0 && st.Relay == ipc.RelayUnreachable:
 		r.add("data-path", Fail, "没有可用数据路径："+strings.Join(down, "、")+" 直连不通，到网关隧道的会话也不通，无法中继。"+strings.Join(parts, "；"),
 			"检查本机到网关隧道端口（UDP）的网络；网关的控制服务可达不代表数据路径可用")
 	case len(down) > 0:

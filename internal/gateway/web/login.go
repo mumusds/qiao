@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/gateway/auth"
 )
 
@@ -40,8 +41,9 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	b := s.browser(w, r)
 	s.render(w, http.StatusOK, "login", struct {
 		page
-		MailOK bool
-	}{s.base(r, "登录", nil, preCSRF(b)), s.mailOK(r)})
+		MailOK  bool
+		CodeTTL string
+	}{s.base(r, "登录", nil, preCSRF(b)), s.mailOK(r), control.DurationText(s.cfg.Auth.Options().CodeTTL)})
 }
 
 func (s *Server) codePage(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +58,9 @@ func (s *Server) codePage(w http.ResponseWriter, r *http.Request) {
 		page
 		Masked string
 		MailOK bool
-	}{p, auth.MaskEmail(email), s.mailOK(r)})
+		Held   bool   // 刚才那一次没有发信（间隔不足或配额用尽）；对名单内外的邮箱一样
+		Resend string // 重新发送的最小间隔
+	}{p, auth.MaskEmail(email), s.mailOK(r), r.URL.Query().Get("held") != "", control.DurationText(s.cfg.Auth.Options().ResendAfter)})
 }
 
 // emailStart 发起或重发登录验证码。无论邮箱是否在名单里，应答都一样（WEB-02）。
@@ -67,7 +71,7 @@ func (s *Server) emailStart(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/login")
 		return
 	}
-	if !s.post(w, r, preCSRF(b), "") {
+	if s.preLimited(w, r) || !s.post(w, r, preCSRF(b), "") {
 		return
 	}
 	defer s.pad(start)
@@ -79,12 +83,18 @@ func (s *Server) emailStart(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/login")
 		return
 	}
-	if _, err := s.cfg.Auth.Start(r.Context(), auth.PurposeLogin, email, b, source(r)); err != nil {
+	ch, err := s.cfg.Auth.Start(r.Context(), auth.PurposeLogin, email, b, limitKey(r))
+	if err != nil {
 		s.cfg.Log.Error("发起登录失败", "error", err)
 		s.message(w, r, http.StatusServiceUnavailable, "暂时无法登录", "服务暂时不可用，请稍后再试。已建立的组网连接不受影响。", "/login", "返回")
 		return
 	}
 	s.setCookie(w, cookieMail, b64(email), 15*time.Minute)
+	if ch != nil && ch.Held {
+		// 没有发信时照实说（间隔与配额对名单内外的邮箱一样计数，这句话不泄露邮箱是否在名单里）。
+		redirect(w, r, "/login/code?held=1")
+		return
+	}
 	redirect(w, r, "/login/code")
 }
 
@@ -96,11 +106,11 @@ func (s *Server) emailVerify(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/login")
 		return
 	}
-	if !s.post(w, r, preCSRF(b), "") {
+	if s.preLimited(w, r) || !s.post(w, r, preCSRF(b), "") {
 		return
 	}
 	defer s.pad(start)
-	res, err := s.cfg.Auth.VerifyLogin(r.Context(), b, r.PostForm.Get("code"), source(r))
+	res, err := s.cfg.Auth.VerifyLogin(r.Context(), b, r.PostForm.Get("code"), limitKey(r))
 	if errors.Is(err, auth.ErrBadCode) {
 		// 不记邮箱：未知邮箱的尝试不该在记录里与真实账号区分开，也避免把误填的内容留下来。
 		s.log(r, "", "", "login.email", "", "failed", "验证码不正确或已失效")

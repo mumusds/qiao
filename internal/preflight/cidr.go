@@ -80,9 +80,6 @@ func ParseOverlay(in string) (netip.Prefix, error) {
 	if !inRFC1918(p) {
 		return bad("不在 RFC 1918 私有地址范围内（10.0.0.0/8、172.16.0.0/12、192.168.0.0/16）", netip.Prefix{})
 	}
-	if p.Bits() < 8 {
-		return bad("网段过大", netip.Prefix{})
-	}
 	if n := UsableDevices(p); n < MinDevices {
 		wider := netip.PrefixFrom(p.Addr(), 24).Masked()
 		return bad(fmt.Sprintf("容量不足：只能容纳 %d 台设备，至少需要 %d 台", n, MinDevices), wider)

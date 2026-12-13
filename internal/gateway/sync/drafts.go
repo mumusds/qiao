@@ -83,6 +83,17 @@ func (s *Service) ParseDraft(body []byte) ([]control.DraftRule, error) {
 		}
 		return byName[strings.TrimSpace(x)]
 	}
+	// ref 是草稿里指代这台设备的写法：平时用名称（给人看差异）；名称会被读成别的东西时写设备编号——
+	// 名称是 "*"（会被读成任意设备）、等于另一台设备的编号（find 先按编号找）、或没有名称。
+	ref := func(m *member) string {
+		if m.deviceID == core.AnyDevice {
+			return core.AnyDevice
+		}
+		if m.name == "" || strings.TrimSpace(m.name) == core.AnyDevice || strings.TrimSpace(m.name) != m.name || v.byID[m.name] != nil || byName[m.name] != m {
+			return m.deviceID
+		}
+		return m.name
+	}
 	seen := map[string]bool{}
 	out := make([]control.DraftRule, 0, len(f.Rules))
 	for i, r := range f.Rules {
@@ -116,7 +127,7 @@ func (s *Service) ParseDraft(body []byte) ([]control.DraftRule, error) {
 		} else {
 			r.Max = ""
 		}
-		r.Src, r.Dst = src.name, dst.name
+		r.Src, r.Dst = ref(src), ref(dst)
 		key := fmt.Sprintf("%s|%s|%s|%d", src.deviceID, dst.deviceID, r.Proto, port)
 		if seen[key] {
 			return nil, fmt.Errorf("%w: 第 %d 条与前面的规则重复", ErrDraftInvalid, i+1)
@@ -184,12 +195,12 @@ func (s *Service) SubmitDraft(ctx context.Context, expect Head, rules []control.
 		}
 		now := s.now().Unix()
 		res, err := tx.Exec(`insert into policy_drafts(base_version, body, note, author, state, created_at) values(?,?,?,?,'pending',?)`,
-			ver, string(body), clip(note, 500), author, now)
+			ver, string(body), clipRunes(note, 500), author, now)
 		if err != nil {
 			return err
 		}
 		id, _ := res.LastInsertId()
-		out = &Draft{ID: id, BaseVersion: ver, Rules: rules, Note: clip(note, 500), Author: author, State: DraftPending, CreatedAt: now}
+		out = &Draft{ID: id, BaseVersion: ver, Rules: rules, Note: clipRunes(note, 500), Author: author, State: DraftPending, CreatedAt: now}
 		return nil
 	})
 	if err != nil {
@@ -210,7 +221,8 @@ func (s *Service) SubmitDraft(ctx context.Context, expect Head, rules []control.
 	return out, nil
 }
 
-func clip(s string, n int) string {
+// clipRunes 把 s 截到至多 n 个字符（给人看的说明按字符数设上限）。
+func clipRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) > n {
 		return string(r[:n])
@@ -296,7 +308,7 @@ func (s *Service) ResolveDraft(ctx context.Context, id int64, state, by, reason 
 	}
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`update policy_drafts set state = ?, resolved_by = ?, reason = ?, result_version = ?, resolved_at = ? where id = ? and state = 'pending'`,
-			state, by, clip(reason, 300), resultVersion, s.now().Unix(), id)
+			state, by, clipRunes(reason, 300), resultVersion, s.now().Unix(), id)
 		if err != nil {
 			return err
 		}

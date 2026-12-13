@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/ipc"
 )
 
@@ -213,23 +214,40 @@ func exposureFindings(ls []listener, self netip.Addr, meshOnly, granted map[uint
 	return
 }
 
+// grantedPorts 给出入口里已批准的 TCP 端口。监听清单只有 TCP：UDP 的授权不说明同号的 TCP 端口；
+// “全部端口”的授权覆盖每一个 TCP 监听。
+func grantedPorts(st *ipc.Status, ls []listener) map[uint16]bool {
+	granted := map[uint16]bool{}
+	if st == nil {
+		return granted
+	}
+	for _, row := range st.Inbound {
+		if row.Stage != ipc.StageAllowed && row.Stage != ipc.StageWaitNotify && row.Stage != ipc.StageSuspended {
+			continue
+		}
+		switch row.Proto {
+		case "tcp":
+			granted[row.Port] = true
+		case core.ProtoAny:
+			for _, l := range ls {
+				granted[l.Port] = true
+			}
+		}
+	}
+	return granted
+}
+
 func (r *Report) checkExposure(ctx context.Context, st *ipc.Status, self netip.Addr, meshOnly []uint16, control uint16, probes []netip.Addr) {
 	ls, err := readListeners()
 	if err != nil {
 		r.add("exposure", Skip, "读不到本机监听清单："+short(err), "")
 		return
 	}
-	mo, granted := map[uint16]bool{}, map[uint16]bool{}
+	mo := map[uint16]bool{}
 	for _, p := range meshOnly {
 		mo[p] = true
 	}
-	if st != nil {
-		for _, row := range st.Inbound {
-			if row.Stage == ipc.StageAllowed || row.Stage == ipc.StageWaitNotify || row.Stage == ipc.StageSuspended {
-				granted[row.Port] = true
-			}
-		}
-	}
+	granted := grantedPorts(st, ls)
 	fail, warn, info := exposureFindings(ls, self, mo, granted, control)
 	// 监听清单里没有暴露的声明端口，再从本机试连一次（经地址转换发布的端口只有这样才看得出来）。
 	listed := map[uint16]bool{}

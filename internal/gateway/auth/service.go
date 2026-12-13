@@ -313,7 +313,8 @@ type Op struct {
 	Source string `json:"source,omitempty"` // 来源地址
 }
 
-func clip(s string, n int) string {
+// clipBytes 把 s 截到至多 n 字节，不切断 UTF-8 字符（库里的列按字节设上限）。
+func clipBytes(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
@@ -330,7 +331,7 @@ const opsKeep = 20_000
 func (s *Service) Log(ctx context.Context, op Op) error {
 	return s.db.Update(ctx, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`insert into web_ops(at, actor, role, action, object, result, detail, source) values(?,?,?,?,?,?,?,?)`,
-			s.now().Unix(), clip(op.Actor, 254), op.Role, op.Action, clip(op.Object, 200), op.Result, clip(op.Detail, 300), clip(op.Source, 64))
+			s.now().Unix(), clipBytes(op.Actor, 254), op.Role, op.Action, clipBytes(op.Object, 200), op.Result, clipBytes(op.Detail, 300), clipBytes(op.Source, 64))
 		if err != nil {
 			return err
 		}
@@ -350,12 +351,23 @@ func (s *Service) Log(ctx context.Context, op Op) error {
 }
 
 // Ops 列出最近的操作记录，新的在前。
-func (s *Service) Ops(ctx context.Context, limit int) (out []Op, err error) {
+func (s *Service) Ops(ctx context.Context, limit int) ([]Op, error) { return s.OpsBy(ctx, "", limit) }
+
+// CountOps 数出 since（Unix 秒）以来结果为 result 的操作记录。
+func (s *Service) CountOps(ctx context.Context, since int64, result string) (n int, err error) {
+	err = s.db.View(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRow(`select count(*) from web_ops where at >= ? and result = ?`, since, result).Scan(&n)
+	})
+	return
+}
+
+// OpsBy 列出最近的操作记录，新的在前；result 非空时只要这种结果的（ok / denied / failed）。
+func (s *Service) OpsBy(ctx context.Context, result string, limit int) (out []Op, err error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
 	err = s.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`select id, at, actor, role, action, object, result, detail, source from web_ops order by id desc limit ?`, limit)
+		rows, err := tx.Query(`select id, at, actor, role, action, object, result, detail, source from web_ops where (? = '' or result = ?) order by id desc limit ?`, result, result, limit)
 		if err != nil {
 			return err
 		}

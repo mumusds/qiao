@@ -21,13 +21,33 @@ type releaseFlags struct {
 	root, rootFile, fp *string
 }
 
-func newReleaseFlags(name string) *releaseFlags {
-	fs := flag.NewFlagSet(program+" "+name, flag.ExitOnError)
-	return &releaseFlags{
-		fs:       fs,
-		root:     fs.String("root", "/", "安装根；实验网与打包时指向暂存目录"),
-		rootFile: fs.String("release-root", "", "首次安装：第 1 版发布根文件（默认取发行目录里的 roots/1.json），签名在同名 .sig"),
-		fp:       fs.String("release-root-fingerprint", "", "首次安装：发布者经独立途径公布的发布根指纹（SHA256:…）；以后用本机保存的根，给了也只用来核对"),
+func newReleaseFlags(name, synopsis string) *releaseFlags {
+	fs := cli.NewFlagSet(program, name, synopsis)
+	r := &releaseFlags{fs: fs, root: fs.String("root", "/", "安装根；实验网与打包时指向暂存目录"), rootFile: new(string)}
+	if name == "upgrade" {
+		// 升级只用本机保存的发布根：不接受换根文件，指纹只用来核对
+		r.fp = fs.String("release-root-fingerprint", "", "核对用：给了就须与本机保存的发布根指纹相同，否则不升级")
+		return r
+	}
+	fs.StringVar(r.rootFile, "release-root", "", "首次安装：第 1 版发布根文件（默认取发行目录里的 roots/1.json），签名在同名 .sig")
+	r.fp = fs.String("release-root-fingerprint", "", "首次安装：发布者经独立途径公布的发布根指纹（SHA256:…）；以后用本机保存的根，给了也只用来核对")
+	return r
+}
+
+// checkFP 核对给出的指纹（给了的话）与本机已信任的发布根相同。
+func (r *releaseFlags) checkFP(t *release.Trust) error {
+	if *r.fp != "" && strings.TrimSpace(*r.fp) != t.Fingerprint {
+		return fmt.Errorf("本机已信任另一个发布根：\n  %s\n与给出的指纹不同。要换发布者，先确认原因，再删除 %s 后重新安装",
+			t.Fingerprint, filepath.Join(*r.root, release.TrustDir, release.TrustFile))
+	}
+	return nil
+}
+
+// printKept 说明哪些服务单元因为被改过而没有换成这个版本的。
+func printKept(root string, kept []string) {
+	for _, u := range kept {
+		fmt.Printf("注意：%s 与已装各版本包里的都不同（本机改过），没有覆盖；这个版本的单元放在 %s%s。比对后把需要的改动合进去（或用 systemd 的 drop-in 放本机改动），再 systemctl daemon-reload。\n",
+			u, filepath.Join(root, u), release.UnitNewSuffix)
 	}
 }
 
@@ -38,11 +58,7 @@ func (r *releaseFlags) trust(dir string) (*release.Trust, bool, error) {
 		return nil, false, err
 	}
 	if t != nil {
-		if *r.fp != "" && strings.TrimSpace(*r.fp) != t.Fingerprint {
-			return nil, false, fmt.Errorf("本机已信任另一个发布根：\n  %s\n与给出的指纹不同。要换发布者，先确认原因，再删除 %s 后重新安装",
-				t.Fingerprint, filepath.Join(*r.root, release.TrustDir, release.TrustFile))
-		}
-		return t, false, nil
+		return t, false, r.checkFP(t)
 	}
 	if *r.fp == "" {
 		return nil, false, errors.New("本机还没有信任的发布根：首次安装须给 --release-root-fingerprint（发布者经独立途径公布的指纹）")
@@ -53,11 +69,11 @@ func (r *releaseFlags) trust(dir string) (*release.Trust, bool, error) {
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("发布根文件（--release-root）：%w", err)
 	}
 	sig, err := os.ReadFile(p + release.SigSuffix)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("发布根的签名：%w", err)
 	}
 	t, err = release.FirstTrust(raw, sig, *r.fp)
 	return t, true, err
@@ -85,12 +101,12 @@ func printVerified(v *release.Verified, first bool, fp string) {
 
 // verifyRelease 只核对，不安装、不改本机的高水位。
 func verifyRelease(args []string) (int, error) {
-	r := newReleaseFlags("verify")
-	r.fs.Parse(args)
-	if r.fs.NArg() != 1 {
-		return cli.ExitUsage, errors.New("用法：qiao-install verify 发行目录 [--release-root-fingerprint 指纹]")
+	r := newReleaseFlags("verify", "发行目录 [--release-root-fingerprint 指纹]")
+	pos := cli.ParseFlags(r.fs, args, 1)
+	if len(pos) != 1 {
+		return cli.ExitUsage, errors.New("需要一个发行目录：qiao-install verify 发行目录 [--release-root-fingerprint 指纹]")
 	}
-	dir := r.fs.Arg(0)
+	dir := pos[0]
 	t, first, err := r.trust(dir)
 	if err != nil {
 		return cli.ExitFailed, err
@@ -119,20 +135,23 @@ func verifyRelease(args []string) (int, error) {
 	if bad > 0 {
 		return cli.ExitFailed, fmt.Errorf("%d 个文件与清单不符", bad)
 	}
-	fmt.Println("→ 核对通过。安装：qiao-install install --component 组件 " + dir)
+	fmt.Println("→ 核对通过。安装：qiao-install install " + dir + " --component 组件（" + strings.Join(release.Components, "、") + "）")
 	return cli.ExitOK, nil
 }
 
 // installRelease 核对后安装一个组件，成功后保存本机信任与高水位。
 func installRelease(args []string) (int, error) {
-	r := newReleaseFlags("install")
+	r := newReleaseFlags("install", "发行目录 --component 组件 [--release-root-fingerprint 指纹]")
 	component := r.fs.String("component", "", "要装的组件："+strings.Join(release.Components, "、"))
 	platform := r.fs.String("platform", "linux-"+runtime.GOARCH, "平台")
-	r.fs.Parse(args)
-	if r.fs.NArg() != 1 || *component == "" {
-		return cli.ExitUsage, errors.New("用法：qiao-install install --component 组件 发行目录 [--release-root-fingerprint 指纹]")
+	pos := cli.ParseFlags(r.fs, args, 1)
+	if _, err := componentOf(*component); err != nil {
+		return cli.ExitUsage, err
 	}
-	dir := r.fs.Arg(0)
+	if len(pos) != 1 {
+		return cli.ExitUsage, errors.New("需要一个发行目录：qiao-install install 发行目录 --component 组件 [--release-root-fingerprint 指纹]")
+	}
+	dir := pos[0]
 	if err := r.lock(); err != nil {
 		return cli.ExitFailed, err
 	}
@@ -173,6 +192,7 @@ func installRelease(args []string) (int, error) {
 	for _, p := range res.Replaced {
 		fmt.Printf("注意：替换了原有的 %s\n", p)
 	}
+	printKept(*r.root, res.KeptUnits)
 	next := map[string]string{
 		"qiao-gateway": "qiao-install gateway（登记信任根、建库、输出引导文件）",
 		"qiao-client":  "qiao-install client（入网），再 systemctl enable --now qiao-guard.service qiaod.service（qiao-guard 在开机时、网络上线之前装入出站保护）",

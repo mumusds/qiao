@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mumusds/qiao/internal/cli"
 	"github.com/mumusds/qiao/internal/hostnet"
 	"github.com/mumusds/qiao/internal/release"
 )
@@ -314,5 +315,74 @@ func TestUpgradeAndRollback(t *testing.T) {
 	}
 	if c := callsSince(); strings.Contains(c, "enable") {
 		t.Fatalf("已有的单元又设了一次：%s", c)
+	}
+}
+
+// 升级在切换之前失败（这里是状态快照做不成）：原来在运行的服务重新启动，原来停着的不启动（L341）。
+func TestUpgradeFailureKeepsStopped(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		root := t.TempDir()
+		stateDir := filepath.Join(t.TempDir(), "missing") // 不存在：快照失败
+		pub := newPublisher(t)
+		tr, err := release.FirstTrust(pub.raw, pub.sig, release.Fingerprint(pub.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v1, err := tr.OpenWith(pub.dist("v1.0.0", "v1.0.0"), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := release.Install(v1, "qiao-admin", "linux-amd64", root); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.Accept(v1).Save(root); err != nil {
+			t.Fatal(err)
+		}
+		sc, d := fakeSystemctl(t, root, t.TempDir())
+		if !active {
+			os.WriteFile(filepath.Join(d, "state"), []byte("inactive\n"), 0o644)
+		}
+		u := &upgrader{root: root, stateDir: stateDir, component: "qiao-admin", info: components["qiao-admin"], svc: hostnet.Services{Systemctl: sc},
+			healthTimeout: time.Second, stableFor: 100 * time.Millisecond, keep: 3}
+		_, err = u.run(context.Background(), pub.dist("v1.1.0", "v1.1.0"), "linux-amd64")
+		if err == nil || !strings.Contains(err.Error(), "快照") {
+			t.Fatalf("快照应当失败：%v", err)
+		}
+		b, _ := os.ReadFile(filepath.Join(d, "calls"))
+		if started := strings.Contains(string(b), "start "); started != active {
+			t.Errorf("升级前运行=%v，失败后启动=%v：\n%s", active, started, b)
+		}
+		if release.CurrentVersion(root, "qiao-admin") != "v1.0.0" {
+			t.Error("快照失败却切换了版本")
+		}
+	}
+}
+
+// 升级只用本机保存的发布根；给了 --release-root-fingerprint 就须相符。
+func TestUpgradeChecksFingerprint(t *testing.T) {
+	root := t.TempDir()
+	pub := newPublisher(t)
+	tr, err := release.FirstTrust(pub.raw, pub.sig, release.Fingerprint(pub.raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := tr.OpenWith(pub.dist("v1.0.0", "v1.0.0"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := release.Install(v1, "qiao-admin", "linux-amd64", root); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Accept(v1).Save(root); err != nil {
+		t.Fatal(err)
+	}
+	sc, d := fakeSystemctl(t, root, t.TempDir())
+	code, err := upgradeRelease([]string{pub.dist("v1.1.0", "v1.1.0"), "--root", root, "--component", "qiao-admin", "--systemctl", sc,
+		"--release-root-fingerprint", "SHA256:" + strings.Repeat("0", 64)})
+	if err == nil || code != cli.ExitFailed || !strings.Contains(err.Error(), "另一个发布根") {
+		t.Fatalf("指纹不符：%d %v", code, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(d, "calls")); len(b) != 0 || release.CurrentVersion(root, "qiao-admin") != "v1.0.0" {
+		t.Errorf("指纹不符还动了东西：%s", b)
 	}
 }

@@ -47,7 +47,7 @@ func TestRebind(t *testing.T) {
 	}
 	e.advance(time.Minute)
 	se := e.sess(tok)
-	if err := e.s.StartSecure(bg, se, PurposeTOTPRebind, "", "s"); err != nil {
+	if _, err := e.s.StartSecure(bg, se, PurposeTOTPRebind, "", "s"); err != nil {
 		t.Fatal(err)
 	}
 	mail := e.mail.last(t, "a@x.test")
@@ -108,7 +108,7 @@ func TestDisableNeedsTOTP(t *testing.T) {
 	e := newEnv(t, nil)
 	tok, seed, codes := e.totpUser("a@x.test", "b")
 	se := e.sess(tok)
-	if err := e.s.StartSecure(bg, se, PurposeTOTPDisable, "", "s"); err != nil {
+	if _, err := e.s.StartSecure(bg, se, PurposeTOTPDisable, "", "s"); err != nil {
 		t.Fatal(err)
 	}
 	mail := e.mail.last(t, "a@x.test")
@@ -140,7 +140,7 @@ func TestDisableNeedsTOTP(t *testing.T) {
 		t.Errorf("关闭后登录仍要动态码")
 	}
 	// 未开启时这些操作都不能发起。
-	if err := e.s.StartSecure(bg, e.sess(tok2), PurposeTOTPRebind, "", "s"); !errors.Is(err, ErrTOTPState) {
+	if _, err := e.s.StartSecure(bg, e.sess(tok2), PurposeTOTPRebind, "", "s"); !errors.Is(err, ErrTOTPState) {
 		t.Errorf("未开启时发起换绑: %v", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestRecoveryCodeLogin(t *testing.T) {
 		t.Error("受限凭据用后仍在")
 	}
 	// 受限恢复会话不能做管理会话的事。
-	if err := e.s.StartSecure(bg, rs, PurposeTOTPDisable, "", "s"); !errors.Is(err, ErrNoSession) {
+	if _, err := e.s.StartSecure(bg, rs, PurposeTOTPDisable, "", "s"); !errors.Is(err, ErrNoSession) {
 		t.Errorf("恢复会话发起关闭: %v", err)
 	}
 	// 换绑之前，旧认证器与其他会话照常有效（还没完成恢复）。
@@ -278,7 +278,7 @@ func TestRenewCodes(t *testing.T) {
 	e := newEnv(t, nil)
 	tok, seed, codes := e.totpUser("a@x.test", "b")
 	se := e.sess(tok)
-	if err := e.s.StartSecure(bg, se, PurposeRecoveryCodes, "", "s"); err != nil {
+	if _, err := e.s.StartSecure(bg, se, PurposeRecoveryCodes, "", "s"); err != nil {
 		t.Fatal(err)
 	}
 	mail := e.mail.last(t, "a@x.test")
@@ -305,19 +305,19 @@ func TestChangeEmail(t *testing.T) {
 	tok, seed, _ := e.totpUser("a@x.test", "b")
 	e.account("taken@x.test", RoleAuditor)
 	se := e.sess(tok)
-	if err := e.s.StartSecure(bg, se, PurposeEmailOld, "A@X.test", "s"); !errors.Is(err, ErrSameEmail) {
+	if _, err := e.s.StartSecure(bg, se, PurposeEmailOld, "A@X.test", "s"); !errors.Is(err, ErrSameEmail) {
 		t.Fatalf("同一邮箱: %v", err)
 	}
 	// 新地址已被别的账号用：对外照常“已发出”，但新地址收不到码，确认不会成功。
 	before := e.mail.count()
-	if err := e.s.StartSecure(bg, se, PurposeEmailOld, "taken@x.test", "s"); err != nil {
+	if _, err := e.s.StartSecure(bg, se, PurposeEmailOld, "taken@x.test", "s"); err != nil {
 		t.Fatal(err)
 	}
 	if e.mail.count() != before+1 {
 		t.Fatalf("向已占用的新地址发了信")
 	}
 	e.advance(2 * time.Minute)
-	if err := e.s.StartSecure(bg, se, PurposeEmailOld, "new@x.test", "s"); err != nil {
+	if _, err := e.s.StartSecure(bg, se, PurposeEmailOld, "new@x.test", "s"); err != nil {
 		t.Fatal(err)
 	}
 	oldCode, newCode := e.mail.last(t, "a@x.test"), e.mail.last(t, "new@x.test")

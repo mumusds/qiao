@@ -44,6 +44,10 @@ func (s *Service) newSession(tx *sql.Tx, account int64, stage string, now time.T
 	if stage == StageTOTP || stage == StageRecover {
 		max, attempts = now.Add(s.o.StepUpTTL), s.o.TOTPAttempts
 	}
+	// 顺手清掉过了最长寿命的会话与受限凭据：它们的令牌不再出现时，别处没有机会删（行里有防伪令牌，不留着）。
+	if _, err := tx.Exec(`delete from web_sessions where max_until <= ?`, now.Unix()); err != nil {
+		return "", err
+	}
 	_, err = tx.Exec(`insert into web_sessions(id, account_id, stage, csrf, created_at, last_seen_at, max_until, attempts_left) values(?,?,?,?,?,?,?,?)`,
 		hashToken(tok), account, stage, csrf, now.Unix(), now.Unix(), max.Unix(), attempts)
 	return tok, err

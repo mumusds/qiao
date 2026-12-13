@@ -150,8 +150,9 @@ func (db *DB) Update(ctx context.Context, fn func(*sql.Tx) error) (err error) {
 	if err != nil {
 		return err
 	}
+	// fn 里 panic（外层 recover，例如 net/http）时也要回滚：库只有一条连接，不回滚就永远占着。提交之后回滚是空操作。
+	defer tx.Rollback()
 	if err := fn(tx); err != nil {
-		tx.Rollback()
 		return err
 	}
 	return tx.Commit()

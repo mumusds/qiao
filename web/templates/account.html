@@ -77,7 +77,7 @@
 <p>{{.Intro}}</p>
 {{if .Flash}}<div class="note bad" role="alert">{{.Flash}}</div>{{end}}
 {{if .Pending}}
-<p>确认邮件已发出{{if eq .Op "email"}}：原地址 <b>{{.OldMasked}}</b> 与新地址各一封{{end}}。验证码 5 分钟内有效。</p>
+<p>确认邮件已发出{{if eq .Op "email"}}：原地址 <b>{{.OldMasked}}</b> 与新地址各一封{{end}}。验证码 {{.CodeTTL}}内有效。</p>
 <form method="post" action="/account/op/{{.Op}}/confirm">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if eq .Op "email"}}<label for="email">新的登录邮箱</label>

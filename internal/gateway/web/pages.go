@@ -16,6 +16,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // 页面与角色（WEB-04，逐个入口校验，默认拒绝）：
@@ -41,9 +42,15 @@ func (s *Server) routesPages() {
 	s.mux.HandleFunc("POST /accounts/{id}", s.accountSet)
 }
 
-func (s *Server) fail(w http.ResponseWriter, what string, err error) {
+// fail 用于页面依赖的数据读不出或写不进：记日志，给一个说明页（而不是一行裸文本）。
+// 存储故障回 503，其余回 500；页面不带导航，避免导航角标再去读同一个出故障的库。
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
 	s.cfg.Log.Error(what, "error", err)
-	http.Error(w, "服务暂时不可用", http.StatusInternalServerError)
+	status := http.StatusInternalServerError
+	if store.IsStorage(err) {
+		status = http.StatusServiceUnavailable
+	}
+	s.message(w, r, status, "这个页面暂时打不开", "网关读写自己的数据时出了问题，这一步没有完成。已建立的组网连接不受影响。请稍后重试；一直这样时，请在网关主机上运行 qiao-gateway status 并查看服务日志。", "/overview", "返回总览")
 }
 
 // ---------- 总览 ----------
@@ -99,7 +106,7 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 		StaleAfter: control.DurationText(s.cfg.StaleAfter), Directory: s.cfg.DirectoryVisible}
 	devs, err := s.cfg.Net.Devices(ctx)
 	if err != nil {
-		s.fail(w, "读取设备失败", err)
+		s.fail(w, r, "读取设备失败", err)
 		return
 	}
 	if rec := s.cfg.Net.Recovery(); rec.Active {
@@ -157,7 +164,7 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	pv, err := s.cfg.Net.Policy(ctx)
 	if err != nil {
-		s.fail(w, "读取策略失败", err)
+		s.fail(w, r, "读取策略失败", err)
 		return
 	}
 	d.Version, d.Rules = pv.Version, len(pv.Rules)
@@ -167,15 +174,13 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request) {
 	if es, err := s.cfg.Enroll.Pending(ctx); err == nil {
 		d.PendingEnroll = len(es)
 	}
-	if ops, err := s.cfg.Auth.Ops(ctx, 200); err == nil {
-		day := s.now().Add(-24 * time.Hour).Unix()
-		for i, o := range ops {
-			if o.At >= day && o.Result == "denied" {
-				d.Denied++
-			}
-			if i < 6 {
-				d.Recent = append(d.Recent, newOpRow(o))
-			}
+	// 24 小时内被拒绝的次数在库里数：只看最近若干条的话，记录一多就会少算。
+	if n, err := s.cfg.Auth.CountOps(ctx, s.now().Add(-24*time.Hour).Unix(), "denied"); err == nil {
+		d.Denied = n
+	}
+	if ops, err := s.cfg.Auth.Ops(ctx, 6); err == nil {
+		for _, o := range ops {
+			d.Recent = append(d.Recent, newOpRow(o))
 		}
 	}
 	s.render(w, http.StatusOK, "overview", d)
@@ -250,7 +255,7 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	devs, err := s.cfg.Net.Devices(r.Context())
 	if err != nil {
-		s.fail(w, "读取设备失败", err)
+		s.fail(w, r, "读取设备失败", err)
 		return
 	}
 	total := len(devs)
@@ -270,8 +275,8 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(q) > 100 {
-		q = q[:100]
+	if rs := []rune(q); len(rs) > 100 {
+		q = string(rs[:100]) // 按字符截断，不把一个汉字切成半个
 	}
 	if q != "" {
 		// 名称或组网地址（子串），或指纹、设备编号（前缀）。名称不是身份：同名或改名都要以指纹为准（T19）。
@@ -286,7 +291,7 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	pend, err := s.cfg.Enroll.Pending(r.Context())
 	if err != nil {
-		s.fail(w, "读取入网申请失败", err)
+		s.fail(w, r, "读取入网申请失败", err)
 		return
 	}
 	s.render(w, http.StatusOK, "devices", struct {
@@ -386,36 +391,36 @@ func (s *Server) policyView(w http.ResponseWriter, r *http.Request, se *auth.Ses
 	ctx := r.Context()
 	pv, err := s.cfg.Net.Policy(ctx)
 	if err != nil {
-		s.fail(w, "读取策略失败", err)
+		s.fail(w, r, "读取策略失败", err)
 		return
 	}
 	devs, err := s.cfg.Net.Devices(ctx)
 	if err != nil {
-		s.fail(w, "读取设备失败", err)
+		s.fail(w, r, "读取设备失败", err)
 		return
 	}
 	head, err := s.cfg.Net.DraftHead(ctx)
 	if err != nil {
-		s.fail(w, "读取草稿失败", err)
+		s.fail(w, r, "读取草稿失败", err)
 		return
 	}
 	drafts, err := s.cfg.Net.Drafts(ctx, false, 20)
 	if err != nil {
-		s.fail(w, "读取草稿失败", err)
+		s.fail(w, r, "读取草稿失败", err)
 		return
 	}
 	d := policyData{page: s.base(r, "访问策略", se, ""), Policy: pv, Head: head.String(), Body: ruleBody(pv), CanEdit: has(editors, se.Role)}
 	for _, x := range devs {
 		row := stateRow{Name: x.Name, IP: x.IP, DeviceID: x.DeviceID, Delivered: x.Delivered, DeliveredOK: x.Published > 0 && x.Delivered == x.Published,
 			LastSync: x.LastSync, AckVersion: x.AckVersion, AckAt: x.AckAt}
-		switch {
-		case x.Published == 0:
+		switch x.State() {
+		case gwsync.PolicyNone:
 			row.State = "尚无策略"
-		case x.Effective():
+		case gwsync.PolicyApplied:
 			row.State, row.Class = "已生效", "ok"
-		case x.Failed():
+		case gwsync.PolicyFailed:
 			row.State, row.Class, row.Reason = "应用失败", "bad", x.AckReason
-		case row.DeliveredOK:
+		case gwsync.PolicyDelivered:
 			row.State, row.Class = "已送达，未收到生效确认", "warn"
 		default:
 			row.State, row.Class = "未送达", "warn"
@@ -446,7 +451,7 @@ func (s *Server) policyPage(w http.ResponseWriter, r *http.Request) {
 // 与当前不符说明别人先动过，返回 409 与差异，由提交者看过后重新提交（X03）。
 func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 	se, _, ok := s.authed(w, r, editors...)
-	if !ok || !s.post(w, r, se.CSRF, se.Email) {
+	if !ok || !s.postN(w, r, se.CSRF, se.Email, draftFormLimit) {
 		return
 	}
 	body, note := r.PostForm.Get("body"), strings.TrimSpace(r.PostForm.Get("note"))
@@ -482,7 +487,7 @@ func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 		// 表单里的 Head 换成最新的：提交者看过差异后再点一次提交，就是明确地基于新状态提交。
 		again(http.StatusConflict, func(pd *policyData) { pd.Conflict = cv })
 	case err != nil:
-		s.fail(w, "保存草稿失败", err)
+		s.fail(w, r, "保存草稿失败", err)
 	default:
 		s.log(r, se.Email, string(se.Role), "policy.draft", "草稿 "+strconv.FormatInt(d.ID, 10), "ok",
 			"基于版本 "+strconv.FormatUint(d.BaseVersion, 10)+"，"+strconv.Itoa(len(d.Rules))+" 条规则；待 qiao-admin 签署")
@@ -502,7 +507,7 @@ func (s *Server) draftOf(w http.ResponseWriter, r *http.Request) (*gwsync.Draft,
 		http.NotFound(w, r)
 		return nil, false
 	case err != nil:
-		s.fail(w, "读取草稿失败", err)
+		s.fail(w, r, "读取草稿失败", err)
 		return nil, false
 	}
 	return d, true
@@ -519,7 +524,7 @@ func (s *Server) draftPage(w http.ResponseWriter, r *http.Request) {
 	}
 	pv, err := s.cfg.Net.Policy(r.Context())
 	if err != nil {
-		s.fail(w, "读取策略失败", err)
+		s.fail(w, r, "读取策略失败", err)
 		return
 	}
 	cur := make([]string, 0, len(pv.Rules))
@@ -563,7 +568,7 @@ func (s *Server) draftWithdraw(w http.ResponseWriter, r *http.Request) {
 		s.log(r, se.Email, string(se.Role), "policy.draft.withdraw", obj, "failed", "已不在待处理状态")
 		s.message(w, r, http.StatusConflict, "草稿已被处理", "这份草稿已经被签署、拒绝或撤回，不能再撤回。", "/policy", "返回")
 	case err != nil:
-		s.fail(w, "撤回草稿失败", err)
+		s.fail(w, r, "撤回草稿失败", err)
 	default:
 		s.log(r, se.Email, string(se.Role), "policy.draft.withdraw", obj, "ok", "")
 		redirect(w, r, "/policy")
@@ -628,32 +633,35 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ops, err := s.cfg.Auth.Ops(r.Context(), 300)
+	// 筛选在库里做：先取最近 300 条再筛的话，“被拒绝”会被大量成功记录挤出窗口。
+	only := r.URL.Query().Get("result")
+	switch only {
+	case "ok", "denied", "failed":
+	default:
+		only = ""
+	}
+	ops, err := s.cfg.Auth.OpsBy(r.Context(), only, 300)
 	if err != nil {
-		s.fail(w, "读取操作记录失败", err)
+		s.fail(w, r, "读取操作记录失败", err)
 		return
 	}
-	only := r.URL.Query().Get("result")
 	rows := make([]opRow, 0, len(ops))
 	for _, o := range ops {
-		if only != "" && o.Result != only {
-			continue
-		}
 		rows = append(rows, newOpRow(o))
 	}
 	evs, err := s.cfg.Net.AuditEvents(r.Context(), "", 300)
 	if err != nil {
-		s.fail(w, "读取设备上报的事件失败", err)
+		s.fail(w, r, "读取设备上报的事件失败", err)
 		return
 	}
 	gaps, err := s.cfg.Net.AuditGaps(r.Context())
 	if err != nil {
-		s.fail(w, "读取设备上报的事件失败", err)
+		s.fail(w, r, "读取设备上报的事件失败", err)
 		return
 	}
 	rejects, err := s.cfg.Net.AuditRejects(r.Context(), 50)
 	if err != nil {
-		s.fail(w, "读取设备上报的事件失败", err)
+		s.fail(w, r, "读取设备上报的事件失败", err)
 		return
 	}
 	events := make([]eventRow, 0, len(evs))
@@ -780,12 +788,12 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	gs, err := s.cfg.Net.Grants(r.Context())
 	if err != nil {
-		s.fail(w, "读取设备上报的授权失败", err)
+		s.fail(w, r, "读取设备上报的授权失败", err)
 		return
 	}
 	gaps, err := s.cfg.Net.AuditGaps(r.Context())
 	if err != nil {
-		s.fail(w, "读取设备上报的授权失败", err)
+		s.fail(w, r, "读取设备上报的授权失败", err)
 		return
 	}
 	rows := s.grantRows(gs)
@@ -806,9 +814,14 @@ func (s *Server) grantsPage(w http.ResponseWriter, r *http.Request) {
 // ---------- 账号管理（仅管理员） ----------
 
 func (s *Server) accountsView(w http.ResponseWriter, r *http.Request, se *auth.Session, status int, flash string, bad bool) {
+	s.accountsForm(w, r, se, status, flash, bad, "", "")
+}
+
+// accountsForm 同 accountsView，并把没有添加成功的邮箱与角色填回表单。
+func (s *Server) accountsForm(w http.ResponseWriter, r *http.Request, se *auth.Session, status int, flash string, bad bool, email string, role auth.Role) {
 	list, err := s.cfg.Auth.Accounts(r.Context())
 	if err != nil {
-		s.fail(w, "读取账号失败", err)
+		s.fail(w, r, "读取账号失败", err)
 		return
 	}
 	p := s.base(r, "账号管理", se, "")
@@ -818,7 +831,9 @@ func (s *Server) accountsView(w http.ResponseWriter, r *http.Request, se *auth.S
 		List  []auth.Account
 		Roles []auth.Role
 		Text  map[auth.Role]string
-	}{p, list, []auth.Role{auth.RoleAdmin, auth.RoleOperator, auth.RoleAuditor}, auth.RoleText})
+		Email string // 添加失败时填回
+		Role  auth.Role
+	}{p, list, []auth.Role{auth.RoleAdmin, auth.RoleOperator, auth.RoleAuditor}, auth.RoleText, email, role})
 }
 
 func (s *Server) accountsPage(w http.ResponseWriter, r *http.Request) {
@@ -845,10 +860,19 @@ func (s *Server) accountAdd(w http.ResponseWriter, r *http.Request) {
 		s.accountsView(w, r, se, http.StatusBadRequest, "角色不正确。", true)
 		return
 	}
-	a, err := s.cfg.Auth.AddAccount(r.Context(), r.PostForm.Get("email"), role)
-	if err != nil {
-		s.log(r, se.Email, string(se.Role), "account.add", "", "failed", "邮箱不合法或已存在")
-		s.accountsView(w, r, se, http.StatusBadRequest, "没有添加：邮箱格式不正确，或这个邮箱已经在名单里。", true)
+	email := r.PostForm.Get("email")
+	a, err := s.cfg.Auth.AddAccount(r.Context(), email, role)
+	switch {
+	case errors.Is(err, auth.ErrExists):
+		s.log(r, se.Email, string(se.Role), "account.add", "", "failed", "邮箱已存在")
+		s.accountsForm(w, r, se, http.StatusConflict, "没有添加：这个邮箱已经在名单里。要改它的角色或恢复登录，请在上面的表格里修改。", true, email, role)
+		return
+	case errors.Is(err, auth.ErrBadEmail):
+		s.log(r, se.Email, string(se.Role), "account.add", "", "failed", "邮箱不合法")
+		s.accountsForm(w, r, se, http.StatusBadRequest, "没有添加：邮箱格式不正确。请写成 name@example.com 的样子。", true, email, role)
+		return
+	case err != nil:
+		s.fail(w, r, "添加账号失败", err)
 		return
 	}
 	s.log(r, se.Email, string(se.Role), "account.add", a.Email, "ok", "角色 "+auth.RoleText[a.Role])
@@ -869,7 +893,7 @@ func (s *Server) accountSet(w http.ResponseWriter, r *http.Request) {
 	disabled := r.PostForm.Get("disabled") == "1"
 	list, err := s.cfg.Auth.Accounts(r.Context())
 	if err != nil {
-		s.fail(w, "读取账号失败", err)
+		s.fail(w, r, "读取账号失败", err)
 		return
 	}
 	var target *auth.Account
@@ -889,7 +913,7 @@ func (s *Server) accountSet(w http.ResponseWriter, r *http.Request) {
 		s.accountsView(w, r, se, http.StatusConflict, "没有修改：这是最后一位可用的管理员。", true)
 		return
 	case err != nil:
-		s.fail(w, "修改账号失败", err)
+		s.fail(w, r, "修改账号失败", err)
 		return
 	}
 	detail := "角色 " + auth.RoleText[role]
@@ -898,7 +922,13 @@ func (s *Server) accountSet(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log(r, se.Email, string(se.Role), "account.set", target.Email, "ok", detail+"；该账号的会话已作废")
 	if target.Email == se.Email {
-		redirect(w, r, "/login")
+		// 改的是自己：会话已随之作废。说明原因，而不是悄悄把人送回登录页。
+		s.setCookie(w, cookieSession, "", 0)
+		msg := "你修改了自己的账号，这个账号已登录的会话随之失效。请重新登录；新的角色在登录后生效。"
+		if disabled {
+			msg = "你停用了自己的账号，会话已失效，这个账号不能再登录。要恢复，请让另一位管理员把它改回“可登录”。"
+		}
+		s.message(w, r, http.StatusOK, "已修改你自己的账号", msg, "/login", "去登录")
 		return
 	}
 	s.accountsView(w, r, se, http.StatusOK, "已修改 "+target.Email+"。", false)

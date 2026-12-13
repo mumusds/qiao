@@ -2,6 +2,7 @@ package release
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
@@ -192,8 +193,11 @@ type Installed struct {
 	Commands           []string // 链到 usr/local/bin 的程序
 	Units              []string // 放进 etc/systemd/system 的单元
 	Replaced           []string // 被替换的原有文件（例如手工放进 usr/local/bin 的程序）
-	Previous           string   // 切换前 current 指向的版本；首次安装为空
-	Reused             bool     // 同版本已解开且内容相同，沿用
+	// KeptUnits 是没有覆盖的单元（路径以 / 开头，相对安装根）：管理员改过，与任何已解开版本里的都不同。
+	// 这个版本的单元写在旁边的 <单元>.new 里，由管理员比对后自行合并。
+	KeptUnits []string
+	Previous  string // 切换前 current 指向的版本；首次安装为空
+	Reused    bool   // 同版本已解开且内容相同，沿用
 }
 
 // Install 把核对过的发行里某组件、某平台的包装到安装根 root 下（ADR 0027 第 6 节第 5～7 步）：先 Prepare 再 Activate。
@@ -297,8 +301,16 @@ func describe(dir, component, version string) (*Installed, error) {
 	return res, nil
 }
 
+// UnitNewSuffix 是“没有覆盖管理员改过的单元”时，新版本的单元写到的旁边那个文件的后缀。systemd 不读它。
+const UnitNewSuffix = ".new"
+
 // Activate 让 res 成为当前版本：原子切换 current，程序链到 usr/local/bin，单元原子替换进 etc/systemd/system。
 // 中途失败时重新运行即可补齐（每一步都是幂等的）。
+//
+// 单元只在“原样是包里带来的”时替换：现有的单元与任何已解开版本里的都不同，就是管理员改过的（单元的注释与
+// deploy/README 本来就要求按部署改它，例如 --unlock-local 的部署要删掉 LoadCredential）。改过的不覆盖，
+// 新版本的单元写到 <单元>.new，记进 res.KeptUnits，由调用方提示。升级、回退、重装走的都是这里，行为一致：
+// 否则升级会把改动冲掉，新服务起不来，回退时再冲一次，旧服务也起不来。
 func Activate(root string, res *Installed) error {
 	comp := filepath.Join(root, OptDir, res.Component)
 	if err := replaceLink(filepath.Join(comp, "current"), path.Join("releases", res.Version)); err != nil {
@@ -325,14 +337,35 @@ func Activate(root string, res *Installed) error {
 	if err := os.MkdirAll(units, 0o755); err != nil {
 		return err
 	}
+	shipped, err := ShippedUnits(root, res.Component)
+	if err != nil {
+		return err
+	}
+	res.KeptUnits = nil
 	for _, u := range res.Units {
 		data, err := os.ReadFile(filepath.Join(root, res.Dir, "systemd", u))
 		if err != nil {
 			return err
 		}
-		if err := replaceFile(filepath.Join(units, u), data, 0o644); err != nil {
+		p := filepath.Join(units, u)
+		have, err := os.ReadFile(p)
+		switch {
+		case err == nil && bytes.Equal(have, data):
+			os.Remove(p + UnitNewSuffix) // 已经一致：上次留下的 .new 不再有意义
+			continue
+		case err == nil && !slices.ContainsFunc(shipped[u], func(want []byte) bool { return bytes.Equal(have, want) }):
+			if err := replaceFile(p+UnitNewSuffix, data, 0o644); err != nil {
+				return err
+			}
+			res.KeptUnits = append(res.KeptUnits, filepath.Join("/", UnitDir, u))
+			continue
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return err
 		}
+		if err := replaceFile(p, data, 0o644); err != nil {
+			return err
+		}
+		os.Remove(p + UnitNewSuffix)
 	}
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/mumusds/qiao/internal/control"
@@ -18,8 +19,7 @@ import (
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
 
-// Handler 返回控制接口的 HTTP 处理器。日志只记动作与结果，不记邀请码、申请原文或凭据。
-// Handler 返回只含入网接口的处理器。
+// Handler 返回只含入网接口的处理器。日志只记动作与结果，不记邀请码、申请原文或凭据。
 func (s *Service) Handler(l *slog.Logger) http.Handler { return s.Mux(l) }
 
 // Mux 返回挂好入网接口的路由，供网关再挂其他服务的接口。
@@ -29,9 +29,9 @@ func (s *Service) Mux(l *slog.Logger) *http.ServeMux {
 		writeJSON(w, http.StatusOK, control.Health{NetworkID: s.trust.NetworkID, Time: s.now().Unix()})
 	})
 	mux.HandleFunc("POST "+control.PathEnroll, func(w http.ResponseWriter, r *http.Request) {
-		// 按来源地址限速（GW-01）：邀请码是 128 位随机数猜不出来，限速是为了不让一个来源
+		// 按来源地址限速（GW-01）：邀请码是 160 位随机数猜不出来，限速是为了不让一个来源
 		// 用大量无效申请占满日志与验签开销。只取连接的对端地址，不信任转发头。
-		if lim, src := s.limit.Load(), sourceOf(r); lim != nil && !s.limiter.Allow("enroll/"+src, *lim, s.now()) {
+		if lim, src := s.limit.Load(), sourceOf(r); lim != nil && !s.limiter.Allow("enroll/"+SourceKey(r.RemoteAddr), *lim, s.now()) {
 			l.Info("入网申请被限速", "source", src)
 			w.Header().Set("Retry-After", "60")
 			writeJSON(w, http.StatusTooManyRequests, control.APIError{Code: control.CodeRateLimited, Message: "请求过于频繁，请稍后再试"})
@@ -217,10 +217,30 @@ func writeErr(w http.ResponseWriter, err error) {
 	writeJSON(w, status, ae)
 }
 
+// sourceOf 取连接的对端地址（不信任转发头），写进日志与操作记录。
 func sourceOf(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// SourceKey 把对端地址换成按来源限速用的键：IPv4 取整个地址；IPv6 取 /64，
+// 因为一个 IPv6 用户通常握有整个 /64，逐个地址计数等于不限。网站的登录限速用同一个键。
+func SourceKey(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	ip = ip.Unmap().WithZone("")
+	if ip.Is4() {
+		return ip.String()
+	}
+	p, _ := ip.Prefix(64)
+	return p.String()
 }

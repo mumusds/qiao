@@ -9,7 +9,7 @@
 <input id="email" name="email" type="email" autocomplete="username" required autofocus maxlength="254">
 <div class="row"><button type="submit">发送验证码</button></div>
 </form>
-<p class="mute">只有名单内的管理账号能登录。验证码发到你的邮箱，5 分钟内有效。</p>
+<p class="mute">只有名单内的管理账号能登录。验证码发到你的邮箱，{{.CodeTTL}}内有效。</p>
 </div>
 </main>
 {{template "foot" .}}{{end}}
@@ -19,6 +19,7 @@
 <div class="card">
 <h1>输入验证码</h1>
 {{if .Err}}<div class="note bad" role="alert">验证码不正确或已失效。请核对后重试，或重新发送。</div>{{end}}
+{{if .Held}}<div class="note warn" role="status">这一次没有发出新的验证码：距上次发送不到 {{.Resend}}，或短时间内发送次数过多。已收到的验证码在有效期内仍然可用；没有收到时请稍后再试。</div>{{end}}
 {{if not .MailOK}}<div class="note warn">邮件服务当前有故障，验证码可能迟到或收不到；恢复后仍在有效期内的会补发，过期的不再发。可以稍后重新发送，或联系管理员检查内网 SMTP。已建立的组网连接不受影响。</div>{{end}}
 <p>如果 <b>{{.Masked}}</b> 在名单里，验证码已经发出。</p>
 <form method="post" action="/v1/auth/email/verify">
@@ -31,7 +32,7 @@
 <form class="inline" method="post" action="/v1/auth/email/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="again" value="1"><button class="link" type="submit">重新发送</button></form>
 <a href="/login?new=1">换一个邮箱</a>
 </div>
-<p class="mute">重新发送须间隔 60 秒；新验证码发出后旧的作废。没收到时先看垃圾邮件箱。</p>
+<p class="mute">重新发送须间隔 {{.Resend}}；新验证码发出后旧的作废。没收到时先看垃圾邮件箱。</p>
 </div>
 </main>
 {{template "foot" .}}{{end}}

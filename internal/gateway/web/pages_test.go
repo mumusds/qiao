@@ -429,7 +429,7 @@ func TestAccountAdmin(t *testing.T) {
 	if code, page, _ := adm.post("/accounts", "/accounts", url.Values{"email": {"new@x.test"}, "role": {"auditor"}}); code != 200 || !strings.Contains(page, "已添加 new@x.test") {
 		t.Fatalf("添加: %d", code)
 	}
-	if code, _, _ := adm.post("/accounts", "/accounts", url.Values{"email": {"new@x.test"}, "role": {"auditor"}}); code != 400 {
+	if code, _, _ := adm.post("/accounts", "/accounts", url.Values{"email": {"new@x.test"}, "role": {"auditor"}}); code != 409 {
 		t.Errorf("重复添加: %d", code)
 	}
 	if code, _, _ := adm.post("/accounts", "/accounts", url.Values{"email": {"z@x.test"}, "role": {"root"}}); code != 400 {

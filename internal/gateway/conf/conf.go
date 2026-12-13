@@ -66,6 +66,22 @@ type Directory struct {
 type Audit struct {
 	// Keep：事件在网关保留多久。默认 720h（30 天）。
 	Keep string `json:"keep,omitempty"`
+	// UploadRate：每台设备上传审计批次的请求频率上限。默认每分钟 120 次（一次请求最多 8 批）。
+	UploadRate *Rate `json:"upload_rate,omitempty"`
+	// MaxBatchesPerDevice：保留期内每台设备在网关留存的批次上限，到顶后网关不再收它的新批次（设备留在本机队列里重传）。
+	// 默认 50000，范围 100～10000000。它让一台失陷的设备写不满网关的磁盘（GW-06）。
+	MaxBatchesPerDevice int `json:"max_batches_per_device,omitempty"`
+}
+
+// AuditLimits 返回每台设备的审计上传限额；没写的项为 0，由同步服务取默认值。
+func (c *Config) AuditLimits() (n int, window time.Duration, maxBatches int) {
+	if c.Audit == nil {
+		return
+	}
+	if r := c.Audit.UploadRate; r != nil {
+		n, window = r.N, Dur(r.Window, 0)
+	}
+	return n, window, c.Audit.MaxBatchesPerDevice
 }
 
 // Devices 是设备生命周期的配置（T19、GW-06）。
@@ -146,6 +162,17 @@ type Web struct {
 	SessionIdle  string `json:"session_idle,omitempty"`  // 会话空闲寿命，默认 30m（WEB-01）
 	SessionMax   string `json:"session_max,omitempty"`   // 会话最长寿命，默认 8h
 	MinResponse  string `json:"min_response,omitempty"`  // 登录接口的响应时间下限，默认 400ms
+	// PreLoginRate：同一来源（IPv4 地址或 IPv6 /64）没有登录身份时提交表单的频率上限，超出回 429、不写任何记录（WEB-02）。
+	// 默认 15 分钟 60 次：高于同一来源的发信配额（20 次）与验证配额（30 次）之和，正常登录碰不到。
+	PreLoginRate *Rate `json:"pre_login_rate,omitempty"`
+}
+
+// PreLogin 返回未登录来源的表单提交限速；def 是没有配置时的值。
+func (w *Web) PreLogin(defN int, defWindow time.Duration) (int, time.Duration) {
+	if w == nil || w.PreLoginRate == nil {
+		return defN, defWindow
+	}
+	return w.PreLoginRate.N, Dur(w.PreLoginRate.Window, defWindow)
 }
 
 // Origin 返回 PublicURL 的源（scheme://host[:port]）。
@@ -175,6 +202,23 @@ func (w *Web) Validate() error {
 		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
 			return fmt.Errorf("conf: web.%s 不是有效的时长", name)
 		}
+	}
+	return w.PreLoginRate.validate("web.pre_login_rate")
+}
+
+// validate 检查一项“窗口内最多 N 次”：写了就须不少于 1 次，窗口写了就须是大于 0 的时长。nil（没写）取默认。
+func (r *Rate) validate(name string) error {
+	if r == nil {
+		return nil
+	}
+	if r.N < 1 {
+		return fmt.Errorf("conf: %s.n 须不少于 1（不写这一项取默认），实际 %d", name, r.N)
+	}
+	if r.Window == "" {
+		return nil // 没写窗口：取这一项的默认窗口
+	}
+	if d, err := time.ParseDuration(r.Window); err != nil || d <= 0 {
+		return fmt.Errorf("conf: %s.window 须是大于 0 的时长（如 1m），实际 %q", name, r.Window)
 	}
 	return nil
 }
@@ -229,6 +273,35 @@ func (c *Config) Validate() error {
 	if c.TunnelBuffer < 0 || c.TunnelBuffer > MaxTunnelBuffer {
 		return fmt.Errorf("conf: tunnel_buffer 须在 1 与 %d 字节之间（不写取默认 4 MiB），实际 %d", MaxTunnelBuffer, c.TunnelBuffer)
 	}
+	// 写了就要生效：时长写错不静默取默认值。
+	positive := func(name, v string) error {
+		if v == "" {
+			return nil
+		}
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			return fmt.Errorf("conf: %s 须是大于 0 的时长（如 720h），实际 %q", name, v)
+		}
+		return nil
+	}
+	if c.Audit != nil {
+		if err := positive("audit.keep", c.Audit.Keep); err != nil {
+			return err
+		}
+		if err := c.Audit.UploadRate.validate("audit.upload_rate"); err != nil {
+			return err
+		}
+		if n := c.Audit.MaxBatchesPerDevice; n != 0 && (n < 100 || n > 10_000_000) {
+			return fmt.Errorf("conf: audit.max_batches_per_device 须在 100 与 10000000 之间（不写取默认 50000），实际 %d", n)
+		}
+	}
+	if c.Presence != nil {
+		if err := positive("presence.stale_after", c.Presence.StaleAfter); err != nil {
+			return err
+		}
+	}
+	if err := c.EnrollRate.validate("enroll_rate"); err != nil {
+		return err
+	}
 	if c.Devices != nil && c.Devices.CertWarnBefore != "" {
 		if d, err := time.ParseDuration(c.Devices.CertWarnBefore); err != nil || d <= 0 {
 			return fmt.Errorf("conf: devices.cert_warn_before 须是大于 0 的时长（如 240h），实际 %q", c.Devices.CertWarnBefore)
@@ -262,6 +335,46 @@ func Save(dir string, c *Config) error {
 	if c == nil {
 		return errors.New("conf: 空配置")
 	}
-	data, _ := json.MarshalIndent(c, "", "  ")
-	return os.WriteFile(filepath.Join(dir, FileConfig), data, 0o644)
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(filepath.Join(dir, FileConfig), data, 0o644)
+}
+
+// WriteFileAtomic 把 data 写成 path：先写同目录的临时文件并落盘，再改名顶替，最后把目录落盘。
+// 写到一半断电或磁盘满时，原来的文件原样还在，不会留下半截的配置让网关起不来。
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // 改名成功后它已不存在
+	if _, err = f.Write(data); err == nil {
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return SyncDir(filepath.Dir(path))
+}
+
+// SyncDir 把目录落盘：改名之后不做这一步，断电可能丢掉这次改名。
+func SyncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

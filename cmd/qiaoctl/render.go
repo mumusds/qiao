@@ -213,6 +213,9 @@ func doctorTTY(w io.Writer, s cli.Style, r *doctor.Report) {
 	}
 	if failed > 0 {
 		fmt.Fprintln(w, s.Bad(fmt.Sprintf("%d 项未通过", failed))+s.Dim(" · 退出码 1"))
+	} else if !r.OK {
+		// 没有失败项但整体不算通过（有没能检查的项）：不写“全部通过”，与退出码一致
+		fmt.Fprintln(w, s.Warn("有检查没能进行")+s.Dim(" · 退出码 1"))
 	} else {
 		fmt.Fprintln(w, s.OK("全部通过"))
 	}
@@ -410,7 +413,7 @@ func nextStep(kind, id string) string {
 	case ipc.OpShorten:
 		return "新的截止已在本机生效，到点新旧连接一起停止；对方收到更新的回执后显示同一截止。查看：qiaoctl in"
 	case ipc.OpCancel:
-		return "已撤回；以后再要访问需要重新申请。"
+		return "申请已撤回；以后再要访问需要重新申请。"
 	}
 	return ""
 }

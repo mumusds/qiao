@@ -22,6 +22,7 @@ import (
 	"github.com/mumusds/qiao/internal/gateway/enroll"
 	"github.com/mumusds/qiao/internal/gateway/mail"
 	gwsync "github.com/mumusds/qiao/internal/gateway/sync"
+	"github.com/mumusds/qiao/internal/ratelimit"
 	"github.com/mumusds/qiao/internal/recovery"
 	"github.com/mumusds/qiao/internal/release"
 	"github.com/mumusds/qiao/internal/store"
@@ -87,6 +88,10 @@ type Config struct {
 	Log              *slog.Logger
 	// MinResponse 是登录接口的响应时间下限，用来盖住“是否真的发了信”造成的时间差。
 	MinResponse time.Duration
+	// PreLoginN、PreLoginWindow：同一来源（IPv4 地址或 IPv6 /64）没有登录身份时提交登录表单的频率上限（WEB-02）。
+	// 超出回 429，不发信、不核对、不写操作记录。0 取默认：15 分钟 60 次，高于同一来源的发信与验证配额之和。
+	PreLoginN      int
+	PreLoginWindow time.Duration
 	// CertWarnBefore：证书剩余有效期不足这么久时提示续证（devices.cert_warn_before）。
 	// GatewayCertNotAfter 是网关自己隧道证书的截止时间（Unix 秒）；0 表示还没有证书，-1 表示证书验不过。
 	CertWarnBefore      time.Duration
@@ -112,7 +117,20 @@ type Server struct {
 	mux  *http.ServeMux
 	now  func() time.Time
 	wait func(time.Duration)
+	lim  *ratelimit.Limiter // 未登录来源的表单提交限速
 }
+
+// 表单大小上限。草稿正文上限 64 KiB（见 sync.ParseDraft），经表单编码后汉字约膨胀到三倍，所以草稿表单单独放宽。
+const (
+	formLimit      = 64 << 10
+	draftFormLimit = 256 << 10
+)
+
+// 未登录来源提交登录表单的默认上限。
+const (
+	defaultPreLoginN      = 60
+	defaultPreLoginWindow = 15 * time.Minute
+)
 
 // New 建立网站。
 func New(cfg Config) (*Server, error) {
@@ -122,11 +140,17 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Site == "" {
 		cfg.Site = "qiao"
 	}
+	if cfg.PreLoginN <= 0 {
+		cfg.PreLoginN = defaultPreLoginN
+	}
+	if cfg.PreLoginWindow <= 0 {
+		cfg.PreLoginWindow = defaultPreLoginWindow
+	}
 	tpl, err := template.New("").Funcs(funcs).ParseFS(webassets.FS, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, tpl: tpl, mux: http.NewServeMux(), now: time.Now, wait: time.Sleep}
+	s := &Server{cfg: cfg, tpl: tpl, mux: http.NewServeMux(), now: time.Now, wait: time.Sleep, lim: ratelimit.New()}
 	static, err := fs.Sub(webassets.FS, "static")
 	if err != nil {
 		return nil, err
@@ -179,6 +203,22 @@ func source(r *http.Request) string {
 	return host
 }
 
+// limitKey 是限速用的来源键：IPv4 整个地址，IPv6 取 /64（一个终端能随意换 /64 内的地址）。
+// 操作记录里仍记完整的对端地址（source）。
+func limitKey(r *http.Request) string { return enroll.SourceKey(r.RemoteAddr) }
+
+// preLimited 给没有登录身份的表单提交限速。它排在 Origin、防伪令牌的检查之前：
+// 那两项不通过时会写一条“伪造请求”记录，不先限速，任何人都能无限地往库里写。
+// 超限时已写出 429；这一次请求不写任何记录。
+func (s *Server) preLimited(w http.ResponseWriter, r *http.Request) bool {
+	if s.lim.Allow("pre/"+limitKey(r), ratelimit.Limit{N: s.cfg.PreLoginN, Window: s.cfg.PreLoginWindow}, s.now()) {
+		return false
+	}
+	w.Header().Set("Retry-After", "60")
+	s.message(w, r, http.StatusTooManyRequests, "请求太频繁", "这个网络地址短时间内提交了太多次登录请求，请过一会儿再试。已建立的组网连接不受影响。", "/login", "返回")
+	return true
+}
+
 func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
 	if value == "" {
@@ -222,9 +262,19 @@ func same(a, b string) bool {
 // post 校验一个非 GET 请求：Origin 必须是本站，表单里的令牌必须与 want 一致。
 // 不通过时已写出 403，并留一条记录。
 func (s *Server) post(w http.ResponseWriter, r *http.Request, want, actor string) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return s.postN(w, r, want, actor, formLimit)
+}
+
+// postN 同 post，表单大小上限由调用者给。
+func (s *Server) postN(w http.ResponseWriter, r *http.Request, want, actor string, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "请求无效", http.StatusBadRequest)
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			s.message(w, r, http.StatusRequestEntityTooLarge, "内容太长", "提交的内容超过了这个表单能接受的长度，没有保存。请用浏览器的后退键回到上一页，删减后再提交。", "/", "返回首页")
+			return false
+		}
+		s.message(w, r, http.StatusBadRequest, "请求无效", "这个请求的内容读不出来，没有处理。请返回上一页重试。", "/", "返回")
 		return false
 	}
 	reason := ""

@@ -38,6 +38,18 @@ var components = map[string]componentInfo{
 	"qiao-admin":   {"qiao-admin", "qiao-signer.service", cli.DefaultAdminDir},
 }
 
+// componentOf 认出组件名；空或不认识时说明可选的名字。
+func componentOf(name string) (componentInfo, error) {
+	info, ok := components[name]
+	switch {
+	case name == "":
+		return info, fmt.Errorf("需要 --component：%s 之一", strings.Join(release.Components, "、"))
+	case !ok:
+		return info, fmt.Errorf("--component 不认识 %q：须为 %s 之一", name, strings.Join(release.Components, "、"))
+	}
+	return info, nil
+}
+
 // 默认值（dev/10）：健康检查最长等待、每个组件保留的快照份数、签名器连续运行多久算健康。
 const (
 	defaultHealthTimeout = 60 * time.Second
@@ -47,6 +59,8 @@ const (
 
 type upgrader struct {
 	root, stateDir, socket string
+	fp                     func(*release.Trust) error // 核对 --release-root-fingerprint；nil 不核对
+	healthURL              string                     // 网关健康检查访问的地址；空则用引导文件里的端点访问地址
 	component              string
 	info                   componentInfo
 	svc                    hostnet.Services
@@ -56,29 +70,40 @@ type upgrader struct {
 }
 
 func upgradeRelease(args []string) (int, error) {
-	r := newReleaseFlags("upgrade")
+	r := newReleaseFlags("upgrade", "发行目录 --component 组件 [--health-timeout 时长] [--keep-snapshots 份数]")
 	component := r.fs.String("component", "", "要升级的组件："+strings.Join(release.Components, "、"))
 	platform := r.fs.String("platform", "linux-"+runtime.GOARCH, "平台")
-	stateDir := r.fs.String("state-dir", "", "组件的状态目录（快照与恢复的对象）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	stateDir := r.fs.String("dir", "", "组件的状态目录（快照与恢复的对象）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	r.fs.StringVar(stateDir, "state-dir", "", "同 --dir（旧名）")
+	healthURL := r.fs.String("health-url", "", "qiao-gateway：健康检查访问控制接口用的地址（https://主机:端口），证书仍按引导文件里的指纹核对；默认用引导文件里端点访问网关的地址，网关主机自己到不了那个地址时改用本机地址")
 	socket := r.fs.String("socket", "", "qiao-client：qiaod 本机接口的套接字（健康检查用）；默认按状态目录推定")
 	systemctl := r.fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
 	timeout := r.fs.Duration("health-timeout", defaultHealthTimeout, "启动后等待健康检查通过的最长时间")
 	keep := r.fs.Int("keep-snapshots", defaultKeepSnapshots, "每个组件保留最近几份状态快照（至少 1）")
-	r.fs.Parse(args)
-	info, ok := components[*component]
-	if r.fs.NArg() != 1 || !ok || *timeout <= 0 || *keep < 1 {
-		return cli.ExitUsage, errors.New("用法：qiao-install upgrade --component 组件 [--health-timeout 正数] [--keep-snapshots 至少 1] 发行目录")
+	pos := cli.ParseFlags(r.fs, args, 1)
+	info, err := componentOf(*component)
+	switch {
+	case err != nil:
+		return cli.ExitUsage, err
+	case len(pos) != 1:
+		return cli.ExitUsage, errors.New("需要一个发行目录：qiao-install upgrade 发行目录 --component 组件")
+	case *timeout <= 0:
+		return cli.ExitUsage, errors.New("--health-timeout 须为正的时长，如 60s")
+	case *keep < 1:
+		return cli.ExitUsage, errors.New("--keep-snapshots 至少为 1")
+	case *healthURL != "" && *component != "qiao-gateway":
+		return cli.ExitUsage, errors.New("--health-url 只用于 qiao-gateway")
 	}
 	u := &upgrader{root: *r.root, socket: *socket, component: *component, info: info, svc: hostnet.Services{Systemctl: *systemctl},
-		healthTimeout: *timeout, stableFor: signerStableFor, keep: *keep}
-	u.stateDir = *stateDir
-	if u.stateDir == "" {
+		healthTimeout: *timeout, stableFor: signerStableFor, keep: *keep, fp: r.checkFP, healthURL: *healthURL}
+	u.stateDir = filepath.Clean(*stateDir)
+	if *stateDir == "" {
 		u.stateDir = filepath.Join(u.root, info.stateDir)
 	}
 	if err := r.lock(); err != nil {
 		return cli.ExitFailed, err
 	}
-	return u.run(context.Background(), r.fs.Arg(0), *platform)
+	return u.run(context.Background(), pos[0], *platform)
 }
 
 // run 执行一次升级（调用方已锁住本机信任目录）。
@@ -92,6 +117,11 @@ func (u *upgrader) run(ctx context.Context, dir, platform string) (int, error) {
 	}
 	if t == nil {
 		return cli.ExitFailed, errors.New("本机还没有从发行包装过；首次请用 qiao-install install")
+	}
+	if u.fp != nil {
+		if err := u.fp(t); err != nil {
+			return cli.ExitFailed, err
+		}
 	}
 	v, err := t.OpenWith(dir, time.Now())
 	if err != nil {
@@ -113,6 +143,7 @@ func (u *upgrader) run(ctx context.Context, dir, platform string) (int, error) {
 		if err := t.Accept(v).Save(u.root); err != nil {
 			return cli.ExitFailed, err
 		}
+		printKept(u.root, res.KeptUnits)
 		fmt.Printf("%s 已是 %s，没有改动。\n", u.component, to)
 		return cli.ExitOK, nil
 	}
@@ -149,15 +180,13 @@ func (u *upgrader) run(ctx context.Context, dir, platform string) (int, error) {
 	}
 	snap, err := release.Snapshot(u.root, u.stateDir, u.component, from, stopped)
 	if err != nil {
-		u.svc.Start(ctx, u.info.unit)
-		return cli.ExitFailed, fmt.Errorf("状态快照失败，已重新启动原版本：%w", err)
+		return cli.ExitFailed, fmt.Errorf("状态快照失败，%s：%w", u.restart(ctx, wasActive), err)
 	}
 	j := &release.Journal{Component: u.component, From: from, To: to, Unit: u.info.unit, WasActive: wasActive,
 		StateDir: u.stateDir, Snapshot: snap, Phase: release.PhaseSwitched, Started: stopped.Unix(), Enabled: added}
 	// 先记下“可能已切换”再切换：进程在两步之间被杀，下次也按已切换回退，不会漏恢复。
 	if err := j.Save(u.root); err != nil {
-		u.svc.Start(ctx, u.info.unit)
-		return cli.ExitFailed, err
+		return cli.ExitFailed, fmt.Errorf("写升级日志失败，%s：%w", u.restart(ctx, wasActive), err)
 	}
 	fail := func(cause error) (int, error) {
 		fmt.Printf("升级失败：%v\n正在回退到 %s……\n", cause, from)
@@ -170,6 +199,7 @@ func (u *upgrader) run(ctx context.Context, dir, platform string) (int, error) {
 	if err := release.Activate(u.root, res); err != nil {
 		return fail(err)
 	}
+	printKept(u.root, res.KeptUnits)
 	if err := u.svc.DaemonReload(ctx); err != nil {
 		return fail(err)
 	}
@@ -200,11 +230,23 @@ func (u *upgrader) run(ctx context.Context, dir, platform string) (int, error) {
 	}
 	fmt.Printf("已升级：%s %s → %s；旧版本留在 /%s，状态快照在 /%s\n", u.component, from, to, filepath.Dir(res.Dir), snap)
 	if wasActive {
-		fmt.Printf("服务 %s 从停止到健康检查通过用了 %s\n", u.info.unit, healthy.Sub(stopped).Round(100*time.Millisecond))
+		fmt.Printf("服务 %s 从停止到健康检查通过用了 %.1f 秒\n", u.info.unit, healthy.Sub(stopped).Seconds())
 	} else {
 		fmt.Printf("服务 %s 升级前没有在运行，没有启动它。\n", u.info.unit)
 	}
 	return cli.ExitOK, nil
+}
+
+// restart 在升级还没切换就失败时把服务恢复成升级前的样子：原来在运行才重新启动，原来停着的不启动。
+// 返回一句说明，接在错误信息里。
+func (u *upgrader) restart(ctx context.Context, wasActive bool) string {
+	if !wasActive {
+		return "没有切换版本；服务升级前就没有在运行，没有启动它"
+	}
+	if err := u.svc.Start(ctx, u.info.unit); err != nil {
+		return fmt.Sprintf("没有切换版本；重新启动原版本也失败（%v），请手工 systemctl start %s", err, u.info.unit)
+	}
+	return "没有切换版本，已重新启动原版本"
 }
 
 // selfCheck 运行新程序的 version，核对报出的版本。
@@ -247,7 +289,7 @@ func (u *upgrader) health(ctx context.Context, want string, unreported bool) err
 	if last == nil {
 		last = errors.New("没有在限定时间内稳定运行")
 	}
-	return fmt.Errorf("健康检查 %s 内没有通过：%w", u.healthTimeout, last)
+	return fmt.Errorf("健康检查 %s 内没有通过：%w", control.DurationText(u.healthTimeout), last)
 }
 
 func (u *upgrader) healthOnce(ctx context.Context, want string, unreported bool) error {
@@ -284,7 +326,11 @@ func (u *upgrader) healthOnce(ctx context.Context, want string, unreported bool)
 		if err != nil {
 			return err
 		}
-		c, err := control.NewClient(b.GatewayURL, b.GatewayPin)
+		addr := b.GatewayURL
+		if u.healthURL != "" {
+			addr = u.healthURL
+		}
+		c, err := control.NewClient(addr, b.GatewayPin)
 		if err != nil {
 			return err
 		}
@@ -321,6 +367,7 @@ func (u *upgrader) rollback(ctx context.Context, j *release.Journal) error {
 	if err := release.Activate(u.root, old); err != nil {
 		return err
 	}
+	printKept(u.root, old.KeptUnits)
 	if err := u.svc.DaemonReload(ctx); err != nil {
 		return err
 	}

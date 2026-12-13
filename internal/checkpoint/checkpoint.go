@@ -189,8 +189,7 @@ func VerifyBundle(trust *core.TrustBundle, proof, policy, membership, revocation
 	return b, nil
 }
 
-// Read 读出一份检查点文件。
-func Read(path string) (*File, error) {
+func readLimited(path string) ([]byte, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -198,7 +197,12 @@ func Read(path string) (*File, error) {
 	if st.Size() > MaxSize {
 		return nil, fmt.Errorf("checkpoint: %s 过大", path)
 	}
-	data, err := os.ReadFile(path)
+	return os.ReadFile(path)
+}
+
+// Read 读出一份检查点文件。
+func Read(path string) (*File, error) {
+	data, err := readLimited(path)
 	if err != nil {
 		return nil, err
 	}
@@ -222,23 +226,7 @@ func Write(dir string, f *File, keep int) (string, error) {
 	}
 	name := prefix + time.Unix(f.CreatedAt, 0).UTC().Format("20060102T150405Z") + suffix
 	p := filepath.Join(dir, name)
-	tmp, err := os.CreateTemp(dir, "."+name+".tmp-")
-	if err != nil {
-		return "", err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return "", err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), p); err != nil {
-		os.Remove(tmp.Name())
+	if err := writeAtomic(p, data); err != nil {
 		return "", err
 	}
 	if keep <= 0 {
@@ -254,23 +242,44 @@ func Write(dir string, f *File, keep int) (string, error) {
 // ErrAhead 表示独立盘上的最新提交记录比要写的这一组新，或同一序号而内容不同：本机登记簿可能是从旧备份恢复的。
 var ErrAhead = errors.New("checkpoint: 最新提交记录比本机的状态新")
 
+// BadSuffix 接在被搁置的最新提交记录的文件名后面。
+const BadSuffix = ".bad"
+
 // CheckLatest 对照 dir 下已有的最新提交记录：它比 p 新、或同一序号而内容不同时返回 ErrAhead，调用方不得覆盖它。
-// 没有记录、或记录验不过（不能当证据，覆盖无妨）时返回 nil。
-func CheckLatest(dir string, trust *core.TrustBundle, p core.FreshnessProof) error {
-	old, err := Read(filepath.Join(dir, LatestName))
-	if err != nil {
-		return nil
+//
+// 只有“没有这个文件”算没有记录。文件在而读不出（权限、I/O 错误、过大）时返回错误：不知道它记的是什么，
+// 这一轮不得覆盖、不得发布。读得出但解析不了或验签不过的（文件损坏、别的网络或上一个信任世代留下的）
+// 不能当证据：改名为 LatestName+BadSuffix 留着备查（只留最近一份），返回它的路径，调用方记日志后可以继续写新的。
+func CheckLatest(dir string, trust *core.TrustBundle, p core.FreshnessProof) (setAside string, err error) {
+	path := filepath.Join(dir, LatestName)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	b, err := VerifyBundle(trust, old.Proof, old.Policy, old.Membership, old.Revocation)
+	data, err := readLimited(path)
 	if err != nil {
-		return nil
+		return "", fmt.Errorf("checkpoint: 最新提交记录读不出，不能确认本机状态不落后于它: %w", err)
+	}
+	var old File
+	var b *Bundle
+	if err = json.Unmarshal(data, &old); err == nil {
+		b, err = VerifyBundle(trust, old.Proof, old.Policy, old.Membership, old.Revocation)
+	}
+	if err != nil {
+		bad := path + BadSuffix
+		if rerr := os.Rename(path, bad); rerr != nil {
+			return "", fmt.Errorf("checkpoint: 最新提交记录验不过（%v），也挪不开: %w", err, rerr)
+		}
+		if serr := syncDir(dir); serr != nil {
+			return "", serr
+		}
+		return bad, nil
 	}
 	same := func(x, y core.ContentRef) bool { return x.Version == y.Version && bytes.Equal(x.Digest, y.Digest) }
 	o := b.Proof
 	if o.Sequence > p.Sequence || (o.Sequence == p.Sequence && !(same(o.Policy, p.Policy) && same(o.Membership, p.Membership) && same(o.Revocation, p.Revocation))) {
-		return fmt.Errorf("%w（记录是第 %d 组，本机是第 %d 组）", ErrAhead, o.Sequence, p.Sequence)
+		return "", fmt.Errorf("%w（记录是第 %d 组，本机是第 %d 组）", ErrAhead, o.Sequence, p.Sequence)
 	}
-	return nil
+	return "", nil
 }
 
 // WriteLatest 把最新提交记录原子地写成 dir 下的 LatestName（覆盖上一份）。调用前先用 CheckLatest 核对。
@@ -283,9 +292,19 @@ func WriteLatest(dir string, f *File) (string, error) {
 		return "", err
 	}
 	p := filepath.Join(dir, LatestName)
-	tmp, err := os.CreateTemp(dir, "."+LatestName+".tmp-")
-	if err != nil {
+	if err := writeAtomic(p, data); err != nil {
 		return "", err
+	}
+	return p, nil
+}
+
+// writeAtomic 写临时文件、fsync、改名、再 fsync 所在目录：返回 nil 时断电后也读得到新内容。
+// 这些文件是防回退的证据，改名丢了就等于记录退回旧的一份。
+func writeAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-")
+	if err != nil {
+		return err
 	}
 	_, err = tmp.Write(data)
 	if err == nil {
@@ -295,13 +314,25 @@ func WriteLatest(dir string, f *File) (string, error) {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), p)
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
-		return "", err
+		return err
 	}
-	return p, nil
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // List 按时间先后列出 dir 里的检查点文件。

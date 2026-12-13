@@ -21,6 +21,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
 	"github.com/mumusds/qiao/internal/release"
+	"github.com/mumusds/qiao/internal/store"
 )
 
 // qiao-admin release：发布者的离线工具（SC-03、ADR 0027）。发布根密钥与发布密钥存在单独的目录里，
@@ -219,7 +220,26 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 		f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return store.SyncDir(filepath.Dir(path))
+}
+
+// writeRoot 写第 v 版发布根与它的签名：先签名、后根文件，根文件在就表示这一版已经写成。
+// 上一次中途失败留下的孤立签名（根文件不在）先清掉：还没有任何东西据它验证过，重跑不该卡在“文件已存在”。
+func writeRoot(dir string, v uint64, raw, sig []byte) error {
+	root := release.RootPath(dir, v)
+	if _, err := os.Stat(root); err == nil {
+		return fmt.Errorf("%s 已存在", root)
+	}
+	if err := os.Remove(root + release.SigSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := writeNew(root+release.SigSuffix, sig, 0o644); err != nil {
+		return err
+	}
+	return writeNew(root, raw, 0o644)
 }
 
 func releaseInit(dir string, secret []byte, rootN, rootT, relN, relT int, expires time.Time) (string, error) {
@@ -255,10 +275,7 @@ func releaseInit(dir string, secret []byte, rootN, rootT, relN, relT int, expire
 	if err != nil {
 		return "", err
 	}
-	if err := writeNew(release.RootPath(dir, 1)+release.SigSuffix, sig, 0o644); err != nil {
-		return "", err
-	}
-	if err := writeNew(release.RootPath(dir, 1), raw, 0o644); err != nil {
+	if err := writeRoot(dir, 1, raw, sig); err != nil {
 		return "", err
 	}
 	return release.Fingerprint(raw), nil
@@ -373,10 +390,7 @@ func releaseRotate(dir string, secret []byte, rootN, rootT int, newRel bool, rel
 	if _, err := release.Advance(cur, raw, sig); err != nil { // 写出之前按安装方的规则核对一遍
 		return 0, err
 	}
-	if err := writeNew(release.RootPath(dir, v)+release.SigSuffix, sig, 0o644); err != nil {
-		return 0, err
-	}
-	return v, writeNew(release.RootPath(dir, v), raw, 0o644)
+	return v, writeRoot(dir, v, raw, sig)
 }
 
 var pkgName = regexp.MustCompile(`^(qiao-gateway|qiao-client|qiao-admin)_(v[^_]+)_(linux-(?:amd64|arm64))\.(tar\.gz|spdx\.json)$`)
@@ -455,6 +469,16 @@ func releaseSign(dir, dist string, secret []byte, minSecure string, now time.Tim
 			fmt.Fprintf(&allowed, "qiao-release namespaces=\"%s\" %s\n", release.Namespace, k.Public)
 		}
 	}
+	// 序号先落盘、再写清单：写出清单之后才记序号的话，其间崩溃或写失败，下次会用同一个序号签出另一份内容
+	// 不同的清单。先记则至多空掉一个序号，序号只要求递增。
+	st.Sequence, st.MinSecure = m.Sequence, m.MinSecure
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := store.WriteFileAtomic(filepath.Join(dir, releaseStateFile), append(b, '\n'), 0o600); err != nil {
+		return nil, fmt.Errorf("没有签出清单：序号写不进 %s：%w", releaseStateFile, err)
+	}
 	// 同一目录重签时清单与签名一起换：先删旧的两份，最后写清单本身
 	os.Remove(filepath.Join(dist, release.ManifestName))
 	os.Remove(filepath.Join(dist, release.ManifestName+release.SigSuffix))
@@ -467,14 +491,7 @@ func releaseSign(dir, dist string, secret []byte, minSecure string, now time.Tim
 			return nil, err
 		}
 	}
-	st.Sequence, st.MinSecure = m.Sequence, m.MinSecure
-	b, _ := json.MarshalIndent(st, "", "  ")
-	tmp := filepath.Join(dir, releaseStateFile+".tmp")
-	os.Remove(tmp)
-	if err := writeNew(tmp, append(b, '\n'), 0o600); err != nil {
-		return nil, err
-	}
-	return m, os.Rename(tmp, filepath.Join(dir, releaseStateFile))
+	return m, nil
 }
 
 // distFiles 按 SHA256SUMS 列出要签的文件，逐个重算大小与摘要；SHA256SUMS 本身也列进去。

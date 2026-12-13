@@ -13,11 +13,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	iofs "io/fs"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,7 +56,7 @@ const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gat
   leave    退网，先撤销再删密钥：停 qiaod（出站保护留着）→ 通知网关（记为待撤销）→ 等管理员在签发端撤销、
              本机收到签名的撤销状态 → 撤出站保护 → 擦除密钥、删状态目录。没等到撤销时密钥保留（退出码 3）；
              连不上网关或 --no-wait 时照样清理并写明“待远端撤销”（退出码 3）
-  uninstall 只删一个组件的程序与单元（--component）；状态目录与本机信任保留，并提示
+  uninstall 只删一个组件的程序与单元（--component）；状态目录与本机信任保留，并提示。要确认，非交互时加 --yes
   gateway  在网关主机上安装：登记信任根、生成控制通路 TLS 密钥、建库、输出引导文件
              --rotate 换到同一网络的新信任世代（旧库归档，网页账号迁入；见 docs/dev/13）
   client   在端点上安装并入网：核对信任根指纹、生成本机密钥、提交入网申请、领取身份
@@ -62,9 +65,13 @@ const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gat
              --operator 账户 把这个本机账户加进操作组（可批准、撤回）；组不存在时先建
   ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
 
+  help     显示本说明；version 显示版本
+
 只给 gateway 或 client（可加 --dir）且在终端上运行时进入交互向导：逐项提问，回答随时保存，中断后再运行从断点继续。
 无人值守时用 --config 参数文件（YAML 或 JSON，键与选项名一一对应）。三种方式走同一套预检。
-都可重复执行。加 -h 查看各自选项。
+都可重复执行。qiao-install <命令> --help 查看各自选项。
+
+退出码：0 成功；1 失败；2 用法或参数错误；3 还有后续步骤（等待批准、待远端撤销、只做了预检）；4 预检发现冲突。
 `
 
 func main() {
@@ -75,6 +82,9 @@ func main() {
 	var err error
 	code := cli.ExitFailed
 	switch os.Args[1] {
+	case "help", "-h", "--help", "-help":
+		fmt.Print(usage)
+		code = cli.ExitOK
 	case "--version", "version":
 		fmt.Println(version.String(program))
 		code = cli.ExitOK
@@ -95,8 +105,7 @@ func main() {
 	case "ui":
 		code, err = installUI(os.Args[2:])
 	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(cli.ExitUsage)
+		cli.UnknownCommand(program, os.Args[1])
 	}
 	if err != nil {
 		cli.Die(program, code, err)
@@ -161,10 +170,11 @@ type gatewayFlags struct {
 	webListen, webURL, siteName, adminEmail       string
 	smtpAddr, smtpTLS, smtpFrom, smtpUser         string
 	smtpPwFile, smtpCA, recoveryOut               string
+	serviceUser                                   string
 }
 
 func newGatewayFlags() *gatewayFlags {
-	g := &gatewayFlags{fs: flag.NewFlagSet(program+" gateway", flag.ExitOnError)}
+	g := &gatewayFlags{fs: cli.NewFlagSet(program, "gateway", "[选项]；只给 --dir 或不给选项时在终端上进入向导")}
 	fs := g.fs
 	fs.StringVar(&g.dir, "dir", cli.DefaultGatewayDir, "网关状态目录")
 	fs.StringVar(&g.trustPath, "trust", "", "管理端 qiao-admin init 生成的信任根文件")
@@ -190,6 +200,7 @@ func newGatewayFlags() *gatewayFlags {
 	fs.StringVar(&g.smtpPwFile, "smtp-password-file", "", "存放 SMTP 口令的文件（仅属主可读）；不给则在终端上隐藏输入")
 	fs.StringVar(&g.smtpCA, "smtp-ca-file", "", "校验 SMTP 服务器证书用的 CA（PEM）")
 	fs.StringVar(&g.recoveryOut, "recovery-out", "", "把独立恢复凭据写入这个新文件（仅属主可读）；首次配置网站时必须给出")
+	fs.StringVar(&g.serviceUser, "service-user", "", "运行网关服务的系统账户：装完把状态目录交给它（须与服务单元的 User= 一致）。默认：默认状态目录用 "+defaultGatewayUser+"，别的状态目录不改属主")
 	fs.BoolVar(&g.rotate, "rotate", false, "换到同一网络的新信任世代（--trust 新信任根 --trust-fingerprint 新指纹）：旧库与密钥归档，网页账号迁入新库；网关须先停止")
 	fs.StringVar(&g.config, "config", "", "参数文件（YAML 或 JSON）：每行“选项名: 值”，与命令行选项一一对应；与命令行同时给出且不同时报错")
 	return g
@@ -197,10 +208,11 @@ func newGatewayFlags() *gatewayFlags {
 
 func installGateway(args []string) (int, error) {
 	g := newGatewayFlags()
-	g.fs.Parse(args)
+	cli.ParseFlags(g.fs, args, 0)
+	g.dir = filepath.Clean(g.dir)
 	if g.config != "" {
 		if err := applyConfig(g.fs, g.config); err != nil {
-			return cli.ExitUsage, err
+			return cli.ExitUsage, fmt.Errorf("--config：%w", err)
 		}
 	}
 	var w *wizard
@@ -309,11 +321,11 @@ func runGateway(g *gatewayFlags) (int, error) {
 		if g.trustPath != "" {
 			data, err := os.ReadFile(g.trustPath)
 			if err != nil {
-				return cli.ExitFailed, err
+				return cli.ExitFailed, fmt.Errorf("--trust：%w", err)
 			}
 			nt, err := core.ParseTrustBundle(data)
 			if err != nil {
-				return cli.ExitFailed, err
+				return cli.ExitFailed, fmt.Errorf("--trust %s：%w", g.trustPath, err)
 			}
 			if nt.Fingerprint() != trust.Fingerprint() {
 				if nt.NetworkID == trust.NetworkID && nt.Generation > trust.Generation {
@@ -328,10 +340,10 @@ func runGateway(g *gatewayFlags) (int, error) {
 		}
 		data, err := os.ReadFile(g.trustPath)
 		if err != nil {
-			return cli.ExitFailed, err
+			return cli.ExitFailed, fmt.Errorf("--trust：%w", err)
 		}
 		if trust, err = core.ParseTrustBundle(data); err != nil {
-			return cli.ExitFailed, err
+			return cli.ExitFailed, fmt.Errorf("--trust %s：%w", g.trustPath, err)
 		}
 		if !core.EqualFingerprint(trust.Fingerprint(), g.trustFP) {
 			return cli.ExitFailed, errors.New("信任根文件的指纹与 --trust-fingerprint 不符，未做任何改动")
@@ -402,7 +414,7 @@ func runGateway(g *gatewayFlags) (int, error) {
 	if g.tunnelCert != "" {
 		pem, err := os.ReadFile(g.tunnelCert)
 		if err != nil {
-			return cli.ExitFailed, err
+			return cli.ExitFailed, fmt.Errorf("--tunnel-cert：%w", err)
 		}
 		if err := checkGatewayCert(trust, pem, tunnelPub); err != nil {
 			return cli.ExitFailed, fmt.Errorf("证书未采用：%w", err)
@@ -437,6 +449,14 @@ func runGateway(g *gatewayFlags) (int, error) {
 	if err := os.WriteFile(bootPath, data, 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
+	svcUser := g.serviceUser
+	if !set["service-user"] && g.dir == cli.DefaultGatewayDir {
+		svcUser = defaultGatewayUser
+	}
+	ownerNote, err := handOver(g.dir, svcUser)
+	if err != nil {
+		return cli.ExitFailed, err
+	}
 	if archived != "" {
 		fmt.Printf("已换到第 %d 世代：旧世代的库、信任根、引导文件、控制通路 TLS 与隧道密钥已移到 %s；网页账号已迁入新库，网页会话全部失效。\n", trust.Generation, archived)
 	}
@@ -450,6 +470,9 @@ func runGateway(g *gatewayFlags) (int, error) {
 	}
 	for _, n := range webNotes {
 		fmt.Println("  " + n)
+	}
+	if ownerNote != "" {
+		fmt.Println("  " + ownerNote)
 	}
 	if local {
 		fmt.Println("注意：解锁秘密存放在状态目录内，网关隧道密钥、网站服务秘密与 SMTP 口令的保护只相当于文件权限。")
@@ -477,6 +500,44 @@ func checkGatewayCert(trust *core.TrustBundle, pem, tunnelPub []byte) error {
 
 const defaultTunnelPort = 4242
 
+// defaultGatewayUser 是服务单元 deploy/systemd/qiao-gateway.service 里 User= 的账户（dev/10）。
+const defaultGatewayUser = "qiao-gateway"
+
+// handOver 把网关状态目录整棵交给运行服务的账户：安装器以 root 运行，建出来的目录属 root、0700，
+// 服务单元以 account 运行，不交给它就读不了。account 为空时什么都不做。返回一行给操作者看的说明。
+// 账户不在时不建（建系统账户是特权操作，归 internal/hostnet），说明怎么建、建完再运行一次。
+func handOver(dir, account string) (string, error) {
+	if account == "" {
+		return "", nil
+	}
+	u, err := user.Lookup(account)
+	if err != nil {
+		return fmt.Sprintf("服务账户：本机还没有 %s，状态目录仍属当前账户，服务单元（User=%s）起不来。先建账户：useradd --system --no-create-home --shell /usr/sbin/nologin %s，再运行一次本命令；要用别的账户，给 --service-user 并把单元里的 User=、Group= 改成一致。", account, account, account), nil
+	}
+	uid, err1 := strconv.Atoi(u.Uid)
+	gid, err2 := strconv.Atoi(u.Gid)
+	if err1 != nil || err2 != nil {
+		return "", fmt.Errorf("账户 %s 的编号不是数字：%s:%s", account, u.Uid, u.Gid)
+	}
+	if os.Geteuid() != 0 && os.Geteuid() != uid {
+		return fmt.Sprintf("服务账户：当前不是 root，没有把状态目录交给 %s；以 root 再运行一次本命令。", account), nil
+	}
+	if err := chownTree(dir, uid, gid); err != nil {
+		return "", fmt.Errorf("把状态目录交给 %s：%w", account, err)
+	}
+	return fmt.Sprintf("服务账户：状态目录已交给 %s。之后以 root 在这个目录上运行 qiao-gateway 的管理命令（web-set、smtp-set、restore 等）后，再运行一次本命令把新文件交还给它。", account), nil
+}
+
+// chownTree 把 dir 及其下所有条目的属主改成 uid:gid；不跟随符号链接。
+func chownTree(dir string, uid, gid int) error {
+	return filepath.WalkDir(dir, func(p string, _ iofs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(p, uid, gid)
+	})
+}
+
 type clientFlags struct {
 	fs                                  *flag.FlagSet
 	dir, bootPath, trustFP, inviteFile  string
@@ -487,7 +548,7 @@ type clientFlags struct {
 }
 
 func newClientFlags() *clientFlags {
-	c := &clientFlags{fs: flag.NewFlagSet(program+" client", flag.ExitOnError)}
+	c := &clientFlags{fs: cli.NewFlagSet(program, "client", "[选项]；只给 --dir 或不给选项时在终端上进入向导")}
 	fs := c.fs
 	fs.StringVar(&c.dir, "dir", cli.DefaultClientDir, "端点状态目录")
 	fs.StringVar(&c.bootPath, "bootstrap", "", "引导文件")
@@ -509,10 +570,11 @@ func newClientFlags() *clientFlags {
 
 func installClient(args []string) (int, error) {
 	c := newClientFlags()
-	c.fs.Parse(args)
+	cli.ParseFlags(c.fs, args, 0)
+	c.dir = filepath.Clean(c.dir)
 	if c.config != "" {
 		if err := applyConfig(c.fs, c.config); err != nil {
-			return cli.ExitUsage, err
+			return cli.ExitUsage, fmt.Errorf("--config：%w", err)
 		}
 	}
 	var w *wizard
@@ -542,16 +604,24 @@ func runClient(c *clientFlags) (int, error) {
 	}
 
 	if c.abandon {
-		return cli.ExitOK, endpoint.Abandon(c.dir)
+		st, _ := endpoint.LoadState(c.dir)
+		if st == nil {
+			return cli.ExitFailed, fmt.Errorf("状态目录 %s 里没有入网申请可放弃：没有改动。申请在别的目录时用 --dir 指出", c.dir)
+		}
+		if err := endpoint.Abandon(c.dir); err != nil {
+			return cli.ExitFailed, err
+		}
+		fmt.Println("已放弃尚未完成的入网申请；本机密钥保留，再次入网时沿用。请告诉管理员不必再批准这份申请。")
+		return cli.ExitOK, nil
 	}
 	o := endpoint.Options{Dir: c.dir, ExpectTrustFP: c.trustFP, Name: c.name, KDF: keystore.DefaultKDF, Now: time.Now}
 	if c.bootPath != "" {
 		data, err := os.ReadFile(c.bootPath)
 		if err != nil {
-			return cli.ExitFailed, err
+			return cli.ExitFailed, fmt.Errorf("--bootstrap：%w", err)
 		}
 		if o.Bootstrap, err = core.ParseBootstrap(data); err != nil {
-			return cli.ExitFailed, err
+			return cli.ExitFailed, fmt.Errorf("--bootstrap %s：%w", c.bootPath, err)
 		}
 	}
 	// 预检在写任何东西之前做。
@@ -568,7 +638,7 @@ func runClient(c *clientFlags) (int, error) {
 	if c.inviteFile != "" {
 		inv, err := keystore.ReadSecretFile(c.inviteFile)
 		if err != nil {
-			return cli.ExitFailed, fmt.Errorf("读取邀请码：%w", err)
+			return cli.ExitFailed, fmt.Errorf("--invite-file：%w", err)
 		}
 		o.Invite = strings.TrimSpace(string(inv))
 	} else if c.invite != "" {
@@ -659,11 +729,17 @@ func setupGroups(ctx context.Context, readGroup, opGroup, operator string) error
 
 // installUI 单独安装或移除桌面托盘（OPS-03）。与入网无关，可在任何时候重复执行。
 func installUI(args []string) (int, error) {
-	fs := flag.NewFlagSet(program+" ui", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "ui", "[--mode auto|cli|tray]")
 	mode := fs.String("mode", desktopui.ModeAuto, "auto（有 GTK 4 就装托盘）、cli（移除托盘，只用命令行）、tray（必须装托盘）")
+	fs.StringVar(mode, "ui", desktopui.ModeAuto, "同 --mode（与 qiao-install client --ui 同名）")
 	root := fs.String("root", "/", "安装根；打包时指向暂存目录")
 	python := fs.String("python", desktopui.DefaultPython, "运行托盘的 Python 解释器（须带 GTK 4 绑定）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
+	switch *mode {
+	case desktopui.ModeAuto, desktopui.ModeCLI, desktopui.ModeTray:
+	default:
+		return cli.ExitUsage, fmt.Errorf("--mode 须为 auto、cli 或 tray：%q", *mode)
+	}
 	return applyUI(*mode, *root, *python)
 }
 

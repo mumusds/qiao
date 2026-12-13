@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -176,7 +177,7 @@ func smtpTest(dir string, args []string) error {
 	defer e.db.Close()
 	if !*confirm {
 		if *to == "" {
-			return errors.New("需要 --to")
+			return cli.Usagef("需要 --to")
 		}
 		sender, err := setup.Sender(dir, e.cfg, e.unlock)
 		if err != nil {
@@ -241,9 +242,21 @@ func mailStatus(dir string, args []string) error {
 	return nil
 }
 
+const accountUsage = "用法：qiao-gateway account <add|list|disable|enable|role|recover> [选项]（account <子命令> --help 查看选项）"
+
+var accountCmds = []string{"add", "list", "disable", "enable", "role", "recover"}
+
 func account(dir string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role|recover> [选项]")
+		return cli.Usagef("%s", accountUsage)
+	}
+	// 求助与写错的子命令在打开网关的库、要解锁秘密之前就答复。
+	switch sub := args[0]; {
+	case cli.IsHelp(sub):
+		fmt.Println(accountUsage)
+		return nil
+	case !slices.Contains(accountCmds, sub):
+		return cli.Usagef("未知的 account 子命令 %q。%s", sub, accountUsage)
 	}
 	fs := flag.NewFlagSet(program+" account "+args[0], flag.ExitOnError)
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
@@ -285,7 +298,7 @@ func account(dir string, args []string) error {
 	switch args[0] {
 	case "add":
 		if *role == "" {
-			return errors.New("需要 --role")
+			return cli.Usagef("需要 --role")
 		}
 		a, err := svc.AddAccount(ctx, *email, auth.Role(*role))
 		if err != nil {
@@ -330,7 +343,7 @@ func account(dir string, args []string) error {
 	case "recover":
 		// 邮箱与认证器都失去时（WEB-03）：只在网关主机上，凭安装时登记的独立恢复凭据。
 		if *credFile == "" {
-			return errors.New("需要 --credential-file：独立恢复凭据只从文件读，不从参数或终端读")
+			return cli.Usagef("需要 --credential-file：独立恢复凭据只从文件读，不从参数或终端读")
 		}
 		cred, err := keystore.ReadSecretFile(*credFile)
 		if err != nil {
@@ -350,7 +363,7 @@ func account(dir string, args []string) error {
 		fmt.Println("这份独立恢复凭据已经用掉。请立即运行 qiao-gateway recovery-credential --out <新文件> 重新生成，并离线保存。")
 		fmt.Println("该账号下次用邮件验证码登录后，应在“账号安全”里重新开启动态码。")
 	default:
-		return errors.New("用法：qiao-gateway account <add|list|disable|enable|role|recover> [选项]")
+		return cli.Usagef("%s", accountUsage)
 	}
 	return nil
 }
@@ -361,7 +374,7 @@ func recoveryCredential(dir string, args []string) error {
 	out := fs.String("out", "", "写入恢复凭据的新文件（仅属主可读）")
 	fs.Parse(args)
 	if *out == "" {
-		return errors.New("需要 --out：恢复凭据只写进文件，不打印到终端或日志")
+		return cli.Usagef("需要 --out：恢复凭据只写进文件，不打印到终端或日志")
 	}
 	ctx := context.Background()
 	e, err := openWeb(ctx, dir, *unlockFile, true)
@@ -423,7 +436,8 @@ func startWeb(ctx context.Context, dir, unlockFile string, cfg *conf.Config, db 
 	}
 	syn.SetEventLog(opLog)
 	enr.SetEventLog(opLog)
-	site, err := web.New(web.Config{Auth: svc, Mail: queue, Net: syn, Enroll: enr, StaleAfter: cfg.StaleAfter(gwsync.DefaultStaleAfter), DirectoryVisible: cfg.DirectoryVisible(), Origin: origin, Site: svc.Options().SiteName, Log: log, MinResponse: conf.Dur(cfg.Web.MinResponse, 400*time.Millisecond),
+	preN, preWindow := cfg.Web.PreLogin(0, 0) // 0 取网站的默认值（15 分钟 60 次）
+	site, err := web.New(web.Config{Auth: svc, Mail: queue, Net: syn, Enroll: enr, StaleAfter: cfg.StaleAfter(gwsync.DefaultStaleAfter), DirectoryVisible: cfg.DirectoryVisible(), Origin: origin, Site: svc.Options().SiteName, Log: log, MinResponse: conf.Dur(cfg.Web.MinResponse, 400*time.Millisecond), PreLoginN: preN, PreLoginWindow: preWindow,
 		CertWarnBefore: cfg.CertWarnBefore(conf.DefaultCertWarnBefore), GatewayCertNotAfter: gwCertNotAfter, RelayLimited: relayLimited, ReleaseTrust: releaseTrust})
 	if err != nil {
 		return nil, err

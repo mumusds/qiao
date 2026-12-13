@@ -20,9 +20,9 @@
 <h2>添加账号</h2>
 <form class="addrow" method="post" action="/accounts">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<div class="grow"><label for="email">邮箱</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="off" placeholder="name@example.com"></div>
+<div class="grow"><label for="email">邮箱</label><input id="email" name="email" type="email" maxlength="254" required autocomplete="off" placeholder="name@example.com" value="{{.Email}}"></div>
 <div><label for="role">角色</label>
-<select id="role" name="role">{{range .Roles}}<option value="{{.}}">{{index $.Text .}}</option>{{end}}</select></div>
+<select id="role" name="role">{{range .Roles}}<option value="{{.}}"{{if eq . $.Role}} selected{{end}}>{{index $.Text .}}</option>{{end}}</select></div>
 <button type="submit">添加</button>
 </form>
 <dl class="legend hint">

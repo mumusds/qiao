@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +15,7 @@ import (
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/identity"
+	"github.com/mumusds/qiao/internal/store"
 	"github.com/mumusds/qiao/internal/tunnel/nebcert"
 )
 
@@ -77,7 +78,7 @@ func cmdRenew(ctx context.Context, c common, fs *flag.FlagSet, args []string) er
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
 	fs.Parse(args)
 	if (*dev == "") == (*due <= 0) {
-		return errors.New("需要 --device 设备编号，或 --due 时长（二选一）")
+		return cli.Usagef("需要 --device 设备编号，或 --due 时长（二选一）")
 	}
 	if err := checkLifetime(*life); err != nil {
 		return err
@@ -112,15 +113,8 @@ func cmdRenew(ctx context.Context, c common, fs *flag.FlagSet, args []string) er
 		for _, d := range list {
 			fmt.Printf("  %s\t%s\t%s\t证书到期 %s\n", d.DeviceID, d.VirtualIP, d.Name, expiryText(d.NotAfter))
 		}
-		if !*yes {
-			if !cli.IsTTY(os.Stdin) {
-				return errors.New("非交互运行须加 --yes")
-			}
-			fmt.Print("续证以上设备？输入 yes 确认：")
-			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			if strings.TrimSpace(line) != "yes" {
-				return errors.New("已取消，未续证")
-			}
+		if err := confirm(*yes, "续证以上设备？", "已取消，未续证", "非交互运行须加 --yes"); err != nil {
+			return err
 		}
 		failed := 0
 		for _, d := range list {
@@ -151,7 +145,7 @@ func cmdRename(ctx context.Context, c common, fs *flag.FlagSet, args []string) e
 	name := fs.String("name", "", "新名称（1～32 个字符，支持中文）")
 	fs.Parse(args)
 	if *dev == "" || *name == "" {
-		return errors.New("需要 --device 与 --name")
+		return cli.Usagef("需要 --device 与 --name")
 	}
 	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
 		raw, err := a.Rename(ctx, *dev, *name)
@@ -177,13 +171,13 @@ func cmdReplace(ctx context.Context, c common, fs *flag.FlagSet, args []string) 
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
 	fs.Parse(args)
 	if *oldID == "" || *id == "" || *fp == "" {
-		return errors.New("需要 --old 旧设备编号、--id 新申请编号与 --fingerprint（从新机屏幕带外读到的完整指纹）")
+		return cli.Usagef("需要 --old 旧设备编号、--id 新申请编号与 --fingerprint（从新机屏幕带外读到的完整指纹）")
 	}
 	if err := checkLifetime(*life); err != nil {
 		return err
 	}
 	if *wait < 0 {
-		return errors.New("--wait 不能为负")
+		return cli.Usagef("--wait 不能为负")
 	}
 	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
 		a.CertLifetime = *life
@@ -228,17 +222,10 @@ func cmdReplace(ctx context.Context, c common, fs *flag.FlagSet, args []string) 
 		w := max(cli.Width(old.Name), cli.Width(rv.Name))
 		fmt.Println("换机：用新申请替换旧设备")
 		fmt.Printf("  旧设备  %s  %s  %s  （%s）\n          指纹 %s\n", cli.Pad(old.Name, w), old.VirtualIP, old.DeviceID, oldState, old.Fingerprint)
-		fmt.Printf("  新设备  %s  %s  申请 %s\n          指纹 %s %s\n", cli.Pad(rv.Name, w), rv.CandidateIP, *id, rv.Fingerprint, st.OK("（与 --fingerprint 一致）"))
+		fmt.Printf("  新设备  %s  %s  申请 %s\n          指纹 %s %s\n", cli.Pad(cleanLine(rv.Name), w), rv.CandidateIP, cleanLine(*id), rv.Fingerprint, st.OK("（与 --fingerprint 一致）"))
 		fmt.Println("新设备是新编号、新地址、新密钥；旧设备的授权不继承，需要重新申请，由目的设备的所有者重新批准。")
-		if !*yes {
-			if !cli.IsTTY(os.Stdin) {
-				return errors.New("非交互运行须加 --yes")
-			}
-			fmt.Print("确认换机？输入 yes 确认：")
-			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			if strings.TrimSpace(line) != "yes" {
-				return errors.New("已取消，没有改动")
-			}
+		if err := confirm(*yes, "确认换机？", "已取消，没有改动", "非交互运行须加 --yes"); err != nil {
+			return err
 		}
 		iss, err := a.Replace(ctx, *oldID, it.Request, it.CandidateIP, *fp)
 		if err != nil {
@@ -276,6 +263,71 @@ func cmdReplace(ctx context.Context, c common, fs *flag.FlagSet, args []string) 
 			return nil
 		}
 		fmt.Printf("%s 新设备已改名为 %s\n", st.OK("✓"), old.Name)
+		return nil
+	})
+}
+
+// cmdRevoke 撤销一台设备。收紧要快，不加确认（dev/12）；但要先说清撤销的是谁，成功后说清接下来发生什么。
+func cmdRevoke(ctx context.Context, c common, dev string) error {
+	if dev == "" {
+		return cli.Usagef("需要 --device 设备编号（qiao-admin devices 的第 1 列）")
+	}
+	return withAdmin(ctx, c, func(a *admin.Admin) error {
+		ds, err := a.Devices(ctx)
+		if err != nil {
+			return err
+		}
+		var d *admin.Device
+		for i := range ds {
+			if ds[i].DeviceID == dev {
+				d = &ds[i]
+			}
+		}
+		switch {
+		case d == nil:
+			return fmt.Errorf("登记簿里没有设备 %s：用 qiao-admin devices 查看设备编号", dev)
+		case d.State != "active":
+			return fmt.Errorf("设备 %s（%s）此前已撤销，没有改动", d.DeviceID, d.Name)
+		}
+		if err := a.Revoke(ctx, dev); err != nil {
+			return err
+		}
+		fmt.Printf("已撤销：%s  %s  %s\n        指纹 %s\n", d.Name, d.VirtualIP, d.DeviceID, d.Fingerprint)
+		fmt.Println("撤销已写入登记簿与签名的撤销状态，由状态签名器（qiao-admin signer）随下一份证明发布；它没在运行时不会生效。")
+		fmt.Println("撤销不能撤回：这台设备要回来须重新入网，得到新的编号与地址。")
+		return nil
+	})
+}
+
+// cmdGatewayCert 为网关的隧道公钥签发证书。参数先查完再动登记簿；--replace 更换的是全网的中继节点身份，先确认。
+func cmdGatewayCert(ctx context.Context, c common, pub, out string, replace, yes bool) error {
+	if pub == "" || out == "" {
+		return cli.Usagef("需要 --pub 网关隧道公钥文件 与 --out 写入证书的文件")
+	}
+	data, err := os.ReadFile(pub)
+	if err != nil {
+		return fmt.Errorf("读不出 --pub 指的公钥文件：%w", err)
+	}
+	raw, err := hex.DecodeString(strings.TrimSpace(string(data)))
+	if err != nil {
+		return errors.New("公钥文件格式不对：应是网关安装时导出的十六进制隧道公钥")
+	}
+	fmt.Printf("网关隧道公钥指纹：%s\n", core.KeyFingerprint(raw))
+	if replace {
+		fmt.Println("--replace：登记簿里若已有另一把网关隧道公钥，将换成这一把。全网的发现与中继节点随之换人，请先与网关安装时显示的指纹核对。")
+		if err := confirm(yes, "确认更换？", "已取消，没有改动", "非交互运行 --replace 须加 --yes"); err != nil {
+			return err
+		}
+	}
+	return withAdmin(ctx, c, func(a *admin.Admin) error {
+		pem, err := a.GatewayCert(ctx, raw, replace)
+		if err != nil {
+			return err
+		}
+		if err := store.WriteFileAtomic(out, pem, 0o644); err != nil {
+			return fmt.Errorf("证书已签发并登记，但写不进 %s（修好后原样重跑即可，得到同一张证书）：%w", out, err)
+		}
+		fmt.Printf("证书已写入 %s。请与网关安装时显示的指纹核对一致后，再把证书交给网关。\n", out)
 		return nil
 	})
 }

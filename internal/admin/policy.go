@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"time"
 
@@ -127,6 +128,9 @@ func ParsePolicyFile(data []byte) (*PolicyFile, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrPolicy, err)
 	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("%w: 尾部有多余内容", ErrPolicy)
+	}
 	return &f, nil
 }
 
@@ -146,9 +150,15 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 		if s == core.AnyDevice {
 			return s, nil
 		}
+		// 先按设备编号精确匹配：编号唯一，别的设备取了同样的显示名也不影响按编号写的规则。
+		for _, d := range devs {
+			if d.State == "active" && d.DeviceID == s {
+				return s, nil
+			}
+		}
 		var hit []string
 		for _, d := range devs {
-			if d.State == "active" && (d.DeviceID == s || d.Name == s) {
+			if d.State == "active" && d.Name == s {
 				hit = append(hit, d.DeviceID)
 			}
 		}

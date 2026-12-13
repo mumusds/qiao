@@ -95,31 +95,31 @@ func (s *Service) CodesLeft(ctx context.Context, acct int64) (n int, err error) 
 
 // StartSecure 为本会话发起一项账号安全操作的邮件确认。码绑定用途与本会话的防伪令牌：
 // 换了会话就得重来。更换邮箱时 newEmail 是新地址，新旧两个地址各收一码。
-func (s *Service) StartSecure(ctx context.Context, sess *Session, purpose, newEmail, source string) error {
+// 返回的 Challenge.Held 为真表示这一次没有发信（间隔不足或配额用尽）。
+func (s *Service) StartSecure(ctx context.Context, sess *Session, purpose, newEmail, source string) (*Challenge, error) {
 	if sess == nil || sess.Stage != StageFull {
-		return ErrNoSession
+		return nil, ErrNoSession
 	}
 	switch purpose {
 	case PurposeTOTPRebind, PurposeTOTPDisable, PurposeRecoveryCodes:
 		if !sess.TOTP {
-			return ErrTOTPState
+			return nil, ErrTOTPState
 		}
 	case PurposeEmailOld:
 		norm, err := NormalizeEmail(newEmail)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if norm == sess.Email {
-			return ErrSameEmail
+			return nil, ErrSameEmail
 		}
 		if _, err := s.start(ctx, PurposeEmailNew, norm, sess.CSRF, source, sess.AccountID); err != nil {
-			return err
+			return nil, err
 		}
 	default:
-		return errors.New("auth: 未知的账号安全操作")
+		return nil, errors.New("auth: 未知的账号安全操作")
 	}
-	_, err := s.Start(ctx, purpose, sess.Email, sess.CSRF, source)
-	return err
+	return s.Start(ctx, purpose, sess.Email, sess.CSRF, source)
 }
 
 // mailProof 是 stepUp 要核对的一项邮件挑战。emailMAC 非空时还要求挑战发往的正是这个地址。

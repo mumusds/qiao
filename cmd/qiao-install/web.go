@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,6 +46,24 @@ func installWeb(ctx context.Context, dir string, cfg *conf.Config, db *store.DB,
 			notes = append(notes, "后台网站：未配置（需要时用 --web-listen、--web-url、--admin-email 与 --smtp-* 再运行一次，或用 qiao-gateway web-set）")
 		}
 		return notes, nil
+	}
+	// 独立恢复凭据只在第一次生成、只写进文件：在改动任何东西之前确认有处可写，
+	// 不让操作者在账号、SMTP 都落了盘之后才被告知缺一个选项。
+	var haveCred int
+	if err := db.View(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRow(`select count(*) from recovery_credential`).Scan(&haveCred)
+	}); err != nil {
+		return nil, err
+	}
+	if haveCred == 0 {
+		if o.recoveryOut == "" {
+			return nil, errors.New("首次配置后台网站需要 --recovery-out：独立恢复凭据只写进文件，不打印到终端。没有改动网站配置")
+		}
+		if _, err := os.Lstat(o.recoveryOut); err == nil {
+			return nil, fmt.Errorf("--recovery-out：%s 已存在，不覆盖；换一个新文件名。没有改动网站配置", o.recoveryOut)
+		} else if _, err := os.Stat(filepath.Dir(o.recoveryOut)); err != nil {
+			return nil, fmt.Errorf("--recovery-out：%w", err)
+		}
 	}
 	if unlock == nil { // 重复执行时隧道密钥已在，调用方没有取解锁秘密
 		if unlock, _, err = cli.Unlock(dir, o.unlockFile, false); err != nil {
@@ -116,14 +136,13 @@ func installWeb(ctx context.Context, dir string, cfg *conf.Config, db *store.DB,
 	// 独立恢复凭据：只在第一次生成，只写进文件，网关只留验证值（WEB-03）。
 	raw, err := svc.NewRecoveryCredential(ctx)
 	switch {
-	case err == nil && o.recoveryOut == "":
-		// 没处写：撤回刚登记的验证值，让操作者带着 --recovery-out 重来，而不是留下一份没人拿到的凭据。
-		db.Update(ctx, func(tx *sql.Tx) error { _, e := tx.Exec(`delete from recovery_credential`); return e })
-		return nil, errors.New("首次配置后台网站需要 --recovery-out：独立恢复凭据只写进文件，不打印到终端")
 	case err == nil:
+		// 前面已确认有处可写；仍然写不成时撤回刚登记的验证值，不留下一份没人拿到的凭据。
 		if werr := cli.WriteSecretFile(o.recoveryOut, []byte(raw+"\n")); werr != nil {
-			db.Update(ctx, func(tx *sql.Tx) error { _, e := tx.Exec(`delete from recovery_credential`); return e })
-			return nil, fmt.Errorf("写恢复凭据文件失败：%w", werr)
+			if derr := db.Update(ctx, func(tx *sql.Tx) error { _, e := tx.Exec(`delete from recovery_credential`); return e }); derr != nil {
+				return nil, fmt.Errorf("写恢复凭据文件失败：%w；撤回已登记的验证值也失败（%v）：库里留有一份没人拿到的恢复凭据，修好后用 qiao-gateway 重新生成恢复凭据", werr, derr)
+			}
+			return nil, fmt.Errorf("--recovery-out：写恢复凭据文件失败：%w", werr)
 		}
 		notes = append(notes, fmt.Sprintf("独立恢复凭据：已写入 %s（只此一份，网关无法再次导出；请转移到离线介质后从本机删除）", o.recoveryOut))
 	case o.recoveryOut != "":

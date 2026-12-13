@@ -251,7 +251,7 @@ for _ in $(seq 100); do grep -q "等管理员在签发端运行" "$W/leave-c.out
 "${ADM[@]}" revoke "${AF[@]}" --device "${DEV[c]}" >"$W/revoke-c.out" 2>&1 || bad "管理员撤销 C：$(tail -2 "$W/revoke-c.out")"
 for _ in $(seq 300); do [ -s "$W/leave-c.rc" ] && break; sleep 0.2; done
 [ "$(cat "$W/leave-c.rc" 2>/dev/null)" = 0 ] && ok "C 在线退网：管理员撤销、C 收到签名的撤销状态后清理，退出码 0" || bad "C 退网：$(tail -3 "$W/leave-c.out")"
-r="$(rc in_ns "$C" "$NI2" uninstall --root "${R[c]}" --component qiao-client --state-dir "$W/c" --systemctl "$W/svc/systemctl-c")"
+r="$(rc in_ns "$C" "$NI2" uninstall --yes --root "${R[c]}" --component qiao-client --state-dir "$W/c" --systemctl "$W/svc/systemctl-c")"
 cp "$W/leave-c.out" "$OUT/leave-c.txt"; cp "$W/last.out" "$OUT/uninstall-c.txt"
 [ "$r" = 0 ] && [ ! -e "$(IB c qiaod)" ] && [ ! -e "${R[c]}/opt/qiao" ] && ok "C 卸载程序" || bad "C 卸载：$(tail -2 "$W/last.out")"
 egress_mark 退网与卸载

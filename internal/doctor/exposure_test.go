@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"github.com/mumusds/qiao/internal/ipc"
 	"net"
 	"net/netip"
 	"strings"
@@ -112,5 +113,25 @@ func TestDialProbe(t *testing.T) {
 	ln.Close()
 	if dialProbe(context.Background(), ap) {
 		t.Error("监听关掉后不应连得上")
+	}
+}
+
+// 授权里的 UDP 端口不把同号的 TCP 监听标成“已批准的入口端口”；“全部端口”的授权覆盖每个 TCP 监听。
+func TestGrantedPorts(t *testing.T) {
+	ls, _ := parseProcNet(strings.NewReader(procTCP), false)
+	row := func(proto string, port uint16) ipc.Row {
+		return ipc.Row{Stage: ipc.StageAllowed, Proto: proto, Port: port}
+	}
+	if g := grantedPorts(&ipc.Status{Inbound: []ipc.Row{row("udp", 22)}}, ls); g[22] {
+		t.Error("UDP 22 的授权被算到 TCP 22 上")
+	}
+	if g := grantedPorts(&ipc.Status{Inbound: []ipc.Row{row("tcp", 22)}}, ls); !g[22] || g[8080] {
+		t.Errorf("TCP 22：%v", g)
+	}
+	if g := grantedPorts(&ipc.Status{Inbound: []ipc.Row{row("any", 0)}}, ls); !g[22] || !g[8080] {
+		t.Errorf("全部端口：%v", g)
+	}
+	if g := grantedPorts(&ipc.Status{Inbound: []ipc.Row{{Stage: ipc.StageEnded, Proto: "tcp", Port: 22}}}, ls); g[22] {
+		t.Error("已结束的授权不算")
 	}
 }

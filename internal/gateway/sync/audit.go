@@ -12,6 +12,7 @@ import (
 
 	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
+	"github.com/mumusds/qiao/internal/ratelimit"
 	"github.com/mumusds/qiao/internal/store"
 )
 
@@ -76,8 +77,39 @@ create table audit_rejects(
 ) strict;
 `}
 
+// migrationAuditIndex：按保留期清理时要按（设备、队列、批次）找事件；没有这个索引就是写事务里的全表扫描。
+var migrationAuditIndex = store.Migration{Version: 14, SQL: `create index audit_events_batch on audit_events(device_id, queue_id, batch_seq);`}
+
 // DefaultAuditKeep 是中央保留审计事件的时长（规格 AUD-04 的建议值）。
 const DefaultAuditKeep = 30 * 24 * time.Hour
+
+// 一台设备上传审计批次的默认限额（audit.upload_rate、audit.max_batches_per_device；AUD-04、GW-06）。
+// 端点只在有授权事件时封批，每次请求最多带 8 批、每批最多 64 条事件：正常设备一天几批。
+// 每分钟 120 次请求足够一台积压了很久的设备几分钟内传完；保留期内留存 50000 批（最多 320 万条事件）远高于正常用量，
+// 又让一台失陷的设备写不满网关的磁盘（网关的库写不进时全网取不到新证明）。
+const (
+	DefaultAuditUploadN      = 120
+	DefaultAuditUploadWindow = time.Minute
+	DefaultAuditMaxPerDevice = 50_000
+)
+
+// ErrAuditBusy：这台设备上传得太频繁，或它在网关留存的批次已到上限。网关不收也不记，设备把批次留在本机队列里稍后再传。
+var ErrAuditBusy = errors.New("sync: 这台设备的审计上传过于频繁或留存已到上限，请稍后再传")
+
+// SetAuditLimits 设定每台设备的上传频率（窗口内最多 n 次请求）与保留期内留存的批次上限；不大于 0 的取默认值。
+func (s *Service) SetAuditLimits(n int, window time.Duration, maxBatches int) {
+	if n <= 0 {
+		n = DefaultAuditUploadN
+	}
+	if window <= 0 {
+		window = DefaultAuditUploadWindow
+	}
+	if maxBatches <= 0 {
+		maxBatches = DefaultAuditMaxPerDevice
+	}
+	s.auditRate.Store(&ratelimit.Limit{N: n, Window: window})
+	s.auditMaxBatches.Store(int64(maxBatches))
+}
 
 const auditRejectsKept = 500
 
@@ -100,6 +132,18 @@ func (s *Service) AuditUpload(ctx context.Context, rawAuth []byte, batches [][]b
 	if err != nil {
 		return nil, err
 	}
+	if !s.auditLim.Allow("audit/"+who.deviceID, *s.auditRate.Load(), s.now()) {
+		return nil, ErrAuditBusy
+	}
+	var stored int64
+	if err := s.db.View(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `select count(*) from audit_batches where device_id = ?`, who.deviceID).Scan(&stored)
+	}); err != nil {
+		return nil, err
+	}
+	if stored+int64(len(batches)) > s.auditMaxBatches.Load() {
+		return nil, ErrAuditBusy
+	}
 	out := make([]control.AuditResult, len(batches))
 	for i, raw := range batches {
 		status, reason, err := s.auditAccept(ctx, who, raw)
@@ -108,7 +152,8 @@ func (s *Service) AuditUpload(ctx context.Context, rawAuth []byte, batches [][]b
 		}
 		out[i] = control.AuditResult{Status: status, Reason: reason}
 	}
-	return out, s.auditPrune(ctx)
+	// 按保留期的清理不在这里做：它要扫全部队列，放在每次上传里会拖慢所有同步写入。网关每小时调一次 PruneAudit。
+	return out, nil
 }
 
 func (s *Service) auditAccept(ctx context.Context, who *member, raw []byte) (status, reason string, err error) {
@@ -255,7 +300,7 @@ func auditReceived(ctx context.Context, tx *sql.Tx, deviceID string) ([]control.
 	return out, rows.Err()
 }
 
-// PruneAudit 按保留期清理中央审计。上传时顺带清理一次；网关另外定时调用，
+// PruneAudit 按保留期清理中央审计。网关定时调用（每小时一次），
 // 全网一段时间没有新的授权事件、没有设备上传时，旧事件也不会留过保留期（AUD-04、audit.keep）。
 func (s *Service) PruneAudit(ctx context.Context) error { return s.auditPrune(ctx) }
 

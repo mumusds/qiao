@@ -108,3 +108,18 @@ func TestDoesNotFollowPlantedLink(t *testing.T) {
 		t.Error("安装沿着预先放好的符号链接改写了别的文件")
 	}
 }
+
+// 只移除托盘（cli）用不到解释器：解释器路径不合要求也照样移除。
+func TestApplyCLIIgnoresPython(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, Launcher)
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755)
+	r, err := Apply(nil, Options{Mode: ModeCLI, Root: root, Python: "not absolute"})
+	if err != nil || !r.Removed {
+		t.Fatalf("cli 方式：%+v %v", r, err)
+	}
+	if _, err := Apply(nil, Options{Mode: ModeTray, Root: root, Python: "not absolute"}); err == nil {
+		t.Error("装托盘时解释器路径仍须检查")
+	}
+}

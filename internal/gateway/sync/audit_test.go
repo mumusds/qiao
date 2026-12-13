@@ -170,10 +170,13 @@ func TestAuditGrantsViewAndRetention(t *testing.T) {
 		t.Fatalf("新修订 %+v", gs)
 	}
 
-	// 保留期：31 天后再有上传时，旧批次与事件被清理；清理不算缺口，被清理的旧批次重传也不再收。
+	// 保留期：31 天后定时清理把旧批次与事件删掉（上传本身不清理）；清理不算缺口，被清理的旧批次重传也不再收。
 	w.now = w.now.Add(31 * 24 * time.Hour)
 	a3 := w.batch(a, "qa", 3, 4, a2, nil, ev(core.AuditRequestCancelled, "out", "req1", b.id))
 	w.upload(a, a3)
+	if err := w.syn.PruneAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if evs, _ := w.syn.AuditEvents(ctx, "", 100); len(evs) != 1 || evs[0].Kind != core.AuditRequestCancelled {
 		t.Fatalf("清理后剩 %d 条", len(evs))
 	}

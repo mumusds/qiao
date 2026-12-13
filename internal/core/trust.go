@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"strconv"
@@ -144,7 +145,8 @@ func strictJSON(data []byte, v any) error {
 	if err := dec.Decode(v); err != nil {
 		return err
 	}
-	if dec.More() {
+	// 第一个值之后只能是空白：再解一次必须到头。（dec.More 遇到 } 或 ] 返回假，查不出多余的括号。）
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("尾部有多余内容")
 	}
 	return nil

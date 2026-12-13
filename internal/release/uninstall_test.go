@@ -64,6 +64,11 @@ func TestUninstall(t *testing.T) {
 	if res, err := Uninstall(root, "qiao-client", nil); err != nil || len(res.Units) != 0 || len(res.KeptUnits) != 1 {
 		t.Fatalf("改过的单元：%+v %v", res, err)
 	}
+	// 留下的改过的单元，重装也不覆盖（新单元在 .new）；后面的用例要包里的原样，这里先收走
+	if res, err := Install(v, "qiao-client", "linux-amd64", root); err != nil || len(res.KeptUnits) != 1 {
+		t.Fatalf("重装覆盖了改过的单元：%+v %v", res, err)
+	}
+	os.Remove(filepath.Join(root, UnitDir, "qiaod.service"))
 	// 回退过：新版本新增的单元（这里是 qiao-guard.service）还在 etc/systemd/system，current 指向的旧版本里没有它；
 	// 卸载照样算上它，要求留下时留下
 	if _, err := Install(v, "qiao-client", "linux-amd64", root); err != nil {
