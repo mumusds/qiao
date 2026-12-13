@@ -6,7 +6,7 @@
 <div class="card">
 <h2>当前发布的策略{{if .Policy.Version}}：版本 {{.Policy.Version}}<span class="mute">（签署于 {{ts .Policy.IssuedAt}}）</span>{{end}}</h2>
 {{if .Policy.Version}}
-<div class="tablewrap"><table>
+<div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>来源</th><th>目的</th><th>协议 / 端口</th><th>单次授权上限</th></tr></thead>
 <tbody>{{range .Policy.Rules}}<tr>
 <td>{{if .AnySrc}}任意设备{{else if .SrcName}}{{.SrcName}}{{else}}<span class="mono">{{.SrcID}}</span>{{end}}</td>
@@ -20,7 +20,7 @@
 </div>
 
 <h2>各设备的状态</h2>
-<div class="card"><div class="tablewrap"><table>
+<div class="card"><div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>设备</th><th>已发布</th><th>已送达 <span class="src">网关记录</span></th><th>已生效 <span class="src">设备签名确认</span></th></tr></thead>
 <tbody>{{range .States}}<tr>
 <td><b>{{.Name}}</b><br><span class="mono mute">{{.IP}}</span></td>
@@ -34,7 +34,7 @@
 
 <h2>策略草稿</h2>
 {{if .Conflict}}<div class="card conflict">
-<div class="note bad"><b>没有保存：在你打开页面之后，状态已经变了。</b>
+<div class="note bad" role="alert"><b>没有保存：在你打开页面之后，状态已经变了。</b>
 {{if .Conflict.Who}}{{.Conflict.Who}} 先提交了<a href="/policy/drafts/{{.Conflict.OtherID}}">草稿 {{.Conflict.OtherID}}</a>。{{else}}已发布的策略已经是版本 {{.Conflict.Version}}。{{end}}
 下面是你的内容与对方内容的差异。确认仍要提交时再点一次“提交草稿”，你的草稿会排在对方之后。</div>
 <pre class="diff">{{range .Conflict.Removed}}- {{.}}
@@ -45,7 +45,7 @@
 {{if .CanEdit}}<details class="card fold"{{if .Editing}} open{{end}}>
 <summary><b>提出对策略的修改</b><span class="mute">从当前规则出发写一份草稿，交给持签名密钥的管理员签署</span></summary>
 <p>草稿只是<b>意图</b>：网站没有签名密钥，不会改变已发布的策略；持签名密钥的管理员用 <code>qiao-admin policy sign</code> 核对差异后签署才会发布。</p>
-{{if .FormErr}}<div class="note bad"><b>没有保存：</b>{{.FormErr}}</div>{{end}}
+{{if .FormErr}}<div class="note bad" role="alert"><b>没有保存：</b>{{.FormErr}}</div>{{end}}
 <form method="post" action="/policy/drafts">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="head" value="{{.Head}}">
@@ -63,7 +63,7 @@
 <div class="row"><button type="submit">提交草稿</button></div>
 </form>
 </details>{{else}}<div class="card"><p class="mute">你的角色是只读的，不能提交策略草稿。</p></div>{{end}}
-<div class="card"><div class="tablewrap"><table>
+<div class="card"><div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>编号</th><th>提交人</th><th>提交时间</th><th>基于版本</th><th>状态</th><th>说明</th></tr></thead>
 <tbody>{{range .Drafts}}<tr>
 <td><a href="/policy/drafts/{{.ID}}">草稿 {{.ID}}</a></td><td>{{.Author}}</td><td>{{ts .CreatedAt}}</td><td>{{.BaseVersion}}</td>
@@ -89,7 +89,7 @@
 <pre class="diff">{{range .Removed}}- {{.}}
 {{end}}{{range .Added}}+ {{.}}
 {{end}}{{if and (not .Removed) (not .Added)}}（没有差异）{{end}}</pre>
-{{if .CanWithdraw}}<form method="post" action="/policy/drafts/{{.D.ID}}/withdraw"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="row"><button class="danger" type="submit">撤回这份草稿</button><a href="/policy">返回</a></div></form>
+{{if .CanWithdraw}}<form method="post" action="/policy/drafts/{{.D.ID}}/withdraw"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="row"><a href="/policy">返回</a><button class="danger" type="submit">撤回这份草稿</button></div></form>
 {{else}}<div class="row"><a href="/policy">返回</a></div>{{end}}
 </div>
 </main>

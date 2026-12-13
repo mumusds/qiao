@@ -96,6 +96,7 @@ class Column:
         self.key, self.filter, self.query = key, "all", ""
         self.located = None  # 定位到的那条（UX-03 重复申请时“直接定位原行”），高亮几秒
         self._located_token = 0
+        self._shown = None  # 上一次画出来的内容
         self._on_action = on_action
         self._rows, self._can_operate, self._has_peers = [], False, False
         self.widget = box(True, 0, 0, "panel")
@@ -136,7 +137,11 @@ class Column:
 
     def update(self, rows, can_operate, has_peers=False):
         self._rows, self._can_operate, self._has_peers = rows or [], can_operate, has_peers
-        self._render()
+        # 定时刷新时显示的内容没变就不重建：重建会带走键盘焦点
+        shown = (self._rows, can_operate, has_peers, [(model.row_view(r), model.row_actions(r)) for r in self._rows])
+        if shown != self._shown:
+            self._shown = shown
+            self._render()
 
     def set_query(self, text):
         self.query = text
@@ -167,8 +172,7 @@ class Column:
         c = model.counts(self._rows)
         for fkey, text in model.FILTERS:
             self._buttons[fkey].set_label("%s %d" % (text, c[fkey]))
-        while (child := self._list.get_first_child()) is not None:
-            self._list.remove(child)
+        clear(self._list)
         shown = [r for r in model.search(self._rows, self.query) if model.match(self.filter, r)]
         if not shown:
             self._list.append(empty(model.empty_text(self.key, self.filter, self.query, self._has_peers, self._can_operate)))
@@ -223,6 +227,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.set_default_size(1020, 680)
         self._on_request, self._on_refresh, self._on_open = on_request, on_refresh, on_open
         self._status, self._events, self._hide = None, [], 0
+        self._down = None  # 正显示着的“连不上本机服务”提示；连上后收起
+        self._devices_shown = ()  # 设备页上一次画出来的内容
         bar = Gtk.HeaderBar()
         self._who = label("qiao", "title")
         self._conn = label("", "chip")
@@ -364,10 +370,17 @@ class MainWindow(Gtk.ApplicationWindow):
         self._request.set_tooltip_text("选择设备与端口，向对方申请（Ctrl+N）" if can else "当前账户只能查看：操作需属于 qiao-operator 组")
         if status is None:
             self._who.set_label("qiao")
-            self.message(error or "连不上本机服务 qiaod：服务没有运行时，本机不放行任何访问。")
+            down = error or "连不上本机服务 qiaod：服务没有运行时，本机不放行任何访问。"
+            if down != self._down:  # 断线期间每次重试都会到这里：文字没变就不重设，免得盖掉别的提示
+                self._down = down
+                self.message(down)
             self.out.update([], False)
             self.inn.update([], False)
         else:
+            if self._down is not None:  # 连上了：收起“连不上”的提示条
+                if self._banner.get_label() == self._down:
+                    self.message("")
+                self._down = None
             me = status.get("self", {})
             self._who.set_label("%s · %s" % (model.name_of(me.get("name"), "", me.get("device_id")), me.get("ip", "")))
             has_peers = any(p.get("related") for p in status.get("peers") or [])
@@ -398,11 +411,16 @@ class MainWindow(Gtk.ApplicationWindow):
         self._render_events()
 
     def _render_devices(self):
+        d = model.devices(self._status) if self._status is not None else None
+        # 显示的内容没变就不重建：重建会带走键盘焦点和正在选中的指纹
+        shown = (d, self._search.get_text(), self._request.get_sensitive())
+        if shown == self._devices_shown:
+            return
+        self._devices_shown = shown
         clear(self._devices)
-        if self._status is None:
+        if d is None:
             self._devices.append(empty("连不上本机服务，看不到设备信息。"))
             return
-        d = model.devices(self._status)
         me = d["self"]
         blk = box(True, 6, 0, "panel", "pad")
         head = box(False, 10, 0)

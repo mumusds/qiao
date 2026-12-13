@@ -7,6 +7,13 @@ NOW = 1_800_000_000
 
 
 class ModelTest(unittest.TestCase):
+    def test_left(self):
+        self.assertEqual(model.left(7 * 86400), "7 天 0 小时")
+        self.assertEqual(model.left(86400 + 3 * 3600 + 59), "1 天 3 小时")
+        self.assertEqual(model.left(2 * 3600 + 5 * 60), "2 小时 5 分")
+        self.assertEqual(model.left(90), "1 分钟")
+        self.assertEqual(model.left(-5), "0 秒")
+
     def setUp(self):
         self.st = fixture.status(NOW)
         self.pending = self.st["inbound"][0]

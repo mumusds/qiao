@@ -125,6 +125,35 @@ class IPCTest(unittest.TestCase):
         self.assertEqual(e.exception.code, ipc.UNAVAILABLE)
         self.assertIn("不放行", e.exception.message)
 
+    def test_wrong_shape_is_failed(self):
+        # 应答是合法 JSON 但形状不对（版本不一致）：按失败处理，不让调用方拿去当字典用
+        class Odd(_Handler):
+            def do_GET(self):
+                self._send(200, ["不是对象"] if self.path == "/v1/status" else {"events": ["不是对象"]})
+
+        self.srv.RequestHandlerClass = Odd
+        for call in (self.c.status, self.c.events):
+            with self.assertRaises(ipc.IPCError) as e:
+                call()
+            self.assertEqual(e.exception.code, ipc.FAILED)
+
+    def test_poller_survives_callback_error(self):
+        # 回调里出了意外的错：轮询线程不退出，按连不上报告后重试
+        seen, got = [], threading.Event()
+
+        def on_status(status, error):
+            seen.append((status, error))
+            if len(seen) == 1:
+                raise RuntimeError("坏了")
+            got.set()
+
+        p = ipc.Poller(self.c, on_status, lambda *a: None)
+        p.start()
+        self.assertTrue(got.wait(5))
+        p.stop()
+        self.assertIsNone(seen[1][0])
+        self.assertIn("坏了", seen[1][1])
+
 
 if __name__ == "__main__":
     unittest.main()

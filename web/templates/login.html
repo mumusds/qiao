@@ -18,7 +18,7 @@
 <main class="narrow">
 <div class="card">
 <h1>输入验证码</h1>
-{{if .Err}}<div class="note bad">验证码不正确或已失效。请核对后重试，或重新发送。</div>{{end}}
+{{if .Err}}<div class="note bad" role="alert">验证码不正确或已失效。请核对后重试，或重新发送。</div>{{end}}
 {{if not .MailOK}}<div class="note warn">邮件服务当前有故障，验证码可能迟到或收不到；恢复后仍在有效期内的会补发，过期的不再发。可以稍后重新发送，或联系管理员检查内网 SMTP。已建立的组网连接不受影响。</div>{{end}}
 <p>如果 <b>{{.Masked}}</b> 在名单里，验证码已经发出。</p>
 <form method="post" action="/v1/auth/email/verify">
@@ -40,7 +40,7 @@
 <main class="narrow">
 <div class="card">
 <h1>动态码二次验证</h1>
-{{if .Err}}<div class="note bad">动态码不正确。多次错误后须从邮件验证码重新开始。</div>{{end}}
+{{if .Err}}<div class="note bad" role="alert">动态码不正确。多次错误后须从邮件验证码重新开始。</div>{{end}}
 <p>邮件验证已通过。这个账号开启了动态码，请输入认证器 App 上当前的 6 位数字。</p>
 <form method="post" action="/v1/auth/totp/verify">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -57,7 +57,7 @@
 <main class="narrow">
 <div class="card">
 <h1>用恢复码登录</h1>
-{{if .Err}}<div class="note bad">恢复码不正确或已用过。多次错误后须从邮件验证码重新开始。</div>{{end}}
+{{if .Err}}<div class="note bad" role="alert">恢复码不正确或已用过。多次错误后须从邮件验证码重新开始。</div>{{end}}
 {{if .Recovering}}
 <p>恢复码已通过。请为这个账号绑定新的认证器；绑定完成之前，这里只能做这一件事。</p>
 <form method="post" action="/v1/auth/recover">

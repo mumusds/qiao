@@ -3,7 +3,7 @@
 <h1>授权</h1>
 <p class="sub">各设备之间的访问授权 · 生效中或等待批准的 {{.Live}} 条 <span class="src">设备上报</span></p>
 {{if .Gaps}}<div class="card"><p><b>有设备的日志不完整。</b>下表可能缺少或落后于实际情况。详情见<a href="/audit">审计</a>页。</p></div>{{end}}
-<div class="card"><div class="tablewrap"><table>
+<div class="card"><div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>来源</th><th>目的</th><th>端口</th><th>状态</th><th>期限</th><th>最近上报</th></tr></thead>
 <tbody>{{range .Rows}}<tr>
 <td><b>{{.Src}}</b></td><td><b>{{.Dst}}</b></td>

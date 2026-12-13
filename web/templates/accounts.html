@@ -3,14 +3,14 @@
 <h1>账号管理</h1>
 <p class="sub">谁能登录后台。三种角色都不能在网站上签署策略、批准入网或代人同意访问。</p>
 {{if .Flash}}<div class="note {{if .Err}}bad{{else}}ok{{end}}">{{.Flash}}</div>{{end}}
-<div class="card"><div class="tablewrap"><table>
+<div class="card"><div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>邮箱</th><th>动态码</th><th>角色与状态</th></tr></thead>
 <tbody>{{range .List}}{{$a := .}}<tr>
 <td>{{.Email}}{{if eq .Email $.Sess.Email}} <span class="src">你</span>{{end}}{{if .Disabled}} <span class="chip bad">已停用</span>{{end}}<br><span class="mute">{{ts .CreatedAt}} 添加</span></td>
 <td>{{if .TOTP}}<span class="chip ok">已开启</span>{{else}}<span class="chip">未开启</span>{{end}}</td>
 <td><form class="rowform" method="post" action="/accounts/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-<select name="role" aria-label="角色">{{range $.Roles}}<option value="{{.}}"{{if eq . $a.Role}} selected{{end}}>{{index $.Text .}}</option>{{end}}</select>
-<select name="disabled" aria-label="状态"><option value="0"{{if not .Disabled}} selected{{end}}>可登录</option><option value="1"{{if .Disabled}} selected{{end}}>停用</option></select>
+<select name="role" aria-label="{{$a.Email}} 的角色">{{range $.Roles}}<option value="{{.}}"{{if eq . $a.Role}} selected{{end}}>{{index $.Text .}}</option>{{end}}</select>
+<select name="disabled" aria-label="{{$a.Email}} 的状态"><option value="0"{{if not .Disabled}} selected{{end}}>可登录</option><option value="1"{{if .Disabled}} selected{{end}}>停用</option></select>
 <button class="plain" type="submit">保存</button></form></td>
 </tr>{{end}}</tbody>
 </table></div>

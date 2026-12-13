@@ -6,7 +6,7 @@
 <label class="sr" for="q">查找设备</label>
 <input id="q" name="q" type="text" value="{{.Q}}" maxlength="100" autocomplete="off" placeholder="按名称、组网地址或指纹开头查找"><button class="plain" type="submit">查找</button>{{if .Q}}<a href="/devices">清除</a>{{end}}
 </form>
-<div class="card"><div class="tablewrap">
+<div class="card"><div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动">
 <table>
 <thead><tr><th>名称</th><th>组网地址</th><th>身份指纹</th><th>证书指纹</th><th>证书到期</th><th>在线状态 <span class="src">网关记录</span></th></tr></thead>
 <tbody>
@@ -25,7 +25,7 @@
 {{if .Leaving}}<p>标着“已申请退网”的 {{.Leaving}} 台设备已在本机执行退网，网关只是记下了它的申请：设备的身份仍然有效，直到管理员在签发端运行 <code>qiao-admin pending</code> 核对、再用 <code>qiao-admin revoke --device 设备编号</code> 撤销。网站不能撤销设备。</p>{{end}}
 </div>
 {{if .Revoked}}<h2>已撤销的设备</h2>
-<div class="card"><div class="tablewrap"><table>
+<div class="card"><div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>名称</th><th>组网地址</th><th>身份指纹</th><th>证书指纹</th><th>状态 <span class="src">签名器签署</span></th></tr></thead>
 <tbody>{{range .Revoked}}<tr>
 <td><b>{{.Name}}</b><br><span class="mute mono id" title="设备编号">{{.DeviceID}}</span></td>
@@ -39,7 +39,7 @@
 </div>
 {{end}}<h2>待审批的入网申请</h2>
 <div class="card">
-{{if .Pending}}<div class="tablewrap"><table>
+{{if .Pending}}<div class="tablewrap" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
 <thead><tr><th>申请的名称</th><th>候选地址</th><th>身份指纹</th><th>提交时间</th><th>申请号</th></tr></thead>
 <tbody>{{range .Pending}}<tr><td><b>{{.Name}}</b></td><td class="mono">{{.VirtualIP}}</td><td class="mono fp">{{.Fingerprint}}</td><td>{{.CreatedAt.Format "2006-01-02 15:04:05"}}</td><td class="mono">{{.ID}}</td></tr>{{end}}</tbody>
 </table></div>

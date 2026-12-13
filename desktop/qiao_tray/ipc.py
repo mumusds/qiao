@@ -37,7 +37,11 @@ class _UnixConnection(http.client.HTTPConnection):
     def connect(self):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(self.timeout)
-        s.connect(self._path)
+        try:
+            s.connect(self._path)
+        except OSError:
+            s.close()
+            raise
         self.sock = s
 
 
@@ -71,6 +75,8 @@ class Client:
                 if isinstance(doc, dict) and doc.get("code"):
                     raise IPCError(str(doc["code"]), str(doc.get("message", "")))
                 raise IPCError(FAILED, "本机服务返回 %d" % resp.status)
+            if not isinstance(doc, dict):
+                raise IPCError(FAILED, "本机服务的应答格式不对：托盘与 qiaod 的版本可能不一致")
             return doc
         finally:
             conn.close()
@@ -82,7 +88,10 @@ class Client:
     def events(self, after=0, wait=0):
         """序号大于 after 的事件；没有时最多等 wait 秒。"""
         doc = self._call("GET", "/v1/events?after=%d&wait=%d" % (int(after), int(wait)), timeout=wait + 5.0)
-        return doc.get("events") or []
+        events = doc.get("events") or []
+        if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+            raise IPCError(FAILED, "本机服务的应答格式不对：托盘与 qiaod 的版本可能不一致")
+        return events
 
     def do(self, op):
         """执行一次操作。批准必须带 expect_revision 与 expect_digest（见 model.approve_op）。"""
@@ -130,32 +139,39 @@ class Poller:
     def _run(self):
         while not self._stop.is_set():
             try:
-                status, error = self._client.status(), None
-            except IPCError as e:
-                status, error = None, e.message
-            self._on_status(status, error)
-            if status is None:
+                self._step()
+            except Exception as e:  # noqa: BLE001 线程不能无声退出：界面会停在最后一次状态上
+                self._on_status(None, "托盘内部出错，正在重试：%s" % e)
                 self._stop.wait(3)
-                continue
-            if self._after is None:
-                self._after = status.get("event_seq", 0)
-                if self._on_history is not None:
-                    try:
-                        self._on_history(self._client.events(0, 0))
-                    except IPCError:
-                        pass
-            try:
-                events = self._client.events(self._after, 10)
-            except IPCError:
-                self._stop.wait(3)
-                continue
-            # 服务端的长轮询在没有事件时会等待；这里再留一个下限，应答异常地快时也不空转。
-            self._stop.wait(0.2)
-            if events:
-                self._after = max([self._after] + [e.get("seq", 0) for e in events])
+
+    def _step(self):
+        try:
+            status, error = self._client.status(), None
+        except IPCError as e:
+            status, error = None, e.message
+        self._on_status(status, error)
+        if status is None:
+            self._stop.wait(3)
+            return
+        if self._after is None:
+            self._after = status.get("event_seq", 0)
+            if self._on_history is not None:
                 try:
-                    status = self._client.status()
+                    self._on_history(self._client.events(0, 0))
                 except IPCError:
-                    continue
-                self._on_status(status, None)
-                self._on_events(events, status)
+                    pass
+        try:
+            events = self._client.events(self._after, 10)
+        except IPCError:
+            self._stop.wait(3)
+            return
+        # 服务端的长轮询在没有事件时会等待；这里再留一个下限，应答异常地快时也不空转。
+        self._stop.wait(0.2)
+        if events:
+            self._after = max([self._after] + [e.get("seq", 0) for e in events])
+            try:
+                status = self._client.status()
+            except IPCError:
+                return
+            self._on_status(status, None)
+            self._on_events(events, status)

@@ -16,7 +16,7 @@ p{margin:.6rem 0}
 .sub{color:var(--mute);margin:0 0 1.5rem}
 
 /* 框架：左侧导航 + 内容区 */
-.app{display:flex;flex-wrap:wrap;min-height:100vh}
+.app{display:flex;min-height:100vh}
 .side{flex:1 1 220px;max-width:260px;min-width:200px;padding:22px 16px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:22px}
 .brand-row{display:flex;align-items:center;gap:10px;padding:0 8px;font-weight:700;font-size:1.2rem}
 .brand-row small{font-weight:400;font-size:.88rem;color:var(--mute)}
@@ -129,7 +129,7 @@ main:not(.narrow) form>.row{justify-content:flex-end}
 .addrow label{margin-top:0}
 .addrow .grow{flex:1;min-width:14rem}
 .addrow select{width:auto;min-width:9rem}
-::placeholder{color:var(--mute);opacity:.75}
+::placeholder{color:var(--mute);opacity:1}
 main.narrow .row button[type=submit]{flex:1}
 .rowform{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .rowform select{width:auto}

@@ -189,6 +189,8 @@ class WindowApp(Gtk.Application):
                     self._poller.refresh()
                     return
                 message, tone = "没有执行：" + (_ERRORS.get(e.code) or e.message), "bad"
+            except Exception as e:  # noqa: BLE001 应答形状不对之类：也要让用户看到结果
+                message, tone = "结果不明：处理本机服务的应答时出错（%s）。请刷新后查看。" % e, "bad"
             window.idle(self._done, message, tone)
 
         threading.Thread(target=work, daemon=True).start()

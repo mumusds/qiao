@@ -17,7 +17,7 @@
 <div class="row"><a href="/account/op/rebind">更换认证器</a><a href="/account/op/codes">重新生成恢复码</a><a href="/account/op/disable">关闭动态码</a></div>
 {{else}}
 <p>未开启。开启后，即使邮箱被他人控制，对方也无法单凭邮件登录。</p>
-{{if .Flash}}<div class="note bad">{{.Flash}}</div>{{end}}
+{{if .Flash}}<div class="note bad" role="alert">{{.Flash}}</div>{{end}}
 {{if .Pending}}
 <p>确认邮件已发到你的邮箱。输入其中的验证码后，页面会显示配对二维码（只显示一次）。</p>
 <form method="post" action="/account/totp/begin">
@@ -44,7 +44,7 @@
 <h1>绑定认证器</h1>
 <div class="card">
 {{if .QR}}<div class="note warn">下面的二维码与密钥只显示这一次。离开本页后无法再次查看。</div>{{end}}
-{{if .Err}}<div class="note bad">动态码不正确，请看认证器上当前的数字再试。</div>{{end}}
+{{if .Err}}<div class="note bad" role="alert">动态码不正确，请看认证器上当前的数字再试。</div>{{end}}
 {{if .QR}}<p>1. 用认证器 App 扫描二维码，或手动输入密钥。</p>
 <p class="qr"><img alt="配对二维码" src="{{.QR}}"></p>
 <p>密钥：<code>{{.Secret}}</code></p>
@@ -75,7 +75,7 @@
 <h1>{{.Title}}</h1>
 <div class="card">
 <p>{{.Intro}}</p>
-{{if .Flash}}<div class="note bad">{{.Flash}}</div>{{end}}
+{{if .Flash}}<div class="note bad" role="alert">{{.Flash}}</div>{{end}}
 {{if .Pending}}
 <p>确认邮件已发出{{if eq .Op "email"}}：原地址 <b>{{.OldMasked}}</b> 与新地址各一封{{end}}。验证码 5 分钟内有效。</p>
 <form method="post" action="/account/op/{{.Op}}/confirm">

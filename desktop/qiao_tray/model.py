@@ -177,6 +177,8 @@ def clock(ts, now=None):
 
 def left(seconds):
     seconds = max(0, int(seconds))
+    if seconds >= 86400:
+        return "%d 天 %d 小时" % (seconds // 86400, seconds % 86400 // 3600)
     if seconds >= 3600:
         return "%d 小时 %d 分" % (seconds // 3600, seconds % 3600 // 60)
     if seconds >= 60:
