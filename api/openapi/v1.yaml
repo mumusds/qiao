@@ -203,7 +203,7 @@ paths:
         sequence 是设备已知的状态序号。网关已存的那一组状态的证明序号更大时马上答；否则挂到收到序号更高的一组、
         最长 15 秒或设备断开为止，答当前序号。应答只是提示，不带任何对象、不经签名，不参与任何判定：
         设备见到更大的序号就马上调用 /v1/sync，照常自己验证；网关不答、晚答或答错，设备只是回到按同步周期拉取。
-        网关处于恢复模式时答 0（不提示）。同时挂住的请求至多 2048 个，超出回 429 rate_limited，设备改按同步周期拉取。
+        网关处于恢复模式时答 0（不提示）。同时挂住的请求全网至多 2048 个、每台设备至多 2 个，超出回 429 rate_limited，设备改按同步周期拉取。
         已被撤销的设备调用返回 401 device_auth（它照常经 /v1/sync 得知自己已被撤销）。
       requestBody:
         required: true
@@ -212,7 +212,7 @@ paths:
         "200": {description: 当前状态序号, content: {application/json: {schema: {$ref: "#/components/schemas/WatchResponse"}}}}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}   # device_auth：凭据无效、重放、动作不符或设备已被撤销
-        "429": {$ref: "#/components/responses/Error"}   # rate_limited：挂住的请求已到上限
+        "429": {$ref: "#/components/responses/Error"}   # rate_limited：挂住的请求已到上限（全网或该设备）
   /v1/leave:
     post:
       summary: 设备申请退网（CL-06、L343；ADR 0028）
@@ -238,6 +238,8 @@ paths:
         应答与请求里的批次一一对应：accepted 已保存；duplicate 已有逐字节相同的一份（或已过保留期）；
         rejected 拒收（签名不符、内容不合法、与已保存的链矛盾），只留诊断不留原文。
         凭据无效时整个请求 401，不处理任何批次。
+        每台设备的上传频率（audit.upload_rate，默认每分钟 120 次）与在网关留存的批次数（audit.max_batches_per_device，
+        默认 50000）有上限：超出时整个请求 429 rate_limited，不写库；设备把批次留在本机队列里，下一轮重传。
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/AuditUpload"}}}
@@ -245,6 +247,7 @@ paths:
         "200": {description: 逐份结果, content: {application/json: {schema: {$ref: "#/components/schemas/AuditUploadResponse"}}}}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}   # rate_limited：该设备上传过于频繁，或留存批次已到上限
   /v1/state:
     post:
       summary: 状态签名器交来一组状态对象
@@ -277,13 +280,17 @@ paths:
         认证：登录前的浏览器标识 cookie（__Host-qiao_b）。角色：任何人。
         对白名单、未知、停用、被限流的邮箱应答相同（303 → /login/code），响应时间垫到 web.min_response。
         同一浏览器对同一邮箱在有效期内再次调用为重发：间隔不足 60 秒不发信；重发后旧码作废，失败计数不清零。
-        限制：同一邮箱、同一来源、全局三级发信配额。表单字段 again=1 表示重发上次填写的邮箱。
+        限制：同一邮箱、同一来源、全局三级发信配额。表单字段 again=1 表示重发上次填写的邮箱；
+        重发因间隔或配额没有发信时 303 → /login/code?held=1，页面说明这一次没有发信。
+        没有登录身份的来源（IPv4 地址或 IPv6 /64）提交登录表单另有频率上限（web.pre_login_rate，默认 15 分钟 60 次），
+        在 Origin 与防伪令牌检查之前判定：超出回 429，不发信、不写任何记录。
       requestBody:
         required: true
         content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf], properties: {csrf: {type: string}, email: {type: string, maxLength: 254}, again: {type: string}}}}}
       responses:
         "303": {description: "已受理（不表示邮箱在名单里）"}
         "403": {description: "Origin 或 csrf 不符"}
+        "429": {description: "该来源提交过于频繁（web.pre_login_rate）"}
         "503": {description: "服务自身故障"}
   /v1/auth/email/verify:
     post:
@@ -299,6 +306,7 @@ paths:
       responses:
         "303": {description: "见说明"}
         "403": {description: "Origin 或 csrf 不符"}
+        "429": {description: "该来源提交过于频繁（web.pre_login_rate，与 /v1/auth/email/start 合并计数）"}
   /v1/auth/totp/verify:
     post:
       summary: 用受限临时凭据加动态码换取管理会话（WEB-03）
@@ -364,6 +372,7 @@ paths:
       responses:
         "303": {description: 已撤回}
         "403": {description: 无权}
+        "409": {description: 草稿已被处理}
   /accounts:
     post:
       summary: 网站：把一个邮箱加进登录白名单
@@ -375,7 +384,8 @@ paths:
         content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, email, role], properties: {csrf: {type: string}, email: {type: string}, role: {type: string, enum: [admin, operator, auditor]}}}}}
       responses:
         "200": {description: 已添加；返回账号管理页}
-        "400": {description: 角色不正确、邮箱格式不正确或已在名单里；页面带提示}
+        "400": {description: 角色不正确或邮箱格式不正确；页面带提示并回填表单}
+        "409": {description: 这个邮箱已在名单里；页面带提示并回填表单}
         "403": {description: 角色无权，或请求未通过防伪校验}
   /accounts/{id}:
     post:
@@ -388,13 +398,11 @@ paths:
         required: true
         content: {application/x-www-form-urlencoded: {schema: {type: object, required: [csrf, role, disabled], properties: {csrf: {type: string}, role: {type: string, enum: [admin, operator, auditor]}, disabled: {type: string, enum: ["0", "1"]}}}}}
       responses:
-        "200": {description: 已保存；返回账号管理页}
-        "303": {description: "改的是自己：本账号的会话已作废 → /login"}
+        "200": {description: "已保存；返回账号管理页。改的是自己时本账号的会话已作废，返回说明页（去登录）"}
         "400": {description: 请求不正确}
         "403": {description: 角色无权，或请求未通过防伪校验}
         "404": {description: 没有这个账号}
         "409": {description: 这是最后一位可用的管理员}
-        "409": {description: 草稿已被处理}
   /account/totp/start:
     post:
       summary: 向本人邮箱发“开启动态码”的确认邮件（WEB-03）
