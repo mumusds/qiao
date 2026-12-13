@@ -150,6 +150,9 @@ ip netns exec "$S" "$BIN/rogue" --dir "$W/a-old" --unlock-file "${UNLOCKOF[a]:-$
   --peer "${VIP[b]}=$BIP:4242" >"$W/rogue.log" 2>&1 & ROGUE=$!; PIDS+=($ROGUE)
 for _ in $(seq 50); do in_ns "$S" ip link show rogue1 up 2>/dev/null | grep -q UP && break; sleep 0.1; done
 for _ in $(seq 40); do in_ns "$S" ping -c 1 -W 1 -I rogue1 "${VIP[b]}" >/dev/null 2>&1 || true; [ "$(idev | cut -d' ' -f2)" != 0 ] && break; done
+# 不符的那张证书随即进了 B 的握手阻断名单：冒用者之后的尝试在握手阶段就被拒绝，不再形成会话，也就不再刷新“最近一次不符”。
+# 所以恢复的时间从第一次不符算起（--alert-after 10s）。
+T0=$(ms)
 read -r n open detail <<<"$(idev)"
 [ "$open" = 1 ] && [[ "$detail" == *"${VIP[a]}"*"不是登记的那张"* ]] && ok "S 上的节点出示 A 续证前的证书连 B：B 拆除会话，记一条身份不符事件（$detail）" || bad "身份不符事件：$(idev)；$(tail -3 "$W/rogue.log")"
 [[ "$detail" != *"$(lab_ip s)"* ]] && [[ "$detail" != *"${OLD_A:0:16}"* ]] && ok "事件里没有冒用者的底层地址与证书指纹" || bad "事件里有底层地址或指纹：$detail"
@@ -158,10 +161,9 @@ for _ in $(seq 6); do in_ns "$S" ping -c 1 -W 1 -I rogue1 "${VIP[b]}" >/dev/null
 ctl b events >"$OUT/renew-events-b.txt" 2>&1 || true
 grep -q "身份不符" "$OUT/renew-events-b.txt" && ok "qiaoctl events 显示“身份不符”（renew-events-b.txt）" || bad "qiaoctl events 没有显示身份不符"
 kill "$ROGUE" 2>/dev/null || true; wait "$ROGUE" 2>/dev/null || true
-T0=$(ms)
 for _ in $(seq 300); do [ "$(idev | cut -d' ' -f2)" = 0 ] && break; sleep 0.2; done
 RT=$(( ($(ms) - T0) / 1000 ))
-[ "$(idev | cut -d' ' -f2)" = 0 ] && [ "$(idev | cut -d' ' -f1)" = 1 ] && [ "$RT" -ge 8 ] && [ "$(peer b "${VIP[a]}" cert_fingerprint)" = "$NEW_A" ] && ok "冒用者停下后 A 以登记的新证书连着，${RT} 秒后事件标记为已恢复（--alert-after 10s 内不再出现不符），全程仍是一条" || bad "事件没有按时恢复（${RT} 秒）：$(idev)，B 看 A 的证书 $(peer b "${VIP[a]}" cert_fingerprint)"
+[ "$(idev | cut -d' ' -f2)" = 0 ] && [ "$(idev | cut -d' ' -f1)" = 1 ] && [ "$RT" -ge 8 ] && [ "$(peer b "${VIP[a]}" cert_fingerprint)" = "$NEW_A" ] && ok "冒用者停下后 A 以登记的新证书连着，自第一次不符起 ${RT} 秒后事件标记为已恢复（--alert-after 10s 内不再出现不符），全程仍是一条" || bad "事件没有按时恢复（${RT} 秒）：$(idev)，B 看 A 的证书 $(peer b "${VIP[a]}" cert_fingerprint)"
 out="$("${SSH[@]}" 'echo qiao-ssh-ok' 2>&1 || true)"
 [ "$out" = qiao-ssh-ok ] && ok "之后 A→B 新建 SSH 连接成功" || bad "之后 SSH 失败：$out"
 

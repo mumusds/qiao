@@ -51,6 +51,8 @@ lab_cleanup() {
   if [ -n "${KEEP_W:-}" ] || [ "$rc" != 0 ] || [ "${FAILS:-0}" != 0 ]; then
     echo "临时目录留在 $W（套接字目录 $SOCKS），看完自行删除" >&2
   else
+    # 有的实验把节点状态目录挂成 tmpfs（overload）：先卸掉，否则删不动。
+    for m in "$W"/*; do mountpoint -q "$m" 2>/dev/null && umount -l "$m" 2>/dev/null || true; done
     rm -rf "${W:?}" "${SOCKS:?}"
   fi
 }
