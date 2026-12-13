@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -87,9 +88,16 @@ func Generate(purpose core.Purpose) (*Key, error) {
 	return &Key{purpose: purpose, priv: priv}, nil
 }
 
-func (k *Key) Purpose() core.Purpose     { return k.purpose }
-func (k *Key) Public() ed25519.PublicKey { return k.priv.Public().(ed25519.PublicKey) }
-func (k *Key) KeyID() []byte             { return core.KeyID(k.purpose, k.Public()) }
+func (k *Key) Purpose() core.Purpose { return k.purpose }
+
+// Public 返回公钥；密钥已销毁时返回 nil。
+func (k *Key) Public() ed25519.PublicKey {
+	if k.priv == nil {
+		return nil
+	}
+	return k.priv.Public().(ed25519.PublicKey)
+}
+func (k *Key) KeyID() []byte { return core.KeyID(k.purpose, k.Public()) }
 func (k *Key) Sign(msg []byte) ([]byte, error) {
 	if k.priv == nil {
 		return nil, errors.New("keystore: 密钥已销毁")
@@ -120,6 +128,7 @@ func aad(f *sealedFile) ([]byte, error) {
 
 func deriveAEAD(secret, salt []byte, p KDFParams) (cipher.AEAD, error) {
 	kek := argon2.IDKey(secret, salt, p.Time, p.MemKiB, p.Threads, 32)
+	defer clear(kek)
 	block, err := aes.NewCipher(kek)
 	if err != nil {
 		return nil, err
@@ -129,7 +138,12 @@ func deriveAEAD(secret, salt []byte, p KDFParams) (cipher.AEAD, error) {
 
 // Seal 用解锁秘密加密密钥，返回密钥文件内容。
 func Seal(k *Key, secret []byte, p KDFParams) ([]byte, error) {
-	return sealRaw(string(k.purpose), k.Public(), k.priv.Seed(), secret, p)
+	if k.priv == nil {
+		return nil, errors.New("keystore: 密钥已销毁")
+	}
+	seed := k.priv.Seed()
+	defer clear(seed)
+	return sealRaw(string(k.purpose), k.Public(), seed, secret, p)
 }
 
 func sealRaw(purpose string, pub, priv, secret []byte, p KDFParams) ([]byte, error) {
@@ -166,6 +180,7 @@ func Open(blob, secret []byte, want core.Purpose) (*Key, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(seed)
 	if len(seed) != ed25519.SeedSize {
 		return nil, ErrBadFile
 	}
@@ -261,7 +276,16 @@ func syncDir(dir string) error {
 
 // readPrivate 读取一个必须是普通文件、且组与其他用户无任何权限的文件。
 func readPrivate(path string, limit int64) ([]byte, error) {
-	fi, err := os.Lstat(path)
+	// 不跟随符号链接地打开，再对同一个描述符核对：检查的和读的是同一个文件。
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("%w: %s 不是普通文件", ErrBadFile, path)
+		}
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +298,14 @@ func readPrivate(path string, limit int64) ([]byte, error) {
 	if fi.Size() > limit {
 		return nil, ErrBadFile
 	}
-	return os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, ErrBadFile
+	}
+	return data, nil
 }
 
 // Load 读取并解封 path 处的密钥文件。

@@ -27,7 +27,8 @@ func GenerateTunnel() (*TunnelKey, error) {
 func (t *TunnelKey) Public() []byte { return t.priv.PublicKey().Bytes() }
 
 // PrivateForTunnel 把私钥原始字节交给隧道层。握手库需要它来做密钥交换，没有别的办法。
-// 只有 internal/tunnel 可以调用；调用方用完即弃，不得保存、记录或传出进程。
+// 生产代码里只有 internal/tunnel 调用（test/tools 下的实验工具另有调用）。返回的是副本，调用方用完清零；
+// 不得记录或传出进程。上游热重载配置时要再读私钥，所以 internal/tunnel 在内存里留着一份 PEM。
 func (t *TunnelKey) PrivateForTunnel() []byte { return t.priv.Bytes() }
 
 func (t *TunnelKey) String() string   { return "keystore.TunnelKey" }
@@ -35,7 +36,9 @@ func (t *TunnelKey) GoString() string { return t.String() }
 
 // SealTunnel 用解锁秘密加密隧道密钥。
 func SealTunnel(t *TunnelKey, secret []byte, p KDFParams) ([]byte, error) {
-	return sealRaw(tunnelPurpose, t.Public(), t.priv.Bytes(), secret, p)
+	raw := t.priv.Bytes()
+	defer clear(raw)
+	return sealRaw(tunnelPurpose, t.Public(), raw, secret, p)
 }
 
 // OpenTunnel 解封隧道密钥文件内容。
@@ -44,6 +47,7 @@ func OpenTunnel(blob, secret []byte) (*TunnelKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(raw)
 	k, err := ecdh.X25519().NewPrivateKey(raw)
 	if err != nil {
 		return nil, ErrBadFile

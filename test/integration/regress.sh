@@ -17,15 +17,15 @@
 # 程序来源：引用 lib/lab.sh 或 lib/bin.sh 的脚本用候选包里的程序；M0 的三个组件实验（relay_ciphertext、smtp_lab、
 # tun_leak）测的是上游与测试工具，从源码编译；release、upgrade、egress 自己做发行构建（它们测的就是构建、签名、
 # 安装与升级本身）；interrupt 把 qiaod 换成故障注入构建。这些都写在各自输出的开头。
-# 每个脚本的临时目录放在 REGRESS_TMP（默认 /var/tmp/qiao-regress）下，跑完即删。它顶替 /tmp，权限也与 /tmp 相同（1777）：
-# 托盘与 Agent 账户要读得到，firstuse 以普通账户起托盘时 xvfb-run 还要在里面建自己的临时目录。
+# 每个脚本的临时目录放在 REGRESS_TMP（默认 /var/tmp）下本次新建的 qiao-regress.XXXXXX 里，跑完即删。它顶替 /tmp，
+# 权限也与 /tmp 相同（1777）：托盘与 Agent 账户要读得到，firstuse 以普通账户起托盘时 xvfb-run 还要在里面建自己的临时目录。
+# 目录每次用 mktemp 新建：以 root 运行，不用别的账户可以抢先建好的固定名字，也不改动 REGRESS_TMP 本身的权限。
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 [ "$(id -u)" = 0 ] || { echo "需要 root" >&2; exit 1; }
 [ $# -ge 1 ] || { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 OUT="$1"; shift
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-TMPROOT="${REGRESS_TMP:-/var/tmp/qiao-regress}"
 
 LABS=(
   relay_ciphertext:m0a/relay_ciphertext.sh smtp_lab:m0c/smtp_lab.sh tun_leak:m0c/tun_leak.sh
@@ -65,7 +65,9 @@ fi
 [ -f "$OUT/regress.tsv" ] || printf '短名\t脚本\t退出码\t开始（UTC）\t结束（UTC）\t耗时（秒）\t程序\n' >"$OUT/regress.tsv"
 
 scripts/lab/up.sh >/dev/null
-mkdir -p "$TMPROOT"; chmod 755 "$TMPROOT"
+TMPROOT="$(mktemp -d "${REGRESS_TMP:-/var/tmp}/qiao-regress.XXXXXX")" || { echo "建不了临时目录（REGRESS_TMP=${REGRESS_TMP:-/var/tmp}）" >&2; exit 1; }
+chmod 755 "$TMPROOT"
+trap 'rm -rf "${TMPROOT:?}"' EXIT
 FAILED=()
 for n in "${ORDER[@]}"; do
   s="${SCRIPT[$n]}"
@@ -80,6 +82,6 @@ for n in "${ORDER[@]}"; do
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$s" "$rc" "$a" "$b" "$((t1 - t0))" "${prog:-（输出里没有“程序：”行，见该脚本的说明）}" >>"$OUT/regress.tsv"
   echo "   $n 退出码 $rc，$((t1 - t0)) 秒"
   [ "$rc" = 0 ] || FAILED+=("$n")
-  rm -rf "$t" /tmp/qlab.* 2>/dev/null
+  rm -rf "$t" 2>/dev/null   # 套接字目录（/tmp/qlab.*）由各脚本自己删，这里不碰别的实验可能正在用的
 done
 if [ ${#FAILED[@]} -eq 0 ]; then echo "全部通过（${#ORDER[@]} 个脚本）"; else echo "未通过：${FAILED[*]}"; exit 1; fi

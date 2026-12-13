@@ -685,7 +685,6 @@ func (c *Client) Issue(ctx context.Context, s Signer, p IssuePayload) error {
 	return c.admin(ctx, s, PathAdminIssue, ActionIssue, p, nil)
 }
 
-// Reject 拒绝一条申请。
 // Renew 把续证结果交给网关。
 func (c *Client) Renew(ctx context.Context, s Signer, p RenewPayload) error {
 	return c.admin(ctx, s, PathAdminRenew, ActionRenew, p, nil)

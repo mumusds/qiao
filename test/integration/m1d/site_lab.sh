@@ -201,7 +201,7 @@ if node -e "require('playwright')" 2>/dev/null; then
   set -e
   cat "$W/shots.txt" >>"$LOG"
   [ "$r" = 0 ] && [ "$(grep -c ' 200 ' "$W/shots.txt")" = 7 ] && ok "无头浏览器打开 7 个页面：全部请求都发往本站，页面里没有脚本（截图见 pages/）" || bad "浏览器检查（$r）：$(cat "$W/shots.txt")"
-  grep -q "overflow=true" "$W/shots.txt" && note "窄窗（400px）下有页面出现横向滚动：$(grep 'overflow=true' "$W/shots.txt" | cut -d' ' -f1 | tr '\n' ' ')" || ok "窄窗（400px）下各页没有横向溢出"
+  grep -q "overflow=true" "$W/shots.txt" && bad "窄窗（400px）下有页面出现横向滚动：$(grep 'overflow=true' "$W/shots.txt" | cut -d' ' -f1 | tr '\n' ' ')" || ok "窄窗（400px）下各页没有横向溢出"
   in_ns "$S" env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy node "$LIB/shots.js" "$URL" "" "$OUT/pages" /login >>"$LOG" 2>&1 || bad "登录页检查"
 else
   note "本机没有 Playwright，跳过浏览器检查"

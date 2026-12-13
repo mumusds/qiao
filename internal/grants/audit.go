@@ -101,6 +101,13 @@ func (b *Book) auditRoom(tx *sql.Tx) error {
 }
 
 // note 在当前事务里记一条审计事件。r 取状态变化之后的值。
+func clipID(s string) string {
+	if len(s) > core.MaxGrantIDLen {
+		return s[:core.MaxGrantIDLen]
+	}
+	return s
+}
+
 func note(tx *sql.Tx, kind, dir string, r *Row, at int64, policyVersion uint64) error {
 	_, err := tx.Exec(`INSERT INTO audit_events (at, kind, dir, request_id, revision, peer, proto, port, seconds, not_before, not_after, rule_id, policy_version)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, at, kind, dir, r.RequestID, r.Revision, r.Peer, r.Proto, r.Port, r.Seconds,
@@ -152,6 +159,8 @@ func (b *Book) AuditSeal(ctx context.Context, signer core.Signer, id AuditIdent)
 					rows.Close()
 					return err
 				}
+				// 早先版本收下过编号超长的对象：截到批次允许的长度，不让一条事件把后面的全部卡在队列里。
+				e.RuleID = clipID(e.RuleID)
 				evs = append(evs, e)
 			}
 			rows.Close()

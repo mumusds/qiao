@@ -713,6 +713,34 @@ func TestSetCertRenewal(t *testing.T) {
 	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
 		t.Fatal("证书不是登记的那张，会话没有拆除")
 	}
+	// 拆掉之后对方立刻用同一张证书再握手：已记进握手阻断名单，建不起新会话，不留“每个探测周期放行一段”的窗口。
+	for i := 0; i < 10; i++ {
+		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "again")
+		if recv(b.pipe, 200*time.Millisecond) == "again" {
+			t.Fatal("被拆的会话用同一张证书重新握手后又送达了流量")
+		}
+	}
+	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
+		t.Fatal("不是登记的那张证书重新握手成功了")
+	}
+	// 这张证书重新成为登记的那张（绑定晚于新证书到达的情形）：阻断随之解除。
+	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {newFP}})
+	ping("restored")
+	// 撤销名单里的证书：已有会话由上游拆除，握手被拒。
+	if err := b.tun.SetRevokedCerts([]string{strings.ToUpper(newFP), "不是指纹"}); err != nil {
+		t.Fatal(err)
+	}
+	b.tun.SetPeerCerts(map[netip.Addr][]string{}) // 被撤销的设备不再是对端
+	b.tun.ctrl.CloseTunnel(a.ip, false)
+	for i := 0; i < 10; i++ {
+		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "revoked")
+		if recv(b.pipe, 200*time.Millisecond) == "revoked" {
+			t.Fatal("已撤销的证书仍送达了流量")
+		}
+	}
+	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
+		t.Fatal("已撤销的证书握手成功了")
+	}
 }
 
 // far 是测试里规则的截止：远在测试结束之后。

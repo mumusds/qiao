@@ -2,6 +2,8 @@ package tunnel
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -65,7 +67,72 @@ type Tunnel struct {
 	certs atomic.Pointer[map[netip.Addr][]string]
 
 	mu      sync.Mutex
-	lastRaw string // 最近一次交给上游的配置；相同就不重载
+	lastRaw [sha256.Size]byte // 最近一次交给上游的配置的摘要；相同就不重载。配置里有隧道私钥，不留整份副本
+	// revoked：已验证撤销名单里的证书指纹；seenBad：本机见过的、不是登记那张的会话证书（最近 maxSeenBad 个）。
+	// 两者去掉此刻接受的指纹后写进上游的握手阻断名单（renderInput.blocklist）。
+	revoked []string
+	seenBad []string
+}
+
+// maxSeenBad 是本机记住的“不是登记那张”的会话证书指纹个数；超出时丢最旧的。
+const maxSeenBad = 256
+
+// reload 把 next 交给上游；内容没变就不动。上游报告失败或要求重启时返回错误，t.base 不变。须持有 t.mu。
+func (t *Tunnel) reload(next renderInput, what string) error {
+	next.blocklist = t.blocklist()
+	raw, err := render(next)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(raw))
+	if sum != t.lastRaw {
+		res := t.conf.ReloadConfigString(raw)
+		switch {
+		case res.Err != nil:
+			return fmt.Errorf("tunnel: %s: %w", what, res.Err)
+		case res.Failed || res.RestartRequired:
+			return fmt.Errorf("tunnel: %s: 上游没有接受新配置，需重启 qiaod", what)
+		}
+		t.lastRaw = sum
+	}
+	t.base = next
+	return nil
+}
+
+// blocklist 算出此刻的握手阻断名单：撤销的与见过的坏证书，去掉此刻接受的（对端续证后新证书先到、
+// 绑定后到时，新证书会先被记成“不是登记的那张”，绑定到了就要放开）。须持有 t.mu。
+func (t *Tunnel) blocklist() []string {
+	accepted := map[string]bool{}
+	if certs := t.certs.Load(); certs != nil {
+		for _, fps := range *certs {
+			for _, fp := range fps {
+				accepted[strings.ToLower(fp)] = true
+			}
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, list := range [][]string{t.revoked, t.seenBad} {
+		for _, fp := range list {
+			fp = strings.ToLower(strings.TrimSpace(fp))
+			if b, err := hex.DecodeString(fp); err != nil || len(b) != sha256.Size || accepted[fp] || seen[fp] {
+				continue // 格式不对的条目上游会拒绝整份配置；这里先滤掉
+			}
+			seen[fp] = true
+			out = append(out, fp)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// SetRevokedCerts 给出已验证撤销名单里的隧道证书指纹：持这些证书的握手一律被上游拒绝，已有会话由上游拆除
+// （ID-03、POL-07）。被撤销设备的地址日后分给新设备时，旧证书在根证书层面仍然有效，靠这份名单挡在握手之外。
+func (t *Tunnel) SetRevokedCerts(fps []string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.revoked = append([]string(nil), fps...)
+	return t.reload(t.base, "更新撤销名单")
 }
 
 // Start 启动隧道。端点起来时闸门与防火墙都是空的：SetRules 之前不收不发任何业务包。
@@ -85,10 +152,15 @@ func Start(cfg Config) (*Tunnel, error) {
 		return nil, err
 	}
 	t := &Tunnel{cfg: cfg, gate: newGate(cfg.Self, cfg.ControlPort)}
+	// 上游从配置里读隧道私钥，热重载时还要再读，所以适配层留着一份 PEM（t.base.key）；原始字节与中间副本用完清零。
+	priv := cfg.Key.PrivateForTunnel()
+	pemKey := cert.MarshalPrivateKeyToPEM(cert.Curve_CURVE25519, priv)
+	defer clear(priv)
+	defer clear(pemKey)
 	t.base = renderInput{
 		gateway: cfg.Gateway,
 		ca:      string(cfg.CAPEM), cert: string(cfg.CertPEM),
-		key:    string(cert.MarshalPrivateKeyToPEM(cert.Curve_CURVE25519, cfg.Key.PrivateForTunnel())),
+		key:    string(pemKey),
 		listen: cfg.Listen, gwVIP: gwVIP, gwUnderlay: cfg.GatewayUnderlay,
 		relay: cfg.Relay, mtu: cfg.MTU, tun: cfg.Tuning, cipher: cfg.testCipher,
 	}
@@ -99,7 +171,7 @@ func Start(cfg Config) (*Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.lastRaw = raw
+	t.lastRaw = sha256.Sum256([]byte(raw))
 	t.conf = config.NewC(cfg.Logger)
 	if err := t.conf.LoadString(raw); err != nil {
 		return nil, fmt.Errorf("tunnel: 载入配置: %w", err)
@@ -126,6 +198,7 @@ func Start(cfg Config) (*Tunnel, error) {
 		ctrl.SetLighthouseQueryFilter(func(netip.Addr, netip.Addr) bool { return false })
 	}
 	if err := ctrl.Start(); err != nil {
+		ctrl.Stop() // 收回已打开的套接字与协程
 		return nil, fmt.Errorf("tunnel: 启动数据面: %w", err)
 	}
 	t.ctrl = ctrl
@@ -172,17 +245,10 @@ func (t *Tunnel) SetRules(peers []netip.Addr, in, out []Rule) error {
 
 	next := t.base
 	next.in, next.out = in, out
-	raw, err := render(next)
-	if err != nil {
+	// 上游没有接受新规则（含重建防火墙失败）时闸门停在交集上，调用方不得签生效回执。
+	if err := t.reload(next, "重载规则"); err != nil {
 		return err
 	}
-	if raw != t.lastRaw {
-		if res := t.conf.ReloadConfigString(raw); res.Err != nil {
-			return fmt.Errorf("tunnel: 重载规则: %w", res.Err)
-		}
-		t.lastRaw = raw
-	}
-	t.base = next
 	t.gate.state.Store(want) // 放宽在规则就位之后
 	for p := range old.peers {
 		if _, ok := want.peers[p]; !ok {
@@ -246,7 +312,13 @@ func (t *Tunnel) SetPeerCerts(fp map[netip.Addr][]string) {
 	for k, v := range fp {
 		m[k] = append([]string(nil), v...)
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.certs.Store(&m)
+	// 阻断名单要去掉此刻接受的指纹：接受的集合变了就重算一次（内容没变时不重载）。
+	if err := t.reload(t.base, "更新阻断名单"); err != nil {
+		t.cfg.Logger.Warn("更新握手阻断名单失败，下次下发规则时重试", "error", err)
+	}
 }
 
 // SetCert 把本机的隧道证书换成续证后的新证书（T19），不重启数据面。新证书必须由同一根证书签发、
@@ -263,22 +335,7 @@ func (t *Tunnel) SetCert(certPEM []byte) error {
 	}
 	next := t.base
 	next.cert = string(certPEM)
-	raw, err := render(next)
-	if err != nil {
-		return err
-	}
-	if raw != t.lastRaw {
-		res := t.conf.ReloadConfigString(raw)
-		switch {
-		case res.Err != nil:
-			return fmt.Errorf("tunnel: 换证书: %w", res.Err)
-		case res.Failed || res.RestartRequired:
-			return errors.New("tunnel: 上游未能热换证书，需重启 qiaod")
-		}
-		t.lastRaw = raw
-	}
-	t.base = next
-	return nil
+	return t.reload(next, "换证书")
 }
 
 // SetQueryFilter 设置网关按许可关系应答候选地址查询的判定函数（仅网关）。nil 表示全部拒绝。
@@ -314,6 +371,22 @@ const (
 	MismatchUnregistered  = "unregistered"  // 不是该设备已验证绑定里的那张（例如已被替换或撤销的旧证书）
 )
 
+// noteBadCert 把一张不是登记那张的会话证书记进握手阻断名单。
+func (t *Tunnel) noteBadCert(fp string) {
+	fp = strings.ToLower(fp)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if slices.Contains(t.seenBad, fp) {
+		return
+	}
+	if t.seenBad = append(t.seenBad, fp); len(t.seenBad) > maxSeenBad {
+		t.seenBad = t.seenBad[len(t.seenBad)-maxSeenBad:]
+	}
+	if err := t.reload(t.base, "更新阻断名单"); err != nil {
+		t.cfg.Logger.Warn("更新握手阻断名单失败，下次下发规则时重试", "error", err)
+	}
+}
+
 // RelayDrops 取出并清零各节点自上次调用以来因中继限速被丢弃的包数，按节点的组网地址（网关用，GW-02）。
 func (t *Tunnel) RelayDrops() map[netip.Addr]uint64 { return t.ctrl.QiaoRelayDrops() }
 
@@ -330,8 +403,12 @@ func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
 		fp, err := h.Cert.Fingerprint()
 		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(fp, w) }) {
-			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行。
+			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行；并记进握手阻断名单，
+			// 否则对方可以立刻用同一张证书再握手，在下一次检查之前又得到一段放行。
 			t.ctrl.CloseTunnel(peer, false)
+			if err == nil {
+				t.noteBadCert(fp)
+			}
 			return PathInfo{State: PathNone, Mismatch: MismatchUnregistered}
 		}
 	}

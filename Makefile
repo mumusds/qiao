@@ -46,16 +46,18 @@ lint: ## gofmt 与 go vet
 fmt:
 	gofmt -w cmd internal test desktop deploy scripts
 
-# 托盘（Python，ADR 0006）。单元测试只用标准库；界面冒烟需要系统 Python 的 GTK 4 绑定、xvfb 与 dbus。
+# 托盘（Python，ADR 0006）。单元测试只用标准库，任何 python3 都行；界面冒烟需要带 GTK 4 绑定的系统解释器（TRAY_PY）、xvfb 与 dbus。
 TRAY_PY ?= /usr/bin/python3
-TRAY_SHOTS ?= /tmp/qiao-tray-shots
+# 截图目录不给时每次新建并打印出来：/tmp 下的固定名字可以被本机别的账户抢先建成链接。
+TRAY_SHOTS ?=
 
 tray-test: ## 托盘的单元测试（接口客户端与显示逻辑，不需要图形环境）
 	cd desktop && python3 -m unittest discover -s qiao_tray/tests -t .
 
 tray-gui-test: ## 在虚拟显示里建出管理窗与卡片并截图（apt-get install -y python3-gi gir1.2-gtk-4.0 xvfb dbus-x11）
+	@shots="$(TRAY_SHOTS)"; [ -n "$$shots" ] || shots="$$(mktemp -d -t qiao-tray-shots.XXXXXX)"; echo "截图目录：$$shots"; \
 	cd desktop && GSK_RENDERER=cairo GTK_A11Y=none dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1200x24" \
-		$(TRAY_PY) -m qiao_tray.tests.gui_smoke $(TRAY_SHOTS)
+		$(TRAY_PY) -m qiao_tray.tests.gui_smoke "$$shots"
 
 # 发行构建（M3-A；SC-01、SC-02）：静态、去路径、时间取提交时间，产物只由提交决定。工作区须干净。
 release: ## 发行构建到 dist/：三个组件包、SBOM、第三方许可证、离线构建材料（RELEASE_VERSION=v1.0.0-rc.1）

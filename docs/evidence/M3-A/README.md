@@ -720,7 +720,7 @@ SSH 长会话（A→B，经隧道，保活每 2 秒一次、15 次无应答即�
 - `make upstream-check`：32 个受保护文件，除导入路径、1 个登记的上游回移与 2 个原子化补丁外，与上游一致；
 - `make docs-check`。
 
-最终候选包是 v1.0.0-rc.3（提交 b8988041db51），由 `test/integration/lib/candidate.sh` 做发行构建，用实验网临时生成的发布根签名（指纹 `SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad`）。
+最终候选包是 v1.0.0-rc.3（提交 b8988041db51；这是第十批当时的结论，已被第十八批的 v1.0.0-rc.4 取代，见本文末的第十八批），由 `test/integration/lib/candidate.sh` 做发行构建，用实验网临时生成的发布根签名（指纹 `SHA256:d72c0a11cd3e5f030acb977667dcaeb66b40efed7b8d601ddbe8bab573880dad`）。
 - rc.1（a34c6bd）是第九批规模实验用的候选包；之后改了 doctor 与状态提示。
 - rc.2（7fc6cde）在回归中查出网关关停的缺陷与两处实验时序问题（见第 2 节），没有作为最终候选。
 - 7fc6cde 上同样四项门禁也全部通过。

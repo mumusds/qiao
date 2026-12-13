@@ -32,6 +32,8 @@ type Loaded struct {
 	ProofIssuedAt, ProofExpiresAt int64
 	// ProofProblem 非空时说明为什么没有可用的状态证明（此时 World.ValidUntil 为零，业务全部拒绝）。
 	ProofProblem string
+	// RevokedCerts 是已验证撤销名单里的隧道证书指纹（已排序）：交给隧道层挡在握手之外。
+	RevokedCerts []string
 
 	// 以下只用于显示，不参与任何判定（ADR 0008）。
 	// Directory 是与本机没有规则的其他成员：绑定验签通过，且与已验证的成员快照登记的那一份一致。
@@ -137,6 +139,10 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 		}
 	}
 	byID := map[string]Peer{}
+	for fp := range revokedFP {
+		out.RevokedCerts = append(out.RevokedCerts, fp)
+	}
+	sort.Strings(out.RevokedCerts)
 	ipSeen := map[netip.Addr]bool{}
 	for _, raw := range peersRaw {
 		pb, err := verifyPeer(trust, raw, now)

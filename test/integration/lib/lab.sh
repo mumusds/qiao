@@ -36,7 +36,10 @@ ctl() { local n="$1"; shift; local cmd="$1"; shift; in_ns "${NSOF[$n]}" "$BIN/qi
 
 # 连同子孙进程一起结束：后台的 ( 命令 | 命令 ) & 只记下外层子 shell，只杀它会留下孤儿（如一直挂着的 ssh）。
 kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill -9 "$1" 2>/dev/null || true; }
+# 退出时还删掉本次的临时目录（编译出的程序、各节点的密钥与库、套接字目录）。脚本以非零码退出、有未通过项，
+# 或设了 KEEP_W=1 时留着供排查，并说明留在哪里。
 lab_cleanup() {
+  local rc=$?
   rm -rf "$SOCKS"/*.sock 2>/dev/null || true
   for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
   ip link set "qlab-g" up 2>/dev/null || true
@@ -44,9 +47,16 @@ lab_cleanup() {
     in_ns "$ns" nft delete table inet qiao_guard 2>/dev/null || true
     in_ns "$ns" nft delete table inet lab_block 2>/dev/null || true
   done
+  [ -n "${LAB_STARTED:-}" ] || return 0   # 下面开头那一次只清上次的残留，不删刚建的目录
+  if [ -n "${KEEP_W:-}" ] || [ "$rc" != 0 ] || [ "${FAILS:-0}" != 0 ]; then
+    echo "临时目录留在 $W（套接字目录 $SOCKS），看完自行删除" >&2
+  else
+    rm -rf "${W:?}" "${SOCKS:?}"
+  fi
 }
 trap lab_cleanup EXIT
 lab_cleanup
+LAB_STARTED=1
 
 ADM=(in_ns "$S" "$BIN/qiao-admin")
 AF=(--dir "$W/s" --unlock-file "$W/unlock")

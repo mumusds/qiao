@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 N=third_party/nebula
 TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
 scripts/upstream/extract.sh "$TMP/pristine" >/dev/null
 QIAO_FILES='^(DROPPED\.txt|CHANGES\.md|patches/.*|metrics/.*|qiao_[a-z_]*\.go)$'
 (cd "$TMP/pristine" && find . -type f | sed 's|^\./||' | sort) > "$TMP/up.lst"

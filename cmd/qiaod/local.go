@@ -171,7 +171,7 @@ func (d *daemon) auditState(ctx context.Context) (grants.AuditStatus, error) {
 	return a, nil
 }
 
-// Events 列出序号大于 after 的事件。
+// Links 列出连接记录；peer 非空时只列与它之间的，limit 限制条数。
 func (d *daemon) Links(ctx context.Context, peer string, limit int) (out []ipc.Link, err error) {
 	cerr := d.call(ctx, func() {
 		id := ""
@@ -266,14 +266,17 @@ func (d *daemon) Denied(ctx context.Context, c ipc.Caller, action, object string
 // Do 执行一次本机操作。
 func (d *daemon) Do(ctx context.Context, c ipc.Caller, op ipc.Op) (res *ipc.OpResult, err error) {
 	if cerr := d.call(ctx, func() {
+		// 进了主循环就用主循环的上下文（d.run）：调用者中途断开（Ctrl-C、托盘退出）只是不再等结果，
+		// 不能让写到一半的操作因为请求上下文取消而失败——重算规则时读库失败会把全部业务规则拿掉一轮。
+		run := d.run
 		var id string
-		if id, err = d.doOp(ctx, op); err == nil {
+		if id, err = d.doOp(run, op); err == nil {
 			res = &ipc.OpResult{RequestID: id}
 		}
 		if op.Kind == ipc.OpDeny || op.Kind == ipc.OpWithdraw {
 			faultPoint("deny-applied") // 已封住、已落盘、已下发并读回；通知还没发
 		}
-		d.kickSend(ctx)
+		d.kickSend(run)
 	}); cerr != nil {
 		return nil, cerr
 	}

@@ -86,6 +86,17 @@ type daemon struct {
 	wallHigh time.Time // 上次把墙上时钟高水位写进本机库的时刻
 	// clockReset：刚在当前时钟下重新取得可信状态，下一次把高水位直接写成此刻（不取较大值）。
 	clockReset bool
+	// 出站保护的运行期复核（CL-04、发布阻断项）：guard 是启动时装入的那份配置，nft 为空时不复核（单元测试）。
+	// 别的工具清掉规则集（nft flush ruleset、防火墙服务重载）之后，qiaod 一旦崩溃，发往组网网段的包就会走默认路由明文发出，
+	// 所以每 --guard-interval 从内核读回一次：不符就重装；重装不上时 guardBad 非空，业务全部暂停，装回后自动放开。
+	guard   hostnet.GuardConfig
+	nft     hostnet.Runner
+	guardAt time.Time
+	// guardBad 非空：出站保护不在且装不回去。
+	guardBad string
+	// revokedKey：最近一次交给隧道层的撤销证书名单；revokedErr：那一次没成功，下一轮重试。
+	revokedKey string
+	revokedErr bool
 	// storageBad 非空：启动时本机库写不进，无法保证此前的拒绝已落盘，业务全部暂停，恢复可写后自动放开（规格 L279）。
 	storageBad string
 	// 运行中的网段冲突（规格 L220、CL-02）：overlay 是组网网段；netKey 是本机接口地址与路由的摘要，变了才重查；
@@ -250,8 +261,37 @@ func (d *daemon) halt() string {
 		return d.clockBad
 	case d.storageBad != "":
 		return d.storageBad
+	case d.guardBad != "":
+		return d.guardBad
 	}
 	return ""
+}
+
+// checkGuard 从内核读回出站保护；不符就重装并读回。返回状态是否变了（调用方据此重算规则）。
+func (d *daemon) checkGuard(ctx context.Context) bool {
+	if d.nft == nil {
+		return false
+	}
+	d.guardAt = time.Now()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	was := d.guardBad
+	verr := hostnet.VerifyGuard(ctx, d.nft, d.guard)
+	if verr == nil {
+		d.guardBad = ""
+	} else if err := hostnet.ApplyGuard(ctx, d.nft, d.guard); err != nil {
+		d.guardBad = "出站保护不在内核里，也装不回去（" + err.Error() + "）"
+		if was == "" {
+			d.log.Error("出站保护被移除且重装失败：业务全部暂停，装回后自动恢复", "error", err)
+		}
+	} else {
+		d.guardBad = ""
+		d.log.Warn("出站保护与预期不符（被别的工具清掉或改动），已重装并读回核验", "found", verr)
+	}
+	if was != "" && d.guardBad == "" {
+		d.log.Info("出站保护已装回，恢复业务")
+	}
+	return was != d.guardBad
 }
 
 // recompute 按六项判定算出此刻应放行的规则并交给数据面（POL-01、POL-04）。
@@ -329,6 +369,13 @@ func (d *daemon) recompute(ctx context.Context) {
 	if d.o.drillFailFile != "" {
 		_, serr := os.Stat(d.o.drillFailFile)
 		drill = serr == nil
+	}
+	// 撤销名单里的证书挡在握手之外（ID-03、POL-07）。与规则集无关：被撤销的不一定是本机的对端。
+	if rk := strings.Join(d.loaded.RevokedCerts, ","); rk != d.revokedKey || d.revokedErr {
+		err := d.tn.SetRevokedCerts(d.loaded.RevokedCerts)
+		if d.revokedKey, d.revokedErr = rk, err != nil; err != nil {
+			d.log.Warn("把撤销的证书写进握手阻断名单失败，下一轮重试；这些设备已不在对端集合里，业务不放行", "error", err)
+		}
 	}
 	if key := kb.String(); key != d.lastKey || d.unfinished != "" || drill {
 		d.tn.SetPeerCerts(certs)
@@ -875,6 +922,7 @@ func (d *daemon) probe(ctx context.Context) {
 			delete(d.retry, id) // 已不是对端，或不再主动连它
 		}
 	}
+	d.forgetGone(ctx)
 	// 成员目录里与本机没有规则的设备：只列出身份，不探测、不建隧道，也拿不到它们的真实地址。
 	for _, p := range d.loaded.Directory {
 		ps := ipc.Peer{DeviceID: p.DeviceID, IP: p.IP.String(), Fingerprint: p.Fingerprint, CertFingerprint: p.CertFingerprint}
@@ -891,6 +939,51 @@ func (d *daemon) probe(ctx context.Context) {
 
 // retryPeer 到了重试时刻就对没有可用数据路径的对端发起一次建连（一次建连本身按握手参数重发若干次），
 // 并把下一次排在翻倍后的间隔之后。探测周期与每秒的检查都调用它。
+// forgetGone 清掉已不是对端的设备留下的记录：按设备记的几张表不随见过的设备数一直涨，
+// 它们名下未恢复的路径与身份事件也标成已恢复（对端都不在了，这些事件再也等不到“恢复”）。
+func (d *daemon) forgetGone(ctx context.Context) {
+	cur := make(map[string]bool, len(d.loaded.Peers))
+	for _, p := range d.loaded.Peers {
+		cur[p.DeviceID] = true
+	}
+	for id := range d.since {
+		if !cur[id] {
+			delete(d.since, id)
+		}
+	}
+	for id := range d.peerCert {
+		if !cur[id] {
+			delete(d.peerCert, id)
+			delete(d.overlap, id)
+		}
+	}
+	for key := range d.alertSeen {
+		id, ok := strings.CutPrefix(key, "path/")
+		if !ok {
+			var rest string
+			if rest, ok = strings.CutPrefix(key, "identity/"); ok {
+				id, _, _ = strings.Cut(rest, "/")
+			}
+		}
+		if !ok || cur[id] {
+			continue
+		}
+		if d.alerts[key] {
+			if _, err := d.book.ResolveEvent(ctx, key); err != nil {
+				continue // 下一轮再试
+			}
+		}
+		delete(d.alerts, key)
+		delete(d.alertSeen, key)
+	}
+	for key := range d.idBad {
+		rest, _ := strings.CutPrefix(key, "identity/")
+		if id, _, _ := strings.Cut(rest, "/"); !cur[id] {
+			delete(d.idBad, key)
+		}
+	}
+}
+
 func (d *daemon) retryPeer(id string, ip netip.Addr, certBad bool, now time.Time) {
 	s := d.retry[id]
 	if s == nil {
@@ -1019,7 +1112,7 @@ func (d *daemon) startupChecks(ctx context.Context) {
 
 // checkNets 是网络变化时的检查（规格 L220“入网、启动、唤醒和网络变化时再检查”；CL-02）。每秒读一次本机接口地址与路由，
 // 变了就让隧道重新通告地址、重新打洞（换网、唤醒后尽快恢复），并重查组网网段冲突。有冲突时冲突范围内的对端暂停组网通信，
-// 发往这些地址的明文由出站保护挡住（hostnet.ApplyGuard）；冲突消失后自动恢复。启动时的冲突在 main 里直接拒绝启动。
+// 发往这些地址的明文由出站保护挡住（启动时装入，运行中由 checkGuard 定期读回、被清掉时重装）；冲突消失后自动恢复。启动时的冲突在 main 里直接拒绝启动。
 func (d *daemon) checkNets(ctx context.Context) {
 	if d.localNets == nil {
 		return
@@ -1032,8 +1125,12 @@ func (d *daemon) checkNets(ctx context.Context) {
 	if !changed {
 		return
 	}
-	d.log.Info("本机网络变化：重新通告地址，重查组网网段冲突")
+	d.log.Info("本机网络变化：重新通告地址，重查组网网段冲突与出站保护")
 	d.tn.Rebind()
+	// 网络变化常伴随防火墙服务重载规则集：马上复核一次，不等下一个周期。
+	if d.checkGuard(ctx) {
+		conflict = true
+	}
 	if !conflict {
 		return
 	}
@@ -1122,6 +1219,9 @@ func (d *daemon) tick(ctx context.Context) {
 		d.clockLost(ctx, fmt.Sprintf("本机墙上时钟%s跳了 %s", dir, jump.Round(time.Second)))
 	}
 	d.checkNets(ctx)
+	if now.Sub(d.guardAt) >= d.o.guardEvery {
+		d.checkGuard(ctx)
+	}
 	if d.storageBad != "" {
 		if err := d.book.ProbeWrite(ctx, false); err == nil {
 			d.log.Info("本机库已可写，恢复业务")
@@ -1176,6 +1276,10 @@ func (d *daemon) loop(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			// 先把闸门与上游规则收到最紧，再去拆隧道：收尾期间不按旧规则继续放行。
+			if err := d.tn.SetRules(nil, nil, nil); err != nil {
+				d.log.Warn("停止前收紧规则失败；闸门已停在只紧不松的一侧", "error", err)
+			}
 			d.log.Info("端点服务停止；出站保护保留")
 			return nil
 		case <-syncT.C:

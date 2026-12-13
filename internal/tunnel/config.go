@@ -134,7 +134,10 @@ type renderInput struct {
 	mtu        int
 	tun        Tuning
 	in, out    []Rule
-	cipher     string // 仅测试用：空值即 Cipher。没有任何导出入口能设置它。
+	// blocklist 是握手时一律拒绝的证书指纹（小写十六进制，已排序）：已验证撤销名单里的，加上本机见过的、
+	// 不是登记那张的会话证书。用的是上游已有的 pki.blocklist 检查，握手文件不动。
+	blocklist []string
+	cipher    string // 仅测试用：空值即 Cipher。没有任何导出入口能设置它。
 }
 
 // render 生成交给上游的配置。上游读 YAML；JSON 是 YAML 的子集，这里直接生成 JSON，
@@ -148,8 +151,12 @@ func render(in renderInput) (string, error) {
 	if t.SocketBuffer > 0 {
 		listen["read_buffer"], listen["write_buffer"] = t.SocketBuffer, t.SocketBuffer
 	}
+	pki := map[string]any{"ca": in.ca, "cert": in.cert, "key": in.key}
+	if len(in.blocklist) > 0 {
+		pki["blocklist"] = in.blocklist
+	}
 	cfg := map[string]any{
-		"pki":    map[string]any{"ca": in.ca, "cert": in.cert, "key": in.key},
+		"pki":    pki,
 		"cipher": cipherOr(in.cipher),
 		"listen": listen,
 		"tun": map[string]any{

@@ -54,11 +54,16 @@ func Serve(ctx context.Context, ln net.Listener, h Handler) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
+			if errors.Is(err, net.ErrClosed) {
+				return err
 			}
-			return err
+			// 临时性的失败（例如 fd 用尽）：歇一下再接，不能就此不再收对端的申请、拒绝与撤回通知。
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(200 * time.Millisecond):
+			}
+			continue
 		}
 		select {
 		case sem <- struct{}{}:

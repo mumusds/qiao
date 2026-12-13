@@ -58,6 +58,7 @@ type options struct {
 	promoteCool, promoteMax      time.Duration
 	retryMax                     time.Duration
 	tunBuf                       int
+	guardEvery                   time.Duration
 }
 
 func main() {
@@ -92,8 +93,13 @@ func main() {
 	fs.DurationVar(&o.promoteCool, "promote-cooldown", tunnel.DefaultPromoteCooldown, "直连失效后这么久之内不探测直连、留在中继上（NET-01 回切冷却）")
 	fs.DurationVar(&o.promoteMax, "promote-interval-max", tunnel.DefaultPromoteIntervalMax, "冷却之后探测直连的间隔上限：从 5 秒（不超过上限）起每次翻倍（NET-01、规格“限制探测频率”）")
 	fs.DurationVar(&o.retryMax, "retry-interval-max", 8*time.Second, "到对端没有可用数据路径时自动重试的间隔上限：从 --probe-interval 起每次翻倍（规格 L328 退避重试；受 NFR-04 网络恢复后 10 秒内重连约束）")
+	fs.DurationVar(&o.guardEvery, "guard-interval", 10*time.Second, "每隔多久从内核读回一次出站保护，被别的工具清掉时重装；装不回去则暂停全部业务（CL-04；范围 1s～60s）")
 	fs.IntVar(&o.tunBuf, "tunnel-buffer", tunnel.DefaultSocketBuffer, "隧道 UDP 套接字的收、发缓冲各多少字节，接住突发（NFR-05）；0 = 用系统默认")
 	fs.Parse(os.Args[1:])
+	if fs.NArg() != 0 {
+		cli.Die(program, cli.ExitUsage, fmt.Errorf("多余的参数 %q：qiaod 没有子命令，只接受选项（qiaod --help）", fs.Arg(0)))
+	}
+	o.dir = filepath.Clean(o.dir)
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if o.staleAfter <= 0 {
 		o.staleAfter = 3 * o.syncEvery
@@ -103,6 +109,22 @@ func main() {
 	}
 	if o.probeEvery < time.Second || o.retryMax < time.Second || o.promoteCool < time.Second || o.promoteMax < time.Second {
 		cli.Die(program, cli.ExitUsage, errors.New("--probe-interval、--retry-interval-max、--promote-cooldown、--promote-interval-max 都不能少于 1 秒"))
+	}
+	// 探测间隔也是“会话出示的证书不是登记的那张”被发现并拆除的最长间隔，所以有上限。
+	if o.probeEvery > time.Minute {
+		cli.Die(program, cli.ExitUsage, errors.New("--probe-interval 不能超过 1 分钟"))
+	}
+	if o.guardEvery < time.Second || o.guardEvery > time.Minute {
+		cli.Die(program, cli.ExitUsage, errors.New("--guard-interval 须在 1 秒～1 分钟之间"))
+	}
+	if o.syncEvery < time.Second {
+		cli.Die(program, cli.ExitUsage, errors.New("--sync-interval 不能少于 1 秒"))
+	}
+	if o.alertAfter <= 0 || o.auditKeep <= 0 || o.checkEvery <= 0 {
+		cli.Die(program, cli.ExitUsage, errors.New("--alert-after、--audit-keep、--check-interval 须大于 0"))
+	}
+	if o.linksMax <= 0 || o.maxPending < 0 || o.auditMax < 0 {
+		cli.Die(program, cli.ExitUsage, errors.New("--connections-max 须大于 0；--max-pending-per-peer 与 --audit-max-bytes 不能为负（0 = 不限）"))
 	}
 	if o.tunBuf < 0 || o.tunBuf > tunnel.MaxSocketBuffer {
 		cli.Die(program, cli.ExitUsage, fmt.Errorf("--tunnel-buffer 须在 0～%d 之间", tunnel.MaxSocketBuffer))
@@ -122,6 +144,12 @@ func run(o options) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// 收到第一个信号后恢复默认处理：收尾卡住时第二个信号能直接终止进程（出站保护不随进程退出而移除）。
+	go func() { <-ctx.Done(); stop() }()
+	// 本机接口或对端控制端口意外停止服务时整个进程退出，由 systemd 重启：继续跑下去，
+	// 操作者发不出撤回，或者收不到对端的拒绝与撤回通知，而状态里看不出来。
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
 
 	// 身份每次启动都重新验证：绑定签名、证书、与本机密钥文件的一致性。
 	en, err := endpoint.LoadEnrolled(o.dir, time.Now())
@@ -161,6 +189,7 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
+	clear(secret)        // 三把密钥都已解封：解锁秘密不再需要
 	debug.FreeOSMemory() // 解锁时口令派生用掉的内存立即归还系统，不留到下一次垃圾回收
 	gw, err := control.NewClient(boot.GatewayURL, boot.GatewayPin)
 	if err != nil {
@@ -176,11 +205,9 @@ func run(o options) error {
 	}
 
 	guard := hostnet.GuardConfig{TunName: o.tun, Overlay: overlay}
+	// ApplyGuard 装入后自己从内核读回核验，不符即失败。
 	if err := hostnet.ApplyGuard(ctx, hostnet.ExecNft, guard); err != nil {
-		return fmt.Errorf("装入出站保护失败，不建立隧道接口：%w", err)
-	}
-	if err := hostnet.VerifyGuard(ctx, hostnet.ExecNft, guard); err != nil {
-		return fmt.Errorf("出站保护读回不符，不建立隧道接口：%w", err)
+		return fmt.Errorf("装入出站保护失败或读回不符，不建立隧道接口：%w", err)
 	}
 	// 同一份规则写成开机加载的文件：重启后 qiaod 启动之前由 qiao-guard.service 装入（L140）。
 	if err := hostnet.PersistGuard(filepath.Join(o.dir, hostnet.GuardFileName), guard); err != nil {
@@ -224,7 +251,7 @@ func run(o options) error {
 	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
 		since: map[string]ipc.Peer{}, retry: map[string]*retryState{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, idBad: map[string]time.Time{}, calls: make(chan func()),
-		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{}, overlay: overlay, netKey: netsKey(nets), localNets: preflight.LocalNets,
+		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{}, overlay: overlay, netKey: netsKey(nets), localNets: preflight.LocalNets, guard: guard, nft: hostnet.ExecNft, guardAt: time.Now(),
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1), poke: make(chan struct{}, 1)}
 	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。
 	os.Remove(filepath.Join(o.dir, "status.json")) // M1-C 及更早版本留下的全员可读状态文件
@@ -235,14 +262,20 @@ func run(o options) error {
 	defer os.Remove(o.socket)
 	local := &ipc.Server{Backend: d, Log: log, Auth: &ipc.Authorizer{ReadGroup: o.readGroup, OperatorGroup: o.opGroup, SelfUID: uint32(os.Geteuid())}}
 	go func() {
-		if err := local.Serve(ctx, sock); err != nil && ctx.Err() == nil {
-			log.Error("本机接口停止服务", "error", err)
+		if err := local.Serve(ctx, sock); ctx.Err() == nil {
+			fail(fmt.Errorf("本机接口意外停止服务：%v", err))
 		}
 	}()
 	go func() {
-		if err := peerctl.Serve(ctx, ln, d.onPeerConn); err != nil && ctx.Err() == nil {
-			log.Error("对端控制端口停止服务", "error", err)
+		if err := peerctl.Serve(ctx, ln, d.onPeerConn); ctx.Err() == nil {
+			fail(fmt.Errorf("对端控制端口意外停止服务：%v", err))
 		}
 	}()
-	return d.loop(ctx)
+	if err := d.loop(ctx); err != nil {
+		return err
+	}
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause // 以非零码退出，单元的 Restart=on-failure 把服务拉起来
+	}
+	return nil
 }

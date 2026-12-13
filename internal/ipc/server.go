@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/mumusds/qiao/internal/grants"
@@ -35,11 +36,16 @@ type Backend interface {
 }
 
 const (
-	maxBody     = 16 << 10
-	maxConns    = 64
-	maxWait     = 60 * time.Second
-	pollEvery   = 300 * time.Millisecond
-	headerLimit = 8 << 10
+	maxBody  = 16 << 10
+	maxConns = 64
+	// maxConnsPerUID 是同一个本机账户同时打开的连接数上限：一个账户占不满全部名额，
+	// 别的账户（尤其是要撤回、拒绝的操作者）仍然连得上。root 另算，不占也不受别人挤占。
+	maxConnsPerUID = 16
+	// denyLogEvery 是同一账户的同一种越权调用记事件与日志的最小间隔：被拒的调用不能拿来刷本机库和主循环。
+	denyLogEvery = 10 * time.Second
+	maxWait      = 60 * time.Second
+	pollEvery    = 300 * time.Millisecond
+	headerLimit  = 8 << 10
 )
 
 type callerKey struct{}
@@ -49,12 +55,54 @@ type Server struct {
 	Backend Backend
 	Auth    *Authorizer
 	Log     *slog.Logger
+
+	denyMu   sync.Mutex
+	denySeen map[denyKey]time.Time
 }
 
-// limitListener 限制同时打开的连接数，避免本机进程用大量连接拖住服务。
+type denyKey struct {
+	uid    uint32
+	action string
+}
+
+// limitListener 限制同时打开的连接数，避免本机进程用大量连接拖住服务：总数有上限，每个账户另有上限。
+// 调用者账户在接受连接时就从内核取（SO_PEERCRED）；取不到的连接只占总名额，之后的请求一律被拒。
 type limitListener struct {
 	net.Listener
-	sem chan struct{}
+	mu    sync.Mutex
+	total int            // 非 root 的连接数
+	per   map[uint32]int // 各账户的连接数（含 root）
+}
+
+func (l *limitListener) take(uid uint32, known bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if known && l.per[uid] >= maxConnsPerUID {
+		return false
+	}
+	if !(known && uid == 0) {
+		if l.total >= maxConns {
+			return false
+		}
+		l.total++
+	}
+	if known {
+		l.per[uid]++
+	}
+	return true
+}
+
+func (l *limitListener) give(uid uint32, known bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !(known && uid == 0) {
+		l.total--
+	}
+	if known {
+		if l.per[uid]--; l.per[uid] <= 0 {
+			delete(l.per, uid)
+		}
+	}
 }
 
 type limitConn struct {
@@ -70,18 +118,14 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		select {
-		case l.sem <- struct{}{}:
-			var once bool
-			return &limitConn{Conn: c, release: func() {
-				if !once {
-					once = true
-					<-l.sem
-				}
-			}}, nil
-		default:
+		cred, cerr := hostnet.UnixPeerCred(c)
+		uid, known := cred.UID, cerr == nil
+		if !l.take(uid, known) {
 			c.Close() // 已满：直接关掉
+			continue
 		}
+		var once sync.Once // 关停时 Shutdown 与连接自己的协程可能同时 Close
+		return &limitConn{Conn: c, release: func() { once.Do(func() { l.give(uid, known) }) }}, nil
 	}
 }
 
@@ -127,7 +171,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		srv.Shutdown(sctx)
 		srv.Close()
 	}()
-	err := srv.Serve(&limitListener{Listener: ln, sem: make(chan struct{}, maxConns)})
+	err := srv.Serve(&limitListener{Listener: ln, per: map[uint32]int{}})
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -181,6 +225,21 @@ func (s *Server) guard(need Role, action string, h handler) http.HandlerFunc {
 }
 
 func (s *Server) deny(ctx context.Context, c Caller, action, object string) {
+	now := time.Now()
+	s.denyMu.Lock()
+	k := denyKey{c.UID, action}
+	last, seen := s.denySeen[k]
+	quiet := seen && now.Sub(last) < denyLogEvery
+	if !quiet {
+		if s.denySeen == nil || len(s.denySeen) > 1024 {
+			s.denySeen = map[denyKey]time.Time{}
+		}
+		s.denySeen[k] = now
+	}
+	s.denyMu.Unlock()
+	if quiet {
+		return // 照样拒绝，只是不重复留痕
+	}
 	s.Log.Warn("本机接口拒绝越权调用", "uid", c.UID, "pid", c.PID, "action", action, "object", object)
 	s.Backend.Denied(ctx, c, action, object)
 }

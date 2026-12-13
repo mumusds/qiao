@@ -27,8 +27,8 @@ type AccessRequest struct {
 	Revision        uint64 `cbor:"4,keyasint"`  // 从 1 起；取消也是一次修订
 	SrcDeviceID     string `cbor:"5,keyasint"`  // 签名者
 	DstDeviceID     string `cbor:"6,keyasint"`  // 接收者
-	Proto           string `cbor:"7,keyasint"`  // "tcp" 或 "udp"
-	Port            uint16 `cbor:"8,keyasint"`  // 目的端口
+	Proto           string `cbor:"7,keyasint"`  // "tcp"、"udp"，或 "any"（全部端口，ADR 0016）
+	Port            uint16 `cbor:"8,keyasint"`  // 目的端口；Proto 为 "any" 时为 0
 	Seconds         uint64 `cbor:"9,keyasint"`  // 申请的时长；0 表示永久
 	RuleID          string `cbor:"10,keyasint"` // 所依据的中央规则
 	GrantGeneration uint64 `cbor:"11,keyasint"` // 该规则的授权世代
@@ -126,9 +126,22 @@ var ErrBadGrantObject = errors.New("core: 授权对象字段不合法")
 
 func validProtoPort(proto string, port uint16) bool { return ValidGrantScope(proto, port) }
 
+// MaxGrantIDLen 是授权对象里各编号（申请、设备、规则）的长度上限，与审计批次对同名字段的上限相同：
+// 收下的对象要记进审计事件，超长的编号会让含它的批次永远封不了。
+const MaxGrantIDLen = 64
+
+func idsOK(ids ...string) bool {
+	for _, s := range ids {
+		if len(s) > MaxGrantIDLen {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate 检查申请的自洽性。签名、身份、过期由调用方结合上下文判断。
 func (r *AccessRequest) Validate() error {
-	if r.RequestID == "" || len(r.RequestID) > 64 || r.Revision == 0 || r.SrcDeviceID == "" || r.DstDeviceID == "" ||
+	if r.RequestID == "" || !idsOK(r.RequestID, r.SrcDeviceID, r.DstDeviceID, r.RuleID) || r.Revision == 0 || r.SrcDeviceID == "" || r.DstDeviceID == "" ||
 		r.SrcDeviceID == r.DstDeviceID || !validProtoPort(r.Proto, r.Port) || r.RuleID == "" || r.GrantGeneration == 0 ||
 		r.IssuedAt <= 0 || r.ExpiresAt <= r.IssuedAt || !utf8.ValidString(r.Note) || utf8.RuneCountInString(r.Note) > MaxNoteRunes {
 		return ErrBadGrantObject
@@ -137,7 +150,7 @@ func (r *AccessRequest) Validate() error {
 }
 
 func (d *Decision) Validate() error {
-	if d.RequestID == "" || d.Revision == 0 || d.SrcDeviceID == "" || d.DstDeviceID == "" || d.SrcDeviceID == d.DstDeviceID ||
+	if d.RequestID == "" || !idsOK(d.RequestID, d.SrcDeviceID, d.DstDeviceID, d.RuleID) || d.Revision == 0 || d.SrcDeviceID == "" || d.DstDeviceID == "" || d.SrcDeviceID == d.DstDeviceID ||
 		!validProtoPort(d.Proto, d.Port) || d.Seq == 0 || d.IssuedAt <= 0 {
 		return ErrBadGrantObject
 	}
@@ -154,7 +167,7 @@ func (d *Decision) Validate() error {
 }
 
 func (r *Receipt) Validate() error {
-	if r.RequestID == "" || r.Revision == 0 || r.SrcDeviceID == "" || r.DstDeviceID == "" || r.SrcDeviceID == r.DstDeviceID ||
+	if r.RequestID == "" || !idsOK(r.RequestID, r.SrcDeviceID, r.DstDeviceID, r.RuleID) || r.Revision == 0 || r.SrcDeviceID == "" || r.DstDeviceID == "" || r.SrcDeviceID == r.DstDeviceID ||
 		r.SrcIP == "" || r.DstIP == "" || !validProtoPort(r.Proto, r.Port) || r.Seq == 0 || r.NotBefore <= 0 ||
 		(r.NotAfter != 0 && r.NotAfter <= r.NotBefore) || r.RuleID == "" || r.GrantGeneration == 0 || r.IssuedAt <= 0 {
 		return ErrBadGrantObject

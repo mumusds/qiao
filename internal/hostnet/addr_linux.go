@@ -106,5 +106,24 @@ func ConfigureTUN(name string, addr netip.Addr, overlay netip.Prefix, mtu int) e
 	if err := ioctl(fd, unix.SIOCSIFFLAGS, unsafe.Pointer(&f)); err != nil {
 		return fmt.Errorf("hostnet: 启用 %s: %w", name, err)
 	}
+	// 设置后从内核读回核验（docs/dev/09）：地址、掩码、MTU 与启用标志任何一项不符都算失败。
+	var ra, rm ifreqAddr
+	copy(ra.name[:], name)
+	copy(rm.name[:], name)
+	var rmtu ifreqInt
+	copy(rmtu.name[:], name)
+	var rf ifreqFlags
+	copy(rf.name[:], name)
+	for _, q := range []struct {
+		req uint
+		arg unsafe.Pointer
+	}{{unix.SIOCGIFADDR, unsafe.Pointer(&ra)}, {unix.SIOCGIFNETMASK, unsafe.Pointer(&rm)}, {unix.SIOCGIFMTU, unsafe.Pointer(&rmtu)}, {unix.SIOCGIFFLAGS, unsafe.Pointer(&rf)}} {
+		if err := ioctl(fd, q.req, q.arg); err != nil {
+			return fmt.Errorf("hostnet: 读回 %s 的配置: %w", name, err)
+		}
+	}
+	if ra.addr.Addr != addr.As4() || rm.addr.Addr != a.addr.Addr || int(rmtu.val) != mtu || rf.flags&unix.IFF_UP == 0 {
+		return fmt.Errorf("hostnet: %s 的配置读回与设置不符（地址 %v、掩码 %v、MTU %d、标志 %#x）", name, ra.addr.Addr, rm.addr.Addr, rmtu.val, rf.flags)
+	}
 	return nil
 }

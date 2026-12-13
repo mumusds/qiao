@@ -63,8 +63,20 @@ unset GOOS GOARCH GOFLAGS GOEXPERIMENT GOARM GO386
 export GOENV=off GOWORK=off GOMODCACHE="$MC" GOTOOLCHAIN="$TOOLCHAIN" GOFLAGS=-mod=readonly \
   CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0 SOURCE_DATE_EPOCH="$EPOCH"
 
-# 离线时工具链取自离线材料，而它不在 go.sum 里：先核对，再让 go 命令用它
-case "${GOPROXY:-}" in file://*) checktc "${GOPROXY#file://}/golang.org/toolchain/@v/$TCV.zip" ;; esac
+# 工具链不在 go.sum 里：无论联网还是离线，都先按 scripts/release/toolchain.sum 核对它的 zip，再让 go 命令用它。
+case "${GOPROXY:-}" in
+file://*)
+  checktc "${GOPROXY#file://}/golang.org/toolchain/@v/$TCV.zip" ;;
+*)
+  # 联网：不沿用调用者放宽校验的设置（GOENV=off 只挡住配置文件，挡不住环境变量）；离线说明里的 GONOSUMDB 只用于离线。
+  unset GOSUMDB GONOSUMDB GONOSUMCHECK GONOPROXY GOPRIVATE GOINSECURE GOVCS
+  # 用本机已有的 go 把工具链的 zip 取进这次的模块缓存（在仓库之外执行，不受 go.mod 的版本要求影响），核对后才切换过去。
+  (cd "$MC" && GOTOOLCHAIN=local GOFLAGS= go mod download "golang.org/toolchain@$TCV") || die "取不到工具链 $TCV"
+  checktc "$MC/cache/download/golang.org/toolchain/@v/$TCV.zip"
+  # go 命令自己切换工具链时只留下 .zip；这里多取到的 .info、.mod 与版本列表删掉，离线材料与离线重建的才逐字节相同。
+  rm -f "$MC/cache/download/golang.org/toolchain/@v/$TCV.info" "$MC/cache/download/golang.org/toolchain/@v/$TCV.mod" \
+    "$MC/cache/download/golang.org/toolchain/@v/list" ;;
+esac
 go version | grep -q " $TOOLCHAIN " || die "工具链不是 $TOOLCHAIN：$(go version)"
 go mod download
 go mod verify >/dev/null

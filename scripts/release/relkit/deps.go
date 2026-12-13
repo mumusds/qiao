@@ -84,13 +84,13 @@ const depsReadme = `qiao 离线构建材料（SC-02）
 
 用法（解包到 /srv/qiao-deps，源码是发行提交的克隆）：
 
-  1. 核对工具链：scripts/release/toolchain.sum 里登记了工具链模块的 h1: 摘要，
-     scripts/release/rebuild.sh 在离线重建前按它核对本目录里的工具链 .zip。
-  2. 构建：
-       GOPROXY=file:///srv/qiao-deps GONOSUMDB=golang.org/toolchain GOFLAGS=-mod=readonly \
+  1. 构建：
+       GOPROXY=file:///srv/qiao-deps GONOSUMDB=golang.org/toolchain \
        RELEASE_VERSION=<发行版本> scripts/release/build.sh
-     第三方模块由仓库里的 go.sum 逐个核对；工具链模块不在 go.sum 里，所以第 1 步先核对。
-  3. 比较：输出目录里的 SHA256SUMS 应与发行包附带的逐字节相同。
+     第三方模块由仓库里的 go.sum 逐个核对。工具链模块不在 go.sum 里：build.sh 在用它之前，先按
+     scripts/release/toolchain.sum 里登记的 h1: 摘要核对本目录里的工具链 .zip，不符即停。
+     （GONOSUMDB 只是让 go 命令不去联网查工具链的校验和；GOFLAGS 等其余构建设置由 build.sh 自己给出。）
+  2. 比较：输出目录里的 SHA256SUMS 应与发行包附带的逐字节相同。
 
 只需要一个能启动的 go 命令（1.21 或更新）作引导，真正构建用的工具链取自本目录。
 `

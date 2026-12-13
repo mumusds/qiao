@@ -329,6 +329,15 @@ func (b *Book) CheckNotAllowed(ctx context.Context, peer, proto string, port uin
 	})
 }
 
+// newPerHour 是同一对端一小时内可以新开的申请编号数：待处理上限的 6 倍（默认 60）。待处理不设上限时按默认上限算。
+func (b *Book) newPerHour() int {
+	max := b.pendingLimit()
+	if max <= 0 {
+		max = DefaultMaxPendingPerPeer
+	}
+	return 6 * max
+}
+
 // tooManyPending 判断与 peer 之间（除 id 本身之外）处于 state 的记录是否已到上限。
 func (b *Book) tooManyPending(tx *sql.Tx, table, peer, state, id string) error {
 	max := b.pendingLimit()
@@ -1227,6 +1236,22 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 				return nil
 			}
 		}
+		// 同一对端一小时内新开的申请编号有上限（UX-03）：每个新编号都要占一行入口记录和一条审计事件，
+		// 不设上限时对端可以用“新编号、随即取消”一直写本机库与审计队列，队列满了本机就没法再申请与批准。
+		// 超出时新申请先不收（对方稍后重送）；对没见过的编号的取消直接丢弃——它只是修订号水位，丢了至多让一份
+		// 更早的修订日后被当作新的待处理申请，仍须操作者批准。
+		if cur == nil {
+			var n int
+			if err := tx.QueryRow(`SELECT count(*) FROM inbound WHERE peer = ? AND created > ?`, from, now.Unix()-3600).Scan(&n); err != nil {
+				return err
+			}
+			if n >= b.newPerHour() {
+				if req.Cancelled {
+					return nil
+				}
+				return fmt.Errorf("%w（一小时内新开的申请已有 %d 条）", ErrTooManyPending, n)
+			}
+		}
 		// 新申请或新修订。旧修订上的批准随之作废：先把行改回未批准，调用方据此收紧。
 		state := StPending
 		switch {
@@ -1547,6 +1572,10 @@ func judgeCentral(w *World, src, dst string, r *Row, now time.Time) (bool, strin
 	}
 	if rule.RuleID != r.RuleID || rule.GrantGeneration != r.GrantGen {
 		return false, "中央规则已删除后重建（授权世代不同）：待来源端重新申请"
+	}
+	// 中央收紧立即收紧（POL-03）：规则的单次上限在批准之后被调短，超出现在上限的批准不再放行。
+	if rule.MaxSeconds != 0 && r.NotBefore != 0 && (r.NotAfter == 0 || uint64(r.NotAfter-r.NotBefore) > rule.MaxSeconds) {
+		return false, "批准的时长超过中央规则现在的上限：待来源端重新申请"
 	}
 	return true, ""
 }

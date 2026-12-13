@@ -25,9 +25,37 @@
 
 完整步骤、主机清单、端口、密钥、备份与故障处理见[运维手册 dev/17](docs/dev/17-自托管运维手册.md)；上线前须负责人完成的事项见其第 11 节，部署参数见 [dev/10](docs/dev/10-部署参数与默认值.md)。
 
+### 自建发行包
+
+项目尚未发布，没有可下载的包；上面的安装步骤用的是自己构建、用自己的发布根签名的发行目录。在干净的工作区里（版本号自定）：
+
+```bash
+RELEASE_VERSION=v1.0.0-rc.4 make release
+```
+
+然后在离线的可信管理端上生成发布根（只做一次）、给 `dist/` 签名、打出要经独立途径交给安装者的指纹。三条命令都要给解锁秘密（`--unlock-file <文件>` 或 `--unlock-local`），发布者目录默认 `/var/lib/qiao/release`，可用 `--dir` 改：
+
+```bash
+qiao-admin release init --unlock-file <文件>
+```
+
+```bash
+qiao-admin release sign --unlock-file <文件> dist/
+```
+
+```bash
+qiao-admin release fingerprint
+```
+
+发布密钥的保管与轮换见[运维手册 dev/17](docs/dev/17-自托管运维手册.md) 第 2、11 节；两套独立重建的核对见[验收手册 dev/16](docs/dev/16-内网真机验收手册.md) 的 T11。
+
 ## 快速开始（开发）
 
-需要 Ubuntu 24.04 x86-64、Go（工具链会按 `go.mod` 自动获取 1.27.5）、make。
+需要 Ubuntu 24.04 x86-64、Go（工具链会按 `go.mod` 自动获取 1.27.5）。其余依赖（完整清单见 [dev/04](docs/dev/04-开发环境搭建.md)）：
+
+```bash
+sudo apt-get install -y make git gcc python3 iproute2 nftables iputils-ping
+```
 
 ```bash
 make check-env
@@ -46,6 +74,14 @@ make all
 ```bash
 sudo make lab-up
 ```
+
+`lab-up` 只建五个网络命名空间（G、S、A、B、C）和它们之间的底层网络，不启动任何 qiao 进程。各实验脚本自己编译并在其中起网关、签名器与端点，例如首次安装与入网：
+
+```bash
+sudo test/integration/m1a/install_lab.sh /tmp/qiao-install-lab
+```
+
+全部实验脚本的回归用 `test/integration/regress.sh <输出目录>`，说明见脚本开头与 [test/README.md](test/README.md)。用完 `sudo make lab-down`。
 
 ## 文档
 

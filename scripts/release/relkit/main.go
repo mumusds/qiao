@@ -286,12 +286,44 @@ func checkBinary(data []byte, o options, cmd string) error {
 			return fmt.Errorf("%s 带有符号表或调试信息 %s（应以 -ldflags \"-s -w\" 构建）", cmd, sec.Name)
 		}
 	}
-	for _, w := range []string{o.version, o.commit[:12]} {
-		if !bytes.Contains(data, []byte(w)) {
-			return fmt.Errorf("%s 里找不到 %q（发行版本与提交须以 -X 写入）", cmd, w)
-		}
+	// 构建信息里本来就有完整的提交号（vcs.revision），打了同名标签时还有主模块的版本号：只查“出现过”等于没查。
+	// -X 写入的是单独的字符串：12 位提交号后面不接完整提交号的其余部分；版本号前面不是构建信息里分隔字段的制表符。
+	short, rest := []byte(o.commit[:12]), []byte(o.commit[12:])
+	if !occurs(data, short, func(i int) bool { return !bytes.HasPrefix(data[i+len(short):], rest) }) {
+		return fmt.Errorf("%s 里找不到单独的 %q（提交须以 -X 写入）", cmd, short)
+	}
+	if !occurs(data, []byte(o.version), func(i int) bool { return i == 0 || data[i-1] != '\t' }) {
+		return fmt.Errorf("%s 里找不到单独的 %q（发行版本须以 -X 写入）", cmd, o.version)
 	}
 	return nil
+}
+
+// occurs 报告 w 在 data 里是否有一处出现满足 ok（参数是出现的位置）。
+func occurs(data, w []byte, ok func(i int) bool) bool {
+	for off := 0; ; {
+		i := bytes.Index(data[off:], w)
+		if i < 0 {
+			return false
+		}
+		if ok(off + i) {
+			return true
+		}
+		off += i + 1
+	}
+}
+
+// upstreamVersion 读提取的上游版本（third_party/nebula/UPSTREAM 的第二列，由 scripts/upstream/extract.sh 写出）：
+// SBOM 与许可证清单里的版本跟着它走，升级上游时不会留下旧版本号。
+func upstreamVersion(repo string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(repo, "third_party", "nebula", "UPSTREAM"))
+	if err != nil {
+		return "", err
+	}
+	f := strings.Fields(string(raw))
+	if len(f) != 4 || f[0] != "github.com/slackhq/nebula" || !strings.HasPrefix(f[1], "v") {
+		return "", fmt.Errorf("third_party/nebula/UPSTREAM 的格式不对：%q", strings.TrimSpace(string(raw)))
+	}
+	return f[1], nil
 }
 
 // upstreamPackages 列出程序按发行构建的平台与设置链接到的提取上游包（写作 nebula/…，排序）。
@@ -417,7 +449,11 @@ func (p *pkg) thirdParty(modcache, goroot string) ([]byte, error) {
 		return nil, err
 	}
 	if p.nebula {
-		if err := section("github.com/slackhq/nebula v1.12.0（裁剪提取，见 third_party/nebula/CHANGES.md）", "MIT",
+		ver, err := upstreamVersion(p.repo)
+		if err != nil {
+			return nil, err
+		}
+		if err := section("github.com/slackhq/nebula "+ver+"（裁剪提取，见 third_party/nebula/CHANGES.md）", "MIT",
 			filepath.Join(p.repo, "third_party", "nebula"), []string{"LICENSE"}); err != nil {
 			return nil, err
 		}
@@ -674,11 +710,15 @@ func (p *pkg) spdx(o options, created time.Time, tgz []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		ver, err := upstreamVersion(o.repo)
+		if err != nil {
+			return nil, err
+		}
 		doc.Packages = append(doc.Packages, spdxPackage{
-			SPDXID: spdxID("Package", "nebula"), Name: "github.com/slackhq/nebula", VersionInfo: "v1.12.0",
+			SPDXID: spdxID("Package", "nebula"), Name: "github.com/slackhq/nebula", VersionInfo: ver,
 			DownloadLocation: "NOASSERTION", LicenseConcluded: "MIT", LicenseDeclared: "MIT", CopyrightText: "NOASSERTION",
 			PrimaryPurpose: "LIBRARY",
-			ExternalRefs:   []spdxExtRef{{"PACKAGE-MANAGER", "purl", "pkg:golang/github.com/slackhq/nebula@v1.12.0"}},
+			ExternalRefs:   []spdxExtRef{{"PACKAGE-MANAGER", "purl", "pkg:golang/github.com/slackhq/nebula@" + ver}},
 			Comment: "按 ADR 0009 裁剪提取在 third_party/nebula（属于本仓库主模块）。补丁、登记的上游回移（ADR 0024）与原子化补丁（ADR 0025）的 SHA-256：" + patches +
 				"。改动清单见 third_party/nebula/CHANGES.md，与上游的关系由 make upstream-check 核对。",
 		})

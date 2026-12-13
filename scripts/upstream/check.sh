@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 N=third_party/nebula
 TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
 scripts/upstream/extract.sh "$TMP/a" >/dev/null
 cp -r "$TMP/a" "$TMP/pristine"
 while read -r f; do unlink "$TMP/a/$f"; done < "$N/DROPPED.txt"
@@ -15,7 +16,7 @@ fi
 echo "ok  third_party/nebula 可由上游 $(cut -d' ' -f2,3 "$N/UPSTREAM") 机械重建"
 
 # 登记的上游回移（patches/backport/*.patch，ADR 0024）：先打到上游原文的副本上，受保护文件再与之比较。
-# 补丁新增的每一行都必须在“来源”行所写上游版本的同名文件里逐字出现，来源模块的摘要也要对得上。
+# 补丁的每一处改动（新增与删除）改完之后的样子都必须在“来源”行所写上游版本的同名文件里连续出现，来源模块的摘要也要对得上。
 UP_MOD="github.com/slackhq/nebula"
 LOCAL_MOD="github.com/mumusds/qiao/third_party/nebula"
 nbp=0
@@ -24,18 +25,50 @@ for bp in "$N"/patches/backport/*.patch; do
   read -r _ mod ver sum < <(grep -m1 '^来源: ' "$bp") || { echo "回移补丁缺少来源行: $bp"; exit 1; }
   [ "$mod" = "$UP_MOD" ] || { echo "回移来源不是上游模块: $bp"; exit 1; }
   [ "$(grep -c '^+++ ' "$bp")" = 1 ] || { echo "一个回移补丁只改一个文件: $bp"; exit 1; }
-  info="$(cd "$(mktemp -d)" && go mod download -json "$mod@$ver")"
+  mkdir -p "$TMP/mod"
+  info="$(cd "$TMP/mod" && go mod download -json "$mod@$ver")"
   got="$(printf '%s\n' "$info" | sed -n 's/.*"Sum": "\(.*\)".*/\1/p')"
   [ "$got" = "$sum" ] || { echo "回移来源摘要不符: $bp（$got）"; exit 1; }
   src="$(printf '%s\n' "$info" | sed -n 's/.*"Dir": "\(.*\)".*/\1/p')"
   for f in $(sed -n 's|^+++ b/||p' "$bp"); do
     sed "s|\"$UP_MOD|\"$LOCAL_MOD|g" "$src/$f" > "$TMP/src.go"
-    while IFS= read -r line; do
-      grep -Fxq -- "$line" "$TMP/src.go" || { echo "回移补丁的新增行不在上游 $ver 的 $f 里: $line"; exit 1; }
-    done < <(sed -n 's/^+\([^+]\)/\1/p; s/^+$//p' "$bp")
+    # 按改动块核对，新增与删除都要有依据：每一处改动（相连的删除行与新增行）连同它前后紧邻的各 1 行上下文，
+    # 改完之后的样子必须在来源版本的同名文件里连续出现。只删不加的改动因此也要求上游在同一位置确实没有那几行；
+    # 纯删除的改动若前后没有非空的上下文行，无从核对，拒绝。（只取 1 行：回移可以只取上游一个函数里的几行，
+    # 更远的上下文在两个版本间本来就可能不同。）
+    awk -v SRC="$TMP/src.go" -v K=1 '
+      function check(   i, j, s, e, n, k, a, b, found, adds, ctx) {
+        i = 1
+        while (i <= nh) {
+          if (ty[i] == " ") { i++; continue }
+          s = i; while (i <= nh && ty[i] != " ") i++; e = i - 1
+          n = 0; adds = 0; ctx = 0
+          a = s; while (a > 1 && s - a < K && ty[a - 1] == " ") a--
+          for (j = a; j < s; j++) { seq[++n] = tx[j]; if (tx[j] ~ /[^ \t]/) ctx++ }
+          for (j = s; j <= e; j++) if (ty[j] == "+") { seq[++n] = tx[j]; adds++ }
+          b = e; while (b < nh && b - e < K && ty[b + 1] == " ") b++
+          for (j = e + 1; j <= b; j++) { seq[++n] = tx[j]; if (tx[j] ~ /[^ \t]/) ctx++ }
+          if (adds == 0 && ctx == 0) { print "纯删除的改动前后没有非空的上下文行，无从核对"; bad = 1; continue }
+          found = 0
+          for (k = 1; k + n - 1 <= ns && !found; k++) {
+            for (j = 1; j <= n && src[k + j - 1] == seq[j]; j++);
+            if (j > n) found = 1
+          }
+          if (!found) { print "这处改动改完之后的片段不在来源版本里（第一行: " seq[1] "）"; bad = 1 }
+          groups++
+        }
+        nh = 0
+      }
+      BEGIN { while ((getline line < SRC) > 0) src[++ns] = line }
+      !started { if ($0 ~ /^\+\+\+ /) started = 1; next }
+      /^@@/ { check(); next }
+      /^\\/ { next }
+      { nh++; ty[nh] = substr($0, 1, 1); tx[nh] = substr($0, 2); if ($0 == "") ty[nh] = " " }
+      END { check(); exit (bad || groups == 0) }
+    ' "$bp" || { echo "回移补丁的改动在上游 $ver 的 $f 里找不到依据: $bp"; exit 1; }
   done
   ( cd "$TMP/pristine" && patch -s -p1 < "$OLDPWD/$bp" ) || { echo "回移补丁打不上: $bp"; exit 1; }
-  echo "ok  回移 $(basename "$bp") 的新增行全部取自上游 $ver"
+  echo "ok  回移 $(basename "$bp") 的每处改动（新增与删除）都与上游 $ver 一致"
   nbp=$((nbp+1))
 done
 

@@ -26,7 +26,9 @@ OUT="${1:?用法: extract.sh <输出目录>}"
 [ -e "$OUT" ] && { echo "输出目录 $OUT 已存在" >&2; exit 1; }
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" GOFLAGS=-mod=mod
 
-INFO="$(cd "$(mktemp -d)" && go mod download -json "$UPSTREAM_MOD@$UPSTREAM_VER")"
+MODTMP="$(mktemp -d)"
+trap 'rm -rf "$MODTMP"' EXIT
+INFO="$(cd "$MODTMP" && go mod download -json "$UPSTREAM_MOD@$UPSTREAM_VER")"
 SRC="$(printf '%s' "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')"
 SUM="$(printf '%s' "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Sum"])')"
 [ "$SUM" = "$UPSTREAM_SUM" ] || { echo "上游模块摘要不符: $SUM" >&2; exit 1; }

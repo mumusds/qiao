@@ -324,7 +324,7 @@ func TestCheckBinary(t *testing.T) {
 	}
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.21\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nvar V, C string\n\nfunc main() { println(V, C) }\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nvar V, C, R string\n\nfunc main() { println(V, C, R) }\n"), 0o644)
 	o := options{version: "v1.0.0-rc.1", commit: "5f3c9a1e7b20" + strings.Repeat("c", 28)}
 	build := func(name, ldflags string) []byte {
 		out := filepath.Join(dir, name)
@@ -349,6 +349,9 @@ func TestCheckBinary(t *testing.T) {
 		"没有去掉符号表": "-buildid= " + x,
 		"版本不对":    "-s -w -buildid= -X main.V=v1.0.0 -X main.C=" + o.commit[:12],
 		"提交不对":    "-s -w -buildid= -X main.V=" + o.version + " -X main.C=bbbbbbbbbbbb",
+		// 构建信息里本来就有的完整提交号与主模块版本号（这里用另一个变量模拟）不算数
+		"只有完整提交号": "-s -w -buildid= -X main.V=" + o.version + " -X main.R=" + o.commit,
+		"只有模块版本号": "-s -w -buildid= -X main.C=" + o.commit[:12] + " -X 'main.R=mod\tx\t" + o.version + "'",
 	} {
 		if checkBinary(build(name, ld), o, "x") == nil {
 			t.Errorf("%s：应拒绝", name)
@@ -356,5 +359,43 @@ func TestCheckBinary(t *testing.T) {
 	}
 	if checkBinary([]byte("not elf"), o, "x") == nil {
 		t.Error("不是 ELF 也通过了")
+	}
+}
+
+// TestUpstreamVersion：SBOM 里上游的版本取自 third_party/nebula/UPSTREAM，不是写死的。
+func TestUpstreamVersion(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "third_party", "nebula")
+	if err := os.MkdirAll(filepath.Join(dir, "patches"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(dir, "UPSTREAM"), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("github.com/slackhq/nebula v9.8.7 0123abcd h1:xyz=\n")
+	if v, err := upstreamVersion(repo); err != nil || v != "v9.8.7" {
+		t.Fatalf("upstreamVersion = %q, %v", v, err)
+	}
+	for _, bad := range []string{"", "github.com/other/mod v1.0.0 c h1:x=\n", "github.com/slackhq/nebula 1.0 c h1:x=\n", "github.com/slackhq/nebula v1.0.0\n"} {
+		write(bad)
+		if _, err := upstreamVersion(repo); err == nil {
+			t.Errorf("%q：应拒绝", bad)
+		}
+	}
+	// 仓库里实际登记的那一行读得出来，并进了 SBOM
+	want, err := upstreamVersion("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &pkg{base: "x", comp: components[1], arch: "amd64", gover: "go1.27.4", nebula: true, repo: "../../..",
+		links: map[string][]dep{}}
+	raw, err := p.spdx(options{version: "v1.0.0", commit: strings.Repeat("a", 40), repo: "../../.."}, time.Unix(0, 0).UTC(), []byte("tgz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"pkg:golang/github.com/slackhq/nebula@`+want+`"`) {
+		t.Errorf("SBOM 里没有上游版本 %s", want)
 	}
 }
