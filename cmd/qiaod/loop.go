@@ -371,22 +371,22 @@ func (d *daemon) recompute(ctx context.Context) {
 		drill = serr == nil
 	}
 	// 撤销名单里的证书挡在握手之外（ID-03、POL-07）。与规则集无关：被撤销的不一定是本机的对端。
-	if rk := strings.Join(d.loaded.RevokedCerts, ","); rk != d.revokedKey || d.revokedErr {
-		err := d.tn.SetRevokedCerts(d.loaded.RevokedCerts)
-		if d.revokedKey, d.revokedErr = rk, err != nil; err != nil {
-			d.log.Warn("把撤销的证书写进握手阻断名单失败，下一轮重试；这些设备已不在对端集合里，业务不放行", "error", err)
-		}
-	}
+	// 规则这一轮也要下发时，名单随规则一次重载（tunnel.Apply）；只有名单变了时单独下发。
+	rk := strings.Join(d.loaded.RevokedCerts, ",")
+	revChanged := rk != d.revokedKey || d.revokedErr
 	if key := kb.String(); key != d.lastKey || d.unfinished != "" || drill {
-		d.tn.SetPeerCerts(certs)
 		serr := error(nil)
 		if drill {
 			// 演练：当作下发失败。先把数据面收到最紧（不放行任何范围），再走与真实失败相同的路径。
-			if serr = d.tn.SetRules(peers, nil, nil); serr == nil {
+			if serr = d.tn.Apply(d.loaded.RevokedCerts, certs, peers, nil, nil); serr == nil {
+				d.revokedKey, d.revokedErr = rk, false
 				serr = errors.New("演练注入的失败（--drill-fail-file）")
 			}
 		} else {
-			serr = d.tn.SetRules(peers, append(append([]tunnel.Rule(nil), rin...), rkin...), append(append([]tunnel.Rule(nil), rout...), rkout...))
+			serr = d.tn.Apply(d.loaded.RevokedCerts, certs, peers, append(append([]tunnel.Rule(nil), rin...), rkin...), append(append([]tunnel.Rule(nil), rout...), rkout...))
+			if serr == nil {
+				d.revokedKey, d.revokedErr = rk, false
+			}
 		}
 		if serr != nil {
 			d.lastKey = "" // 闸门停在新旧交集上；下一轮重试
@@ -401,6 +401,11 @@ func (d *daemon) recompute(ctx context.Context) {
 			d.log.Info("规则已更新", "peers", len(peers), "in", len(in), "out", len(out))
 		}
 		d.lastKey, d.lastSet = key, set
+	} else if revChanged {
+		err := d.tn.SetRevokedCerts(d.loaded.RevokedCerts)
+		if d.revokedKey, d.revokedErr = rk, err != nil; err != nil {
+			d.log.Warn("把撤销的证书写进握手阻断名单失败，下一轮重试；这些设备已不在对端集合里，业务不放行", "error", err)
+		}
 	}
 	if err != nil || halt != "" {
 		return

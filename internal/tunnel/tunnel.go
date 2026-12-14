@@ -220,6 +220,38 @@ func (t *Tunnel) SetRules(peers []netip.Addr, in, out []Rule) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.setRules(peers, in, out)
+}
+
+// Apply 一起换上撤销名单、对端证书与规则（仅端点），上游配置只重载一次：等于依次调用 SetRevokedCerts、
+// SetPeerCerts、SetRules，但握手阻断名单随规则的那一次重载生效，不另外重载（NFR-03）。
+//
+// 顺序与 SetRules 相同：闸门先收到交集（被撤销的对端不在新的许可集里，它的范围此刻就停止交付），再重载。
+// 重载失败时闸门停在交集上并返回错误；撤销名单与对端证书已记在适配层，随下一次成功的重载生效，调用方须重试。
+func (t *Tunnel) Apply(revoked []string, certs map[netip.Addr][]string, peers []netip.Addr, in, out []Rule) error {
+	if t.cfg.Gateway {
+		return errors.New("tunnel: 网关没有放行规则")
+	}
+	m := make(map[netip.Addr][]string, len(certs))
+	for k, v := range certs {
+		m[k] = append([]string(nil), v...)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.revoked = append([]string(nil), revoked...)
+	t.certs.Store(&m)
+	err := t.setRules(peers, in, out)
+	if err != nil {
+		// 新规则没被接受：握手阻断名单不等它，按旧规则先重载一次（闸门已在交集上，不会放宽）。
+		if berr := t.reload(t.base, "更新阻断名单"); berr != nil {
+			t.cfg.Logger.Warn("更新握手阻断名单失败，下次下发规则时重试", "error", berr)
+		}
+	}
+	return err
+}
+
+// setRules 是 SetRules 的主体。须持有 t.mu。
+func (t *Tunnel) setRules(peers []netip.Addr, in, out []Rule) error {
 	self := t.cfg.Self
 	want := &gateState{self: self, peers: map[netip.Addr]struct{}{}, ctl: t.cfg.ControlPort, in: ruleKeys(self, in), out: ruleKeys(self, out)}
 	for _, p := range peers {

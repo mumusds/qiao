@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -740,6 +741,28 @@ func TestSetCertRenewal(t *testing.T) {
 	}
 	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
 		t.Fatal("已撤销的证书握手成功了")
+	}
+	// Apply：名单、对端证书与规则一次下发，效果与分三步相同。先放开，再撤销（规则仍在，挡住它的只有阻断名单）。
+	bRules := []Rule{{Peer: a.ip, Proto: "udp", Port: 5000, Until: far}}
+	if err := b.tun.Apply(nil, map[netip.Addr][]string{a.ip: {newFP}}, []netip.Addr{a.ip}, bRules, bRules); err != nil {
+		t.Fatal(err)
+	}
+	ping("applied")
+	if err := b.tun.Apply([]string{newFP}, map[netip.Addr][]string{}, []netip.Addr{a.ip}, bRules, bRules); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.tun.base.blocklist; !slices.Contains(got, newFP) { // 名单里还有前面记下的那张“不是登记的”旧证书
+		t.Fatalf("Apply 之后上游配置里的阻断名单是 %v", got)
+	}
+	b.tun.ctrl.CloseTunnel(a.ip, false)
+	for i := 0; i < 10; i++ {
+		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "revoked2")
+		if recv(b.pipe, 200*time.Millisecond) == "revoked2" {
+			t.Fatal("Apply 下发撤销名单后，已撤销的证书仍送达了流量")
+		}
+	}
+	if b.tun.ctrl.GetHostInfoByVpnAddr(a.ip, false) != nil {
+		t.Fatal("Apply 下发撤销名单后，已撤销的证书握手成功了")
 	}
 }
 
