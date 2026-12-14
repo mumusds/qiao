@@ -1,0 +1,2 @@
+✓ dev-e9d3566b3ce2b1ca32fc8639  node-c：换上新名称
+→ 用 qiao-gateway checkpoint-check 对照最新的独立检查点。

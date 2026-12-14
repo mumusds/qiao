@@ -1,0 +1,500 @@
+[
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "X25519",
+     "secp256r1",
+     "X448",
+     "secp521r1",
+     "secp384r1",
+     "ffdhe2048",
+     "ffdhe3072",
+     "ffdhe4096",
+     "ffdhe6144",
+     "ffdhe8192"
+    ],
+    "key_shares": [
+     "X25519"
+    ],
+    "offered_versions": [
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519",
+  "offered_groups": [
+   "X25519",
+   "secp256r1",
+   "X448",
+   "secp521r1",
+   "secp384r1",
+   "ffdhe2048",
+   "ffdhe3072",
+   "ffdhe4096",
+   "ffdhe6144",
+   "ffdhe8192"
+  ],
+  "key_shares": [
+   "X25519"
+  ],
+  "client": "192.0.2.2:56800",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "X448",
+     "secp384r1",
+     "secp521r1",
+     "ffdhe2048",
+     "ffdhe3072"
+    ],
+    "key_shares": [
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "X448",
+   "secp384r1",
+   "secp521r1",
+   "ffdhe2048",
+   "ffdhe3072"
+  ],
+  "key_shares": [
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56810",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0x9a9a",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0x9a9a",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0x2a2a",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0x9a9a",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0x9a9a",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56822",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0xeaea",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0xeaea",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0xbaba",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0xeaea",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0xeaea",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56826",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0xeaea",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0xeaea",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0xeaea",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0xeaea",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0xeaea",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56830",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0x7a7a",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0x7a7a",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0x6a6a",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0x7a7a",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0x7a7a",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56844",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0x5a5a",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0x5a5a",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0x4a4a",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0x5a5a",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0x5a5a",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56850",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0x5a5a",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0x5a5a",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0xbaba",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0x5a5a",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0x5a5a",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56852",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0x5a5a",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0x5a5a",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0xfafa",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0x5a5a",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0x5a5a",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56856",
+  "server": "192.0.2.1:9443"
+ },
+ {
+  "proto": "tls",
+  "hellos": [
+   {
+    "offered_groups": [
+     "0x9a9a",
+     "X25519MLKEM768",
+     "X25519",
+     "secp256r1",
+     "secp384r1"
+    ],
+    "key_shares": [
+     "0x9a9a",
+     "X25519MLKEM768",
+     "X25519"
+    ],
+    "offered_versions": [
+     "0x7a7a",
+     "TLS 1.3",
+     "TLS 1.2"
+    ],
+    "side": "client"
+   },
+   {
+    "hello_retry_request": false,
+    "suite": "TLS_AES_128_GCM_SHA256",
+    "version": "TLS 1.3",
+    "selected_group": "X25519MLKEM768",
+    "side": "server"
+   }
+  ],
+  "version": "TLS 1.3",
+  "suite": "TLS_AES_128_GCM_SHA256",
+  "group": "X25519MLKEM768",
+  "offered_groups": [
+   "0x9a9a",
+   "X25519MLKEM768",
+   "X25519",
+   "secp256r1",
+   "secp384r1"
+  ],
+  "key_shares": [
+   "0x9a9a",
+   "X25519MLKEM768",
+   "X25519"
+  ],
+  "client": "192.0.2.2:56864",
+  "server": "192.0.2.1:9443"
+ }
+]
