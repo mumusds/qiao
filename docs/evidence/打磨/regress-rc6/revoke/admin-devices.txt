@@ -1,0 +1,3 @@
+dev-8782845b1b9a694345659ce5	10.77.0.2	active	node-a	SHA256:f018-0302-109f-1045-e64d-1a32-4a39-a592-d703-d7f3-7e72-d171-446a-ab83-d9ed-bed2	2027-01-13 17:14
+dev-e21ba12b6d8889ffacd47013	10.77.0.3	active	node-b	SHA256:c176-de2a-dde2-2aa5-ef9a-bdcd-d62a-4e99-dced-5e00-492f-f9b7-a045-bd63-f9c4-5d1d	2027-01-13 17:14
+dev-a2dcaf2ea5cf798bd73cc1cc	10.77.0.4	revoked	node-c	SHA256:b237-2ded-a097-2edc-6ef9-9236-fcfd-f4ab-e96a-d26f-879b-6547-d615-f94b-f148-96a5	2027-01-13 17:14

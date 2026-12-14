@@ -195,7 +195,7 @@ netns 实验网全量回归（`test/integration/regress.sh`，当前源码编译
 
 `QIAO_DIST=<候选包>/dist QIAO_RELEASE_FP=<指纹> test/integration/regress.sh docs/evidence/打磨/regress-rc5`，2026-12-14T05:16:40Z 至 06:58:25Z，一遍跑完，没有重跑。
 
-**结果：规模实验之外的 31 个脚本全部通过**（[regress-rc5/regress.tsv](regress-rc5/regress.tsv)）。
+**结果：规模实验之外的 32 个脚本全部通过**（[regress-rc5/regress.tsv](regress-rc5/regress.tsv)）。
 
 - 运行记录 `20261214-netns-01`：由 `scripts/release/records.sh` 生成，在 `docs/evidence/<用例>/20261214-netns-01/record.md`。T15 的那份等规模实验结束后生成。其余 36 份：34 份“通过（模拟环境）”，2 份“证据不足”（T07 时钟回退归真机、X05 全网策略视图待负责人认定），与 rc.4 相同。
 - 在线撤销传播（propagate，100 个样本）：从发出撤销命令算 P95 1149 毫秒，从命令返回算 P95 463 毫秒。rc.4 两遍是 799、838 毫秒；这一遍慢一些，仍在 NFR-03 的 5 秒以内。原因见下面“撤销传播变慢的原因”。
@@ -238,7 +238,7 @@ P95 降了约两成，P50 的差别在波动之内。全程 P95 改动前 1084�
 
 - 已运行（netns，源码编译 01a61e2 / c7301f1，两者产品代码相同）：下发规则路径上的 7 个脚本 grants、revoke、renew、rotate、business、interrupt（含演练注入的下发失败）、adversary 全部通过。输出在容器的临时目录，没有入库；其余 24 个脚本没有在这项改动之后重跑。
 
-**这项改动在候选包 rc.5 之后，rc.5 不含它。** 发行前须再出候选包并重跑全量回归与 24 小时。
+**这项改动在候选包 rc.5 之后，rc.5 不含它。** 候选包 rc.6 含它，全量回归与 24 小时见第 7 节。
 
 ### 24 小时持续运行（scale，`FLOW_MIN=1440`）
 
@@ -248,6 +248,54 @@ P95 降了约两成，P50 的差别在波动之内。全程 P95 改动前 1084�
 - 第二次：12:51（UTC）重新开始，空闲测量 40 分钟后业务段跑到第 60 分钟（TCP、UDP 无断开、无序号错）；14:41（UTC）主动停掉——上面那项改动动了产品代码，rc.5 不再是最终代码，而验证改动要用的 propagate 与它共用网关和签名器。
 
 两次都不作结论，残留输出没有入库。T15、NFR-05 在 rc.5 及之后的代码上是“未执行”，rc.4 的 24 小时结果不能算在它们上面。60 分钟的通配、具名两遍规模实验这一轮没有跑。
+
+### 尚待内网真机验证
+
+与第 3 节相同：全部真机项未执行。
+
+## 7. 候选包 rc.6 与全量回归（netns，2026-12-14）
+
+rc.5 之后产品代码只有一项改动：阻断名单与规则合成一次重载（提交 01a61e2，见第 6 节）。rc.6 含这项改动。做法同第 6 节。全部是开发容器里的实验网结果，没有真机结果。
+
+### 候选包
+
+出包前 `make all`（lint、单元测试、构建）与 `make upstream-check` 通过。`test/integration/lib/candidate.sh <目录> v1.0.0-rc.6`：从干净克隆构建，用实验生成的发布根签名。
+
+| | |
+|---|---|
+| 版本 | v1.0.0-rc.6 |
+| 提交 | b0cffece5c90d0210bf953dce9e369b54c0ecfea |
+| release.json SHA-256 | 1e5be969458bb2ca0d64dd48281c7b842d3c44aebe894424a2f3f300880424c6 |
+| 发布根指纹（实验生成，不是负责人的发布根） | SHA256:bc8e929d424bfc9a554aa43c5045f8a5ca147fb95f599c351f25e4931836d81d |
+
+候选包与发布根私钥在容器的临时目录里，没有入库，会话结束后不保留。提交 b0cffec 之后的提交只动了证据与文档。
+
+### 发版前静态检查（已运行）
+
+| 检查 | 结果 | 输出 |
+|---|---|---|
+| staticcheck | 121 行，全部在 `third_party/nebula`；其余 0。与 rc.5 相同（只差行号） | [static/staticcheck-rc6.txt](static/staticcheck-rc6.txt) |
+| govulncheck（Go 1.27.5） | 没有发现漏洞 | [static/govulncheck-rc6.txt](static/govulncheck-rc6.txt) |
+| ruff（`F,E9,B,PLE,PLW,S`） | 13 条，与 rc.5 相同；托盘产品代码 0 | [static/ruff-rc6.txt](static/ruff-rc6.txt) |
+
+### 全量回归（已运行，netns）
+
+`QIAO_DIST=<候选包>/dist QIAO_RELEASE_FP=<指纹> test/integration/regress.sh docs/evidence/打磨/regress-rc6`，2026-12-14T16:51:46Z 至 18:33:23Z，一遍跑完，没有重跑。
+
+**结果：规模实验之外的 32 个脚本全部通过**（[regress-rc6/regress.tsv](regress-rc6/regress.tsv)）。
+
+- 运行记录 `20261214-netns-02`：由 `scripts/release/records.sh` 生成，在 `docs/evidence/<用例>/20261214-netns-02/record.md`。T15 的那份等 24 小时运行结束后生成。其余 36 份：34 份“通过（模拟环境）”，2 份“证据不足”（T07、X05），与 rc.5 相同。
+- 在线撤销传播（propagate，100 个样本）：从发出撤销命令算 P50 651、P95 785 毫秒；从命令返回算 P95 346 毫秒；网关收下到观察端执行 P50 82、P95 131 毫秒。rc.5 同一脚本是 P95 1149 毫秒，rc.4 两遍是 799、838 毫秒。只有一遍，机器快慢逐次不同（见第 6 节），不据此说 rc.6 比 rc.4 快。
+- 网站截图 64 张没有入库，路径、字节数、SHA-256 在 [regress-rc6/未入库文件.txt](regress-rc6/未入库文件.txt)；托盘截图入库。
+- 入库前查过：证据里没有私钥、解锁秘密、发布根秘密、邮件验证码（`smtp_lab` 里的 `00000000` 是脚本自带的测试样例）。
+
+### 24 小时持续运行（scale，`FLOW_MIN=1440`）
+
+**进行中，尚无结论。** 2026-12-14T18:33:43Z 在候选包 rc.6 上开始，输出追加到同一个回归目录。跑完之前 T15、NFR-05 在 rc.6 上是“未执行”；如果开发容器中途被回收，这一次同样不作结论。
+
+### 没有运行
+
+`make release` / `make rebuild-check`（正式构建与签名归负责人）、60 分钟的通配与具名两遍规模实验、合成重载改动之后的 `make race` 与 `make tray-gui-test`。
 
 ### 尚待内网真机验证
 

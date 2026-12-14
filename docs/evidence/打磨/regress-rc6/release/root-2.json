@@ -1,0 +1,27 @@
+{
+  "type": "qiao-release-root",
+  "version": 2,
+  "expires": "2029-12-13T18:22:11Z",
+  "keys": [
+    {
+      "id": "SHA256:4MRZdlgyeVzOxQngYVMcRRfhtcDql/txOPbkA+LBG4c",
+      "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOSXSRvImraiOj1ozbtcfQ7Dk6fklHVpFhC1+30QB9yt"
+    },
+    {
+      "id": "SHA256:G72sRqRMsDa2F30u9sNCYUf9an6TVUmI+puFlHSsK20",
+      "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDK6NkEr7W/4i6WPeVmIwrHdVKERGx/MEkLi/16iIM6h"
+    }
+  ],
+  "root": {
+    "keys": [
+      "SHA256:4MRZdlgyeVzOxQngYVMcRRfhtcDql/txOPbkA+LBG4c"
+    ],
+    "threshold": 1
+  },
+  "release": {
+    "keys": [
+      "SHA256:G72sRqRMsDa2F30u9sNCYUf9an6TVUmI+puFlHSsK20"
+    ],
+    "threshold": 1
+  }
+}

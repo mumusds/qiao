@@ -1,0 +1,28 @@
+time=2026-12-14T17:52:40.059Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=100 tunnel_buffer=4194304
+time=2026-12-14T17:52:41.246Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=8 tunnel_buffer=4194304
+time=2026-12-14T17:53:11.247Z level=WARN msg=中继限速：丢弃超出每节点上限的中继流量 ip=10.77.0.2 packets=230
+time=2026-12-14T17:53:31.247Z level=WARN msg=中继限速：丢弃超出每节点上限的中继流量 ip=10.77.0.3 packets=1011
+time=2026-12-14T17:54:18.336Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:19.195Z level=ERROR msg=保存状态失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:19.213Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:19.362Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:19.873Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:19.906Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:20.622Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:21.248Z level=ERROR msg=网关存储故障：库写不进，设备取不到新的状态证明；腾出空间或修复磁盘后自动恢复 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:21.443Z level=ERROR msg=保存状态失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:21.585Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:22.468Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:22.648Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:22.653Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:22.778Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:23.580Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:23.694Z level=ERROR msg=保存状态失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:24.634Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:25.376Z level=ERROR msg=状态提示失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:54:25.519Z level=ERROR msg=同步失败 error="存储故障：database or disk is full (13)"
+time=2026-12-14T17:55:26.250Z level=INFO msg=网关存储已恢复
+time=2026-12-14T17:57:56.922Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=8 tunnel_buffer=4194304
+time=2026-12-14T17:58:14.135Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=8 tunnel_buffer=4194304
+time=2026-12-14T18:00:48.959Z level=INFO msg=网关隧道已启动 listen=192.0.2.1:4242 relay=true relay_rate_mbit=100 tunnel_buffer=4194304
+time=2026-12-14T18:00:58.960Z level=WARN msg=中继限速：丢弃超出每节点上限的中继流量 ip=10.77.0.2 packets=689

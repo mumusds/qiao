@@ -1,0 +1,20 @@
+time=2026-12-14T16:52:11.152Z level=INFO msg="Firewall rule added" firewallRule="map[caName: caSha: cidr: direction:outgoing endPort:0 groups:[] host:any localCidr: proto:0 startPort:0]"
+time=2026-12-14T16:52:11.152Z level=INFO msg="Firewall rule added" firewallRule="map[caName: caSha: cidr: direction:incoming endPort:0 groups:[] host:any localCidr: proto:0 startPort:0]"
+time=2026-12-14T16:52:11.152Z level=INFO msg="Firewall started" firewallHashes=SHA:498215dec4e5687a2353f51c10838c113bd1af35ef72b8e8c9f536986ada5417,FNV:2782948616
+time=2026-12-14T16:52:11.153Z level=INFO msg="TUN offload status" tso=false uso=false
+time=2026-12-14T16:52:11.153Z level=INFO msg=listening addr=0.0.0.0:4242
+time=2026-12-14T16:52:11.153Z level=INFO msg="Main HostMap created" preferredRanges=[]
+time=2026-12-14T16:52:11.153Z level=INFO msg="punchy disabled"
+time=2026-12-14T16:52:11.153Z level=INFO msg="Loaded send_recv_error config" sendRecvError=always
+time=2026-12-14T16:52:11.153Z level=INFO msg="Loaded accept_recv_error config" acceptRecvError=always
+time=2026-12-14T16:52:11.153Z level=INFO msg="Nebula interface is active" interface=qm0ag networks=[10.77.0.1/24] build=qiao-trimmed udpAddr=0.0.0.0:4242 boringcrypto=false fips140Version=latest fips140Enabled=false fips140Enforced=false
+time=2026-12-14T16:52:11.153Z level=WARN msg="Failed to disable link local address generation" error="address family not supported by protocol"
+time=2026-12-14T16:52:11.155Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.10] from=192.0.2.10:4242 certName=a certVersion=2 fingerprint=97dd9e6c7a47933dadbbd982f89342eb341feb2aea9403cc069962a2a5f6f7ea issuer=a4656bde3f3b8ef7bee6ee38cf8b28715ae685202ff84c00861b1c6b9ca3d4ec initiatorIndex=3655325096 responderIndex=1657358466 handshake="map[stage:2 style:ix_psk0]"
+time=2026-12-14T16:52:11.155Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.10] handshake="map[stage:2 style:ix_psk0]" cached=false initiatorIndex=3655325096 responderIndex=1657358466 certName=a certVersion=2 fingerprint=97dd9e6c7a47933dadbbd982f89342eb341feb2aea9403cc069962a2a5f6f7ea issuer=a4656bde3f3b8ef7bee6ee38cf8b28715ae685202ff84c00861b1c6b9ca3d4ec from=192.0.2.10:4242
+time=2026-12-14T16:52:11.156Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.20] from=192.0.2.20:4242 certName=b certVersion=2 fingerprint=32ab7bfc75aa4863f489b2bc6fb0756930e847e084aa25658d2e34399c697ffb issuer=a4656bde3f3b8ef7bee6ee38cf8b28715ae685202ff84c00861b1c6b9ca3d4ec initiatorIndex=1758668516 responderIndex=1131515921 handshake="map[stage:2 style:ix_psk0]"
+time=2026-12-14T16:52:11.157Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.20] handshake="map[stage:2 style:ix_psk0]" cached=false initiatorIndex=1758668516 responderIndex=1131515921 certName=b certVersion=2 fingerprint=32ab7bfc75aa4863f489b2bc6fb0756930e847e084aa25658d2e34399c697ffb issuer=a4656bde3f3b8ef7bee6ee38cf8b28715ae685202ff84c00861b1c6b9ca3d4ec from=192.0.2.20:4242
+time=2026-12-14T16:52:15.183Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.10 relayTo=10.77.0.20 initiatorRelayIndex=38246295 vpnAddrs=[10.77.0.10]
+time=2026-12-14T16:52:15.183Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.10 relayTo=10.77.0.20 initiatorRelayIndex=2557807778 responderRelayIndex=0 vpnAddr=10.77.0.20
+time=2026-12-14T16:52:15.183Z level=INFO msg=handleCreateRelayResponse relayFrom=10.77.0.10 relayTo=10.77.0.20 initiatorRelayIndex=2557807778 responderRelayIndex=3775850493 vpnAddrs=[10.77.0.20]
+time=2026-12-14T16:52:15.183Z level=INFO msg="send CreateRelayResponse" relayFrom=10.77.0.10 relayTo=10.77.0.20 initiatorRelayIndex=38246295 responderRelayIndex=3578560734 vpnAddrs=[10.77.0.10]
+time=2026-12-14T16:52:22.464Z level=INFO msg="Caught signal, shutting down" signal=terminated

@@ -1,0 +1,5 @@
+阶段：已注册待激活
+名称：node-c
+组网地址：10.77.0.4
+设备编号：dev-a2dcaf2ea5cf798bd73cc1cc
+本机指纹：SHA256:b237-2ded-a097-2edc-6ef9-9236-fcfd-f4ab-e96a-d26f-879b-6547-d615-f94b-f148-96a5

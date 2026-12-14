@@ -1,0 +1,8 @@
+/login 200 requests=2 foreign=0 scripts=0
+/overview 200 requests=2 foreign=0 scripts=0
+/devices 200 requests=2 foreign=0 scripts=0
+/policy 200 requests=2 foreign=0 scripts=0
+/audit 200 requests=2 foreign=0 scripts=0
+/accounts 200 requests=2 foreign=0 scripts=0
+/account 200 requests=2 foreign=0 scripts=0
+/maintenance 200 requests=2 foreign=0 scripts=0
