@@ -55,8 +55,10 @@ prop_cleanup() {
   for n in "${OBS[@]}" "${VIC[@]}"; do ip netns del "qiao-$n" 2>/dev/null || true; ip link del "qlab-$n" 2>/dev/null || true; done
 }
 trap 'exec 2>>"$W/cleanup.err"; lab_cleanup; prop_cleanup' EXIT   # 收尾杀进程时 shell 的“Killed”提示不进输出
+# applied 版本：已签名确认“这一版”生效的台数与总台数。带签名器时网关按最新一组签名对象里的策略算“已发布”，
+# 新版签出来之前旧版仍算已发布、各台对旧版的确认都在，所以必须指定版本，否则会把旧版的确认当成新版的。
 applied() { in_ns "$G" "$BIN/qiao-gateway" policy-status --dir "$W/g" --json 2>/dev/null | python3 -c 'import json,sys
-r=json.load(sys.stdin); print(sum(x["state"]=="applied" for x in r), len(r))' 2>/dev/null || echo "0 0"; }
+r=json.load(sys.stdin); print(sum(x["state"]=="applied" and str(x["published"])==sys.argv[1] for x in r), len(r))' "${1:-}" 2>/dev/null || echo "0 0"; }
 ALL=$(( PROP_O + PROP_V ))
 
 say "== 0 搭建：网关、签名器、$PROP_O 台观察端、$PROP_V 台被撤销端；中央策略 $(( PROP_O * PROP_V )) 条"
@@ -70,9 +72,10 @@ for n in "${OBS[@]}" "${VIC[@]}"; do start_qiaod "$n"; done
 start_signer
 { echo '{"rules":['; first=1; for v in "${VIC[@]}"; do for o in "${OBS[@]}"; do [ $first = 1 ] || echo ','; first=0
     printf '{"src":"%s","dst":"%s","proto":"tcp","port":9000}' "${DEV[$v]}" "${DEV[$o]}"; done; done; echo ']}'; } >"$W/policy.json"
-t0=$(ms); publish "$W/policy.json"
-for _ in $(seq 120); do set -- $(applied); [ "$1" = "$ALL" ] && break; sleep 1; done
-set -- $(applied)
+t0=$(ms); PV="$("${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$W/policy.json" | tee -a "$LOG" | sed -n 's/^策略第 \([0-9]*\) 版已签署.*/\1/p')"
+[ -n "$PV" ] || bad "发布策略没有返回版本号"
+for _ in $(seq 120); do set -- $(applied "$PV"); [ "$1" = "$ALL" ] && break; sleep 1; done
+set -- $(applied "$PV")
 [ "$1" = "$ALL" ] && ok "中央策略发布后 $(( $(ms) - t0 ))ms 全部 $ALL 台签名确认已生效" || bad "策略生效：$1/$2"
 
 say "== 1 授权与心跳流"

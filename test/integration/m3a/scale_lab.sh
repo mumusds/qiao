@@ -89,8 +89,10 @@ print(f"答复 {len(ok)}/{len(rows)}；控制面在线 {on}；证明序号 {seqs
 PY
 }
 guard_drops() { local s=0 n v; for n in "${NODES[@]}"; do v="$(in_ns "${NSOF[$n]}" nft list table inet qiao_guard 2>/dev/null | grep -o 'packets [0-9]*' | awk '{s+=$2} END {print s+0}')"; s=$((s + ${v:-0})); done; echo "$s"; }
+# applied 版本：已签名确认“这一版”生效的台数与总台数。带签名器时网关按最新一组签名对象里的策略算“已发布”，
+# 新版签出来之前旧版仍算已发布、各台对旧版的确认都在，所以必须指定版本，否则会把旧版的确认当成新版的。
 applied() { in_ns "$G" "$BIN/qiao-gateway" policy-status --dir "$W/g" --json 2>/dev/null | python3 -c 'import json,sys
-r=json.load(sys.stdin); print(sum(x["state"]=="applied" for x in r), len(r))' 2>/dev/null || echo "0 0"; }
+r=json.load(sys.stdin); print(sum(x["state"]=="applied" and str(x["published"])==sys.argv[1] for x in r), len(r))' "${1:-}" 2>/dev/null || echo "0 0"; }
 mesh_sum() { python3 - "$W/mesh" "$@" <<'PY'
 import glob, json, sys
 d = [json.load(open(f)) for f in sorted(glob.glob(sys.argv[1] + "/*.json"))]
@@ -131,9 +133,10 @@ else { echo '{"rules":['; first=1; for n in "${NODES[@]}"; do m="$(nxt "$n")"
     for pp in "tcp 9000" "udp 9001"; do set -- $pp; [ $first = 1 ] || echo ','; first=0
       printf '{"src":"%s","dst":"%s","proto":"%s","port":%s}' "${DEV[$n]}" "${DEV[$m]}" "$1" "$2"; done; done; echo ']}'; } >"$W/policy.json"
 fi
-t0=$(ms); publish "$W/policy.json"
-for _ in $(seq 120); do set -- $(applied); [ "$1" = "$SCALE_N" ] && break; sleep 1; done
-set -- $(applied)
+t0=$(ms); PV="$("${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$W/policy.json" | tee -a "$LOG" | sed -n 's/^策略第 \([0-9]*\) 版已签署.*/\1/p')"
+[ -n "$PV" ] || bad "发布策略没有返回版本号"
+for _ in $(seq 120); do set -- $(applied "$PV"); [ "$1" = "$SCALE_N" ] && break; sleep 1; done
+set -- $(applied "$PV")
 [ "$1" = "$SCALE_N" ] && ok "中央策略 $(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["rules"]))' "$W/policy.json") 条：发布后 $(( $(ms) - t0 ))ms 全部 $SCALE_N 台签名确认已生效（policy-status）" || bad "策略生效：$1/$2"
 survey setup | sed 's/^/  记录  /' | tee -a "$LOG"
 note "安装体积（候选包解开后）：$(if [ -n "${QIAO_DIST:-}" ]; then for c in qiao-gateway qiao-client qiao-admin; do printf '%s %s MiB；' "$c" "$(du -sm "$W/pkgroot/opt/qiao/$c" | cut -f1)"; done; else echo 未用候选包; fi)"
@@ -191,7 +194,7 @@ restart_cp() {
   m0="$(mesh_sum json)"
   stop_gw; sleep 30; t0=$(ms); start_gw; pids_write
   stop_signer; start_signer; pids_write
-  for _ in $(seq 120); do set -- $(applied); [ "$1" = "$SCALE_N" ] && break; sleep 1; done
+  for _ in $(seq 120); do set -- $(applied "$PV"); [ "$1" = "$SCALE_N" ] && break; sleep 1; done
   for _ in $(seq 60); do up="$(survey restart | grep -o '控制面在线 [0-9]*' | awk '{print $2}')"; [ "$up" = "$SCALE_N" ] && break; sleep 2; done
   m1="$(mesh_sum json)"
   [ "$up" = "$SCALE_N" ] && ok "网关起来后 $(( $(ms) - t0 ))ms 内 $SCALE_N 台都重新同步（控制面在线），签名器重启后全部签名确认已生效" || bad "网关重启后控制面在线 $up/$SCALE_N"
