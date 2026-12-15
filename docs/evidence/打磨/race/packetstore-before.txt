@@ -1,0 +1,37 @@
+==================
+WARNING: DATA RACE
+Read at 0x00c00013c180 by goroutine 11:
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoPacketStoreLenConcurrentCache.func4()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/qiao_packetstore_test.go:52 +0xe9
+
+Previous write at 0x00c00013c180 by goroutine 10:
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeHostInfo).cachePacket()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/handshake_manager.go:101 +0x25b
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoPacketStoreLenConcurrentCache.func3.1()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/qiao_packetstore_test.go:45 +0xd1
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeManager).StartHandshake()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/handshake_manager.go:443 +0xd9
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoPacketStoreLenConcurrentCache.func3()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/qiao_packetstore_test.go:41 +0x19d
+
+Goroutine 11 (running) created at:
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoPacketStoreLenConcurrentCache()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/qiao_packetstore_test.go:49 +0x1072
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2260 +0x38
+
+Goroutine 10 (running) created at:
+  github.com/mumusds/qiao/third_party/nebula.TestQiaoPacketStoreLenConcurrentCache()
+      /tmp/claude-0/s/400298912720/scratchpad/wtlock/third_party/nebula/qiao_packetstore_test.go:38 +0xf64
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2260 +0x38
+==================
+--- FAIL: TestQiaoPacketStoreLenConcurrentCache (0.00s)
+    testing.go:1867: race detected during execution of test
+FAIL
+FAIL	github.com/mumusds/qiao/third_party/nebula	0.054s
+FAIL

@@ -370,11 +370,17 @@ rc.5 之后产品代码只有一项改动：阻断名单与规则合成一次重
 
 `tray-gui-test` 用默认的 `TRAY_PY=/usr/bin/python3` 在这个容器里起不来：容器里它指向 3.13，而 GTK 绑定是给 3.12 装的。这是容器的环境问题，Makefile 没有改。
 
-### 交给负责人：上游握手代码里一处偶发的数据竞争
+### 上游握手代码里一处偶发的数据竞争（已按负责人决定打补丁）
 
 `go test -race ./...`（比 `make race` 多带了 `third_party`）跑出过一次，之后 `internal/tunnel` 整包连跑 30 次没有再现。报告在 [race/upstream-handshake-packetstore.txt](race/upstream-handshake-packetstore.txt)。
 
 - 位置：`third_party/nebula/handshake_manager.go`。`cachePacket`（第 101 行，持握手管理器的锁）往 `hh.packetStore` 追加；`continueHandshake`（第 1069 行）为日志读 `len(hh.packetStore)`，两处不在同一把锁下。
 - 读到的只用于一条日志里的计数，看不出会影响握手结果或密钥；但这是我读代码的判断，没有另外验证。
-- 这个文件受保护（握手），按规则我没有改。处理办法与 ADR 0024、0025 的先例相同：等上游修了回移，或登记一个只改锁的补丁，由你决定。
-- 同一遍里 `third_party/nebula/udp` 的 `TestStdConnIPv4Only`、`TestWriteBatchNoAllocs` 失败；它们是上游自带测试，不在 `make race` 的范围里，我没有查原因（`TestWriteBatchNoAllocs` 是分配次数断言，竞争检测下本来就不成立的可能性大，未核实）。
+- 更正上一条：读代码后确认，竞争只在记日志的这一处读；同一函数里 `Complete` 之后发送缓存包的读不在竞争里。
+- **负责人 2026-12-15 决定登记一个只改锁的补丁，已做**（[ADR 0029](../../adr/0029-受保护文件里的加锁读本地补丁.md)）：
+  - `handshake_manager.go` 里这一处读换成 `hm.qiaoPacketStoreLen(hh)`；辅助函数在非受保护的 `qiao_packetstore.go`，持握手管理器的读锁。加锁顺序与同一函数开头已有的一处相同。
+  - 补丁登记在 `third_party/nebula/patches/lock/`，`make upstream-check` 按白名单机械核对（多改一处会被拒，试过）。
+  - 回归测试 `TestQiaoPacketStoreLenConcurrentCache`：不加锁读时竞争检测报错（[race/packetstore-before.txt](race/packetstore-before.txt)），改后 3 次 0 处（[race/packetstore-after.txt](race/packetstore-after.txt)）。
+  - 上游主线已把这段握手代码改写、日志不再带这个字段，没有能单独回移的几行，所以不是回移。
+  - **这项补丁在候选包 rc.7 之后，rc.7 不含它。**
+- 同一遍里 `third_party/nebula/udp` 的 `TestStdConnIPv4Only`、`TestWriteBatchNoAllocs` 失败。它们是上游自带测试，不在 `make race` 的范围里。后来跑 `make upstream-test` 看了原因：两个都要开 IPv6 套接字，这个开发容器没有 IPv6（“address family not supported by protocol”），是环境问题；`make upstream-test` 在这个容器里因此不通过，其余上游测试通过。

@@ -212,6 +212,15 @@ diff -ruN a/handshake_manager.go b/handshake_manager.go
  	"github.com/mumusds/qiao/third_party/nebula/cert"
  	"github.com/mumusds/qiao/third_party/nebula/handshake"
  	"github.com/mumusds/qiao/third_party/nebula/header"
+@@ -1066,7 +1066,7 @@
+ 		"responderIndex", result.RemoteIndex,
+ 		"handshake", m{"stage": uint64(machine.MessageIndex()), "style": header.SubTypeName(header.Handshake, machine.Subtype())},
+ 		"durationNs", duration,
+-		"sentCachedPackets", len(hh.packetStore),
++		"sentCachedPackets", hm.qiaoPacketStoreLen(hh),
+ 	)
+ 
+ 	hostinfo.vpnAddrs = vpnAddrs
 diff -ruN a/handshake_manager_test.go b/handshake_manager_test.go
 --- a/handshake_manager_test.go
 +++ b/handshake_manager_test.go

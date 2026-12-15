@@ -73,7 +73,7 @@ for bp in "$N"/patches/backport/*.patch; do
 done
 
 # 受保护文件：握手、密钥派生、反重放、数据帧与会话、证书、中继帧。
-# 除登记的上游回移与原子化补丁外，允许的唯一差异是指标库的导入路径那一行。
+# 除登记的上游回移、原子化补丁与加锁读补丁外，允许的唯一差异是指标库的导入路径那一行。
 PROTECTED=(handshake noiseutil header cert
   bits.go connection_state.go inside.go inside_generic.go outside.go handshake_manager.go
   relay_manager.go nebula.pb.go notboring.go)
@@ -115,6 +115,42 @@ for ap in "$N"/patches/atomic/*.patch; do
   echo "ok  原子化 $(basename "$ap") 只把 f.$field. 换成 f.$field.Load().（$f）"
   na=$((na+1))
 done
+# 登记的加锁读补丁（patches/lock/*.patch，ADR 0029）：只把一处不加锁的读换成持锁读的辅助函数。
+# 逐份核对：头部“加锁读: 原式 => 新式”在白名单里；只改一个受保护文件；删除行与新增行逐一配对，
+# 新增行恰好是删除行把原式换成新式，此外没有任何差别。辅助函数在非受保护的 qiao_*.go 里。
+LOCK_READS=('len(hh.packetStore) => hm.qiaoPacketStoreLen(hh)')
+nl=0
+for lp in "$N"/patches/lock/*.patch; do
+  [ -e "$lp" ] || continue
+  pair="$(sed -n '1s/^加锁读: //p' "$lp")"
+  [ -n "$pair" ] || { echo "加锁读补丁第一行须是“加锁读: 原式 => 新式”: $lp"; exit 1; }
+  ok=0; for x in "${LOCK_READS[@]}"; do [ "$x" = "$pair" ] && ok=1; done
+  [ "$ok" = 1 ] || { echo "加锁读补丁的替换不在白名单里: $lp（$pair）"; exit 1; }
+  [ "$(grep -c '^+++ ' "$lp")" = 1 ] || { echo "一个加锁读补丁只改一个文件: $lp"; exit 1; }
+  f="$(sed -n 's|^+++ b/||p' "$lp")"
+  ok=0; for p in "${PROTECTED[@]}"; do case "$f" in "$p"|"$p"/*) ok=1;; esac; done
+  [ "$ok" = 1 ] || { echo "加锁读补丁只用于受保护文件: $lp（$f）"; exit 1; }
+  awk -v FROM="${pair%% => *}" -v TO="${pair##* => }" '
+    function swap(s,   out, i) {
+      out = ""
+      while ((i = index(s, FROM)) > 0) { out = out substr(s, 1, i - 1) TO; s = substr(s, i + length(FROM)) }
+      return out s
+    }
+    function flush(   k) {
+      if (nm != np) bad = 1
+      for (k = 1; k <= nm; k++) if (index(m[k], FROM) == 0 || swap(m[k]) != p[k]) bad = 1
+      total += nm; nm = 0; np = 0
+    }
+    !started { if ($0 ~ /^\+\+\+ /) started = 1; next }
+    /^-/ { if (np > 0) flush(); m[++nm] = substr($0, 2); next }
+    /^\+/ { p[++np] = substr($0, 2); next }
+    { flush() }
+    END { flush(); exit (bad || total == 0) }
+  ' "$lp" || { echo "加锁读补丁里有登记的替换以外的改动: $lp"; exit 1; }
+  ( cd "$TMP/pristine" && patch -s -p1 < "$OLDPWD/$lp" ) || { echo "加锁读补丁打不上: $lp"; exit 1; }
+  echo "ok  加锁读 $(basename "$lp") 只把 ${pair%% => *} 换成 ${pair##* => }（$f）"
+  nl=$((nl+1))
+done
 bad=0; n=0
 while read -r f; do
   [ -f "$N/$f" ] || { grep -qx "$f" "$N/DROPPED.txt" && continue; echo "受保护文件缺失: $f"; bad=1; continue; }
@@ -124,4 +160,4 @@ while read -r f; do
   n=$((n+1))
 done < <(cd "$TMP/pristine" && for p in "${PROTECTED[@]}"; do find "$p" -type f -name '*.go' ! -name '*_test.go'; done | sort)
 [ "$bad" = 0 ] || exit 1
-echo "ok  $n 个握手/派生/反重放/数据帧/证书文件除导入路径与 $nbp 个登记的上游回移、$na 个原子化补丁外与上游一致"
+echo "ok  $n 个握手/派生/反重放/数据帧/证书文件除导入路径与 $nbp 个登记的上游回移、$na 个原子化补丁、$nl 个加锁读补丁外与上游一致"

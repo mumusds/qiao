@@ -164,6 +164,15 @@ M1-C 没有改动 `third_party/nebula`。
 - 补丁在 `third_party/nebula/patches/atomic/`。`make upstream-check` 核对每条新增行恰好是对应删除行把 `f.firewall.` 换成 `f.firewall.Load().`，再与受保护文件逐字比较。
 - 登记见 [CHANGES.md](../../third_party/nebula/CHANGES.md) 第 7b 节。
 
+### 6.5 加锁读补丁（打磨轮，2026-12-15）
+
+受保护文件允许的差异再加一类：只把一处不加锁的读换成持锁读的辅助函数（[ADR 0029](../adr/0029-受保护文件里的加锁读本地补丁.md)，负责人决定）。
+
+- 第一项在 `handshake_manager.go`：`continueHandshake` 为日志读 `hh.packetStore` 的长度时只持 `hh` 的锁，与 `cachePacket` 在握手管理器写锁下的追加竞争。读到的值只用于日志里的计数。
+- 上游主线快照 `v1.12.1-0.20261214191645-57f25b57a2be` 把这段握手代码改写了，那条日志不再带这个字段；没有能单独回移的几行。
+- 补丁在 `third_party/nebula/patches/lock/`。`make upstream-check` 核对新增行恰好是删除行把 `len(hh.packetStore)` 换成 `hm.qiaoPacketStoreLen(hh)`，再与受保护文件逐字比较。
+- 登记见 [CHANGES.md](../../third_party/nebula/CHANGES.md) 第 7c 节。
+
 ## 7. 我们必须补的测试
 
 | 测试 | 状态 |

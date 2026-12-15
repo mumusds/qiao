@@ -1,0 +1,14 @@
+加锁读: len(hh.packetStore) => hm.qiaoPacketStoreLen(hh)
+原因：continueHandshake 为日志读 hh.packetStore 的长度时只持有 hh 的锁，与 cachePacket 在握手管理器写锁下的追加竞争（竞争检测报告见 docs/evidence/打磨/race/）。ADR 0029。
+本补丁只把这一处读换成辅助函数，别的一字不动；辅助函数在 qiao_packetstore.go（非受保护），持握手管理器的读锁读长度。
+--- a/handshake_manager.go
++++ b/handshake_manager.go
+@@ -1066,7 +1066,7 @@
+ 		"responderIndex", result.RemoteIndex,
+ 		"handshake", m{"stage": uint64(machine.MessageIndex()), "style": header.SubTypeName(header.Handshake, machine.Subtype())},
+ 		"durationNs", duration,
+-		"sentCachedPackets", len(hh.packetStore),
++		"sentCachedPackets", hm.qiaoPacketStoreLen(hh),
+ 	)
+ 
+ 	hostinfo.vpnAddrs = vpnAddrs

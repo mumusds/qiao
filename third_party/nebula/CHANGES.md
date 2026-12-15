@@ -89,7 +89,7 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_relayallow.go`（新） | `qiaoReloadRelayAllow`：读名单，写错的项丢掉（名单只会变小）；`qiaoFilterRelays`：只留名单里的地址，丢掉的记一条警告 | 同上。只少用中继，不改握手、认证与中继的建立；受保护的 `handshake_manager.go`、`relay_manager.go` 一字不改 |
 | `qiao_relayallow_test.go`（新） | 灯塔应答里有名单外的中继：有名单时不进 `RemoteList`，没有名单时与上游相同；写错的项；去掉配置键后恢复。去掉过滤这一行时本测试失败 | 回归 |
 
-验证：`make upstream-check`（32 个受保护文件除第 7a 节的回移与第 7b 节的原子化补丁外与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
+验证：`make upstream-check`（32 个受保护文件除第 7a 节的回移、第 7b 节的原子化补丁与第 7c 节的加锁读补丁外与上游一致）、`make upstream-test`、`internal/tunnel` 的进程内测试、`test/integration/m1b/paths_lab.sh`。M2-B 的改动另见 `test/integration/m2b/failover_lab.sh`。
 
 ## 7a. 上游回移（[ADR 0024](../../docs/adr/0024-受保护文件只接受登记的上游回移.md)）
 
@@ -113,6 +113,17 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_firewall_test.go`（新） | 一个协程反复重载规则，另三个协程反复调用 `inside.go` 里的 `rejectInside`、`rejectOutside`：改动前竞争检测必报，改动后不报 | 回归 |
 
 判定逻辑一字未改，只改读指针的方式。
+
+
+## 7c. 加锁读补丁（[ADR 0029](../../docs/adr/0029-受保护文件里的加锁读本地补丁.md)，负责人 2026-12-15 决定）
+
+补丁在 [`patches/lock/`](patches/lock/)，一个补丁只改一个受保护文件，第一行 `加锁读: <原式> => <新式>`，这一对替换须在 `check.sh` 的白名单 `LOCK_READS` 里。`check.sh` 逐行核对新增行恰好是删除行把原式换成新式，再把补丁打到上游原文上与受保护文件逐字比较。
+
+| 文件 | 改动 | 目的 |
+|---|---|---|
+| `patches/lock/handshake_manager-packetstore.patch` | `handshake_manager.go` 的 `continueHandshake` 一处：日志字段 `"sentCachedPackets"` 的值由 `len(hh.packetStore)` 改为 `hm.qiaoPacketStoreLen(hh)` | 上游数据竞争：`cachePacket` 在握手管理器写锁下追加 `packetStore`，这里只持 `hh` 的锁读它的长度 |
+| `qiao_packetstore.go`（新） | `qiaoPacketStoreLen`：持握手管理器的读锁返回 `len(hh.packetStore)` | 同上。不改握手消息、验证与放行 |
+| `qiao_packetstore_test.go`（新） | 一个协程经 `StartHandshake` 的回调反复 `cachePacket`，另一个协程反复读长度：不加锁读时竞争检测必报，改后不报 | 回归 |
 
 ## 8. 尚未处理
 

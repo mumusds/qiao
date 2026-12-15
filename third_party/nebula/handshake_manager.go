@@ -1066,7 +1066,7 @@ func (hm *HandshakeManager) continueHandshake(via ViaSender, hh *HandshakeHostIn
 		"responderIndex", result.RemoteIndex,
 		"handshake", m{"stage": uint64(machine.MessageIndex()), "style": header.SubTypeName(header.Handshake, machine.Subtype())},
 		"durationNs", duration,
-		"sentCachedPackets", len(hh.packetStore),
+		"sentCachedPackets", hm.qiaoPacketStoreLen(hh),
 	)
 
 	hostinfo.vpnAddrs = vpnAddrs
