@@ -732,7 +732,7 @@ func TestSetCertRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.tun.SetPeerCerts(map[netip.Addr][]string{}) // 被撤销的设备不再是对端
-	b.tun.ctrl.CloseTunnel(a.ip, false)
+	b.tun.closePeer(a.ip)
 	for i := 0; i < 10; i++ {
 		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "revoked")
 		if recv(b.pipe, 200*time.Millisecond) == "revoked" {
@@ -754,7 +754,7 @@ func TestSetCertRenewal(t *testing.T) {
 	if got := b.tun.base.blocklist; !slices.Contains(got, newFP) { // 名单里还有前面记下的那张“不是登记的”旧证书
 		t.Fatalf("Apply 之后上游配置里的阻断名单是 %v", got)
 	}
-	b.tun.ctrl.CloseTunnel(a.ip, false)
+	b.tun.closePeer(a.ip)
 	for i := 0; i < 10; i++ {
 		a.pipe.toTunnel <- udpPacket(a.ip, b.ip, 5000, "revoked2")
 		if recv(b.pipe, 200*time.Millisecond) == "revoked2" {

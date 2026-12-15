@@ -1,0 +1,69 @@
+WARNING: DATA RACE
+Read at 0x00c000624060 by goroutine 121:
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeManager).continueHandshake()
+      /home/user/qiao/third_party/nebula/handshake_manager.go:1069 +0x1f78
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeManager).HandleIncoming()
+      /home/user/qiao/third_party/nebula/handshake_manager.go:276 +0x3e4
+  github.com/mumusds/qiao/third_party/nebula.(*Interface).readOutsidePackets()
+      /home/user/qiao/third_party/nebula/outside.go:83 +0x23c4
+  github.com/mumusds/qiao/third_party/nebula.(*Interface).listenOut.func1()
+      /home/user/qiao/third_party/nebula/interface.go:425 +0x130
+  github.com/mumusds/qiao/third_party/nebula/udp.deliverSegments()
+      /home/user/qiao/third_party/nebula/udp/udp_linux.go:312 +0xaf
+  github.com/mumusds/qiao/third_party/nebula/udp.(*StdConn).ListenOut()
+      /home/user/qiao/third_party/nebula/udp/udp_linux.go:302 +0x204
+  github.com/mumusds/qiao/third_party/nebula.(*Interface).listenOut()
+      /home/user/qiao/third_party/nebula/interface.go:436 +0x2a2
+  github.com/mumusds/qiao/third_party/nebula.(*Interface).run.func1()
+      /home/user/qiao/third_party/nebula/interface.go:351 +0x93
+
+Previous write at 0x00c000624060 by goroutine 115:
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeHostInfo).cachePacket()
+      /home/user/qiao/third_party/nebula/handshake_manager.go:101 +0x25b
+  github.com/mumusds/qiao/third_party/nebula.(*Interface).SendMessageToVpnAddr.func1()
+      /home/user/qiao/third_party/nebula/inside.go:402 +0x124
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeManager).StartHandshake()
+      /home/user/qiao/third_party/nebula/handshake_manager.go:443 +0xd9
+  github.com/mumusds/qiao/third_party/nebula.(*HandshakeManager).GetOrHandshake()
+      /home/user/qiao/third_party/nebula/handshake_manager.go:433 +0x231
+  github.com/mumusds/qiao/third_party/nebula.(*Interface).SendMessageToVpnAddr()
+      /home/user/qiao/third_party/nebula/inside.go:401 +0x178
+  github.com/mumusds/qiao/third_party/nebula.(*LightHouse).innerQueryServer()
+      /home/user/qiao/third_party/nebula/lighthouse.go:914 +0x915
+  github.com/mumusds/qiao/third_party/nebula.(*LightHouse).startQueryWorker.func1()
+      /home/user/qiao/third_party/nebula/lighthouse.go:840 +0xb9
+
+Goroutine 121 (running) created at:
+  sync.(*WaitGroup).Go()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/sync/waitgroup.go:238 +0x72
+  github.com/mumusds/qiao/third_party/nebula.(*Control).Start()
+      /home/user/qiao/third_party/nebula/control.go:109 +0x624
+  github.com/mumusds/qiao/internal/tunnel.Start()
+      /home/user/qiao/internal/tunnel/tunnel.go:200 +0x167e
+  github.com/mumusds/qiao/internal/tunnel.TestSetCertRenewal()
+      /home/user/qiao/internal/tunnel/tunnel_test.go:634 +0x864
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2260 +0x38
+
+Goroutine 115 (running) created at:
+  github.com/mumusds/qiao/third_party/nebula.(*LightHouse).startQueryWorker()
+      /home/user/qiao/third_party/nebula/lighthouse.go:831 +0xa7
+  github.com/mumusds/qiao/third_party/nebula.NewLightHouseFromConfig()
+      /home/user/qiao/third_party/nebula/lighthouse.go:168 +0x8d1
+  github.com/mumusds/qiao/third_party/nebula.Main()
+      /home/user/qiao/third_party/nebula/main.go:200 +0x1d64
+  github.com/mumusds/qiao/internal/tunnel.Start()
+      /home/user/qiao/internal/tunnel/tunnel.go:192 +0x14f4
+  github.com/mumusds/qiao/internal/tunnel.TestSetCertRenewal()
+      /home/user/qiao/internal/tunnel/tunnel_test.go:634 +0x864
+  testing.tRunner()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /root/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/src/testing/testing.go:2260 +0x38
+==================
+--- FAIL: TestSetCertRenewal (7.66s)
+    testing.go:1867: race detected during execution of test
+FAIL
+FAIL	github.com/mumusds/qiao/internal/tunnel	17.524s

@@ -284,7 +284,7 @@ func (t *Tunnel) setRules(peers []netip.Addr, in, out []Rule) error {
 	t.gate.state.Store(want) // 放宽在规则就位之后
 	for p := range old.peers {
 		if _, ok := want.peers[p]; !ok {
-			t.ctrl.CloseTunnel(p, false)
+			t.closePeer(p)
 		}
 	}
 	return nil
@@ -419,6 +419,17 @@ func (t *Tunnel) noteBadCert(fp string) {
 	}
 }
 
+// closePeer 拆掉与 peer 的全部会话。上游的 CloseTunnel 一次只拆主会话；双方同时发起握手或重新握手之后，
+// 同一个对端可以并存不止一条会话，只拆一条时余下的那条顶上来继续收发，要等上游自己的巡检才拆掉
+// （ID-03、POL-07：撤销与换证后旧会话不得留用）。有上限，防止对端不停重建时在这里空转。
+func (t *Tunnel) closePeer(peer netip.Addr) {
+	for i := 0; i < maxPeerSessions && t.ctrl.CloseTunnel(peer, false); i++ {
+	}
+}
+
+// maxPeerSessions 是 closePeer 一次最多拆的会话数；上游同一对端并存的会话通常不超过两三条。
+const maxPeerSessions = 16
+
 // RelayDrops 取出并清零各节点自上次调用以来因中继限速被丢弃的包数，按节点的组网地址（网关用，GW-02）。
 func (t *Tunnel) RelayDrops() map[netip.Addr]uint64 { return t.ctrl.QiaoRelayDrops() }
 
@@ -429,7 +440,7 @@ func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 		return PathInfo{State: PathNone, CertOK: true}
 	}
 	if err := nebcert.Conforms(h.Cert); err != nil || len(h.VpnAddrs) != 1 || h.VpnAddrs[0] != peer {
-		t.ctrl.CloseTunnel(peer, false)
+		t.closePeer(peer)
 		return PathInfo{State: PathNone, Mismatch: MismatchNonconforming}
 	}
 	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
@@ -437,7 +448,7 @@ func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(fp, w) }) {
 			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行；并记进握手阻断名单，
 			// 否则对方可以立刻用同一张证书再握手，在下一次检查之前又得到一段放行。
-			t.ctrl.CloseTunnel(peer, false)
+			t.closePeer(peer)
 			if err == nil {
 				t.noteBadCert(fp)
 			}

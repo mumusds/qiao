@@ -332,8 +332,49 @@ rc.5 之后产品代码只有一项改动：阻断名单与规则合成一次重
 
 ### 没有运行
 
-`make release` / `make rebuild-check`（正式构建与签名归负责人）、24 小时持续运行（见上）、合成重载改动之后的 `make race` 与 `make tray-gui-test`。
+`make release` / `make rebuild-check`（正式构建与签名归负责人）、24 小时持续运行（见上）。`make race` 与 `make tray-gui-test` 后来补跑了，见第 8 节。
 
 ### 尚待内网真机验证
 
 与第 3 节相同：全部真机项未执行。
+
+## 8. rc.6 之后：`make race`、`make tray-gui-test` 与一项修复（2026-12-15）
+
+负责人要求补跑这两项。全部是开发容器里的结果。
+
+### `make race` 发现的问题与修复
+
+第一遍 `make race` **失败**：`internal/tunnel` 的 `TestSetCertRenewal` 报“已撤销的证书握手成功了”或“已撤销的证书仍送达了流量”。竞争检测下 6 次里失败 5 次；rc.5 的代码（提交 3d0ef80）同样失败（6 次里 2 次），不是合成重载那项改动引入的。不带竞争检测时没有出现过。
+
+原因（加临时日志确认，日志没有入库）：上游的 `Control.CloseTunnel` 一次只拆对端的主会话。双方同时发起握手之后，同一个对端可以并存两条会话；拆掉一条，另一条立刻顶上来。证书已在阻断名单里，新握手建不起来，但这条已有的会话要等上游自己的巡检才拆（观察到约 3 秒内，有一次 3 秒后还在）。
+
+影响：
+
+- 撤销：被撤销的设备同时被移出对端集合，闸门按包拦截，业务包不放行；余下的只是一条收发不了业务的会话。
+- 会话出示的不是登记的那张证书、而对端仍在规则里（`Path` 的检查）：余下的那条会话在被上游巡检或下一次路径探测拆掉之前可以收发，窗口是几秒。
+
+修复：`internal/tunnel` 新增 `closePeer`，把该对端的会话逐条拆完（上限 16 条），三处拆除都改用它。只加严，不动 `third_party/nebula`。测试里直接调上游 `CloseTunnel` 的两处也改用它。
+
+**这项修复在候选包 rc.6 之后，rc.6 不含它。** 发行前须再出候选包并重跑全量回归。
+
+### 修复后的结果（已运行）
+
+| 检查 | 结果 |
+|---|---|
+| `TestSetCertRenewal`，竞争检测，连跑 25 次 | 25 次通过 |
+| `internal/tunnel` 整包，竞争检测，连跑 30 次 | 30 次通过 |
+| `make race`（清掉测试缓存后） | 通过，38 个包 |
+| `make all`、`make upstream-check` | 通过 |
+| `make tray-gui-test`（`TRAY_PY=/usr/bin/python3.12`） | 通过；1 项跳过（以 root 运行时管理窗进程拒绝启动，脚本自己标明），截图 15 张没有入库 |
+| 实验网（当前源码编译）：revoke、renew、rotate、grants、adversary、propagate | 6 个脚本全部通过；propagate P95 898 毫秒。输出没有入库 |
+
+`tray-gui-test` 用默认的 `TRAY_PY=/usr/bin/python3` 在这个容器里起不来：容器里它指向 3.13，而 GTK 绑定是给 3.12 装的。这是容器的环境问题，Makefile 没有改。
+
+### 交给负责人：上游握手代码里一处偶发的数据竞争
+
+`go test -race ./...`（比 `make race` 多带了 `third_party`）跑出过一次，之后 `internal/tunnel` 整包连跑 30 次没有再现。报告在 [race/upstream-handshake-packetstore.txt](race/upstream-handshake-packetstore.txt)。
+
+- 位置：`third_party/nebula/handshake_manager.go`。`cachePacket`（第 101 行，持握手管理器的锁）往 `hh.packetStore` 追加；`continueHandshake`（第 1069 行）为日志读 `len(hh.packetStore)`，两处不在同一把锁下。
+- 读到的只用于一条日志里的计数，看不出会影响握手结果或密钥；但这是我读代码的判断，没有另外验证。
+- 这个文件受保护（握手），按规则我没有改。处理办法与 ADR 0024、0025 的先例相同：等上游修了回移，或登记一个只改锁的补丁，由你决定。
+- 同一遍里 `third_party/nebula/udp` 的 `TestStdConnIPv4Only`、`TestWriteBatchNoAllocs` 失败；它们是上游自带测试，不在 `make race` 的范围里，我没有查原因（`TestWriteBatchNoAllocs` 是分配次数断言，竞争检测下本来就不成立的可能性大，未核实）。
