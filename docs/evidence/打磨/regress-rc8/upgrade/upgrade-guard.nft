@@ -1,0 +1,12 @@
+table inet qiao_guard
+delete table inet qiao_guard
+table inet qiao_guard {
+	chain output {
+		type filter hook output priority filter - 10; policy accept;
+		oifname != "qiao0" ip daddr 10.77.0.0/24 counter drop comment "qiao: overlay traffic must leave via tunnel"
+	}
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		oifname != "qiao0" ip daddr 10.77.0.0/24 counter drop comment "qiao: overlay traffic must leave via tunnel"
+	}
+}

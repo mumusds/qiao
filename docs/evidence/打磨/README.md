@@ -382,7 +382,7 @@ rc.5 之后产品代码只有一项改动：阻断名单与规则合成一次重
   - 补丁登记在 `third_party/nebula/patches/lock/`，`make upstream-check` 按白名单机械核对（多改一处会被拒，试过）。
   - 回归测试 `TestQiaoPacketStoreLenConcurrentCache`：不加锁读时竞争检测报错（[race/packetstore-before.txt](race/packetstore-before.txt)），改后 3 次 0 处（[race/packetstore-after.txt](race/packetstore-after.txt)）。
   - 上游主线已把这段握手代码改写、日志不再带这个字段，没有能单独回移的几行，所以不是回移。
-  - **这项补丁在候选包 rc.7 之后，rc.7 不含它。**
+  - **这项补丁在候选包 rc.7 之后，rc.7 不含它。** 含它的候选包 rc.8 见第 10 节。
 - 同一遍里 `third_party/nebula/udp` 的 `TestStdConnIPv4Only`、`TestWriteBatchNoAllocs` 失败。它们是上游自带测试，不在 `make race` 的范围里。后来跑 `make upstream-test` 看了原因：两个都要开 IPv6 套接字，这个开发容器没有 IPv6（“address family not supported by protocol”），是环境问题；`make upstream-test` 在这个容器里因此不通过，其余上游测试通过。
 
 ## 9. 候选包 rc.7 与全量回归（netns，2026-12-15）
@@ -451,7 +451,53 @@ rc.6 之后产品代码只有一项改动：`closePeer`（提交 8a6cdbf，见�
 
 - 24 小时持续运行：**未执行**（开发容器开机约 8 小时即被回收，见第 7 节）。NFR-05 在 rc.7 上没有结论。
 - `make release` / `make rebuild-check`（正式构建与签名归负责人）。
-- 含加锁读补丁（ADR 0029）的候选包：没有出，也就没有回归。发行前须再出候选包并重跑。
+- 含加锁读补丁（ADR 0029）的候选包：当时没有出；后来出了 rc.8，见第 10 节。
+
+### 尚待内网真机验证
+
+与第 3 节相同：全部真机项未执行。
+
+## 10. 候选包 rc.8 与全量回归（netns，2026-12-16）
+
+rc.7 之后产品代码只有一项改动：上游握手管理器里那处加锁读补丁（提交 70cf154，ADR 0029，见第 8 节）。rc.8 含它。做法同前。全部是开发容器里的实验网结果，没有真机结果。
+
+### 候选包
+
+出包前 `make all` 与 `make upstream-check` 通过。`test/integration/lib/candidate.sh <目录> v1.0.0-rc.8`：从干净克隆构建，用实验生成的发布根签名。
+
+| | |
+|---|---|
+| 版本 | v1.0.0-rc.8 |
+| 提交 | c21f03f73364e3b17a202c2e4e1f9bcf9fe2c90b |
+| release.json SHA-256 | 6f44fdced801b370af17be01948a938f2c6ca960843fe715f80f2c4a32a3956e |
+| 发布根指纹（实验生成，不是负责人的发布根） | SHA256:fa5391ef5a6c354ecdf0e3653c5f415d1d6ecc987f144108a6dccedb05b9a4ad |
+
+候选包与发布根私钥在容器的临时目录里，没有入库，会话结束后不保留。提交 c21f03f 之后的提交只动了证据、文档与一个实验脚本（见下）。
+
+### 发版前静态检查（已运行）
+
+与 rc.7 相同：staticcheck 121 行全部在 `third_party/nebula`（[static/staticcheck-rc8.txt](static/staticcheck-rc8.txt)）；govulncheck 没有发现漏洞（[static/govulncheck-rc8.txt](static/govulncheck-rc8.txt)）；ruff 13 条、托盘产品代码 0（[static/ruff-rc8.txt](static/ruff-rc8.txt)）。
+
+### 全量回归（已运行，netns）
+
+`QIAO_DIST=<候选包>/dist QIAO_RELEASE_FP=<指纹> test/integration/regress.sh docs/evidence/打磨/regress-rc8`，2026-12-16T14:38:36Z 至 16:21:27Z。回归期间没有在同一台机器上并行跑别的检查。
+
+**结果：规模实验之外的 32 个脚本，31 个通过，`site` 未通过**（[regress-rc8/regress.tsv](regress-rc8/regress.tsv)）。rc.7 上未通过的 `paths` 这一遍通过（“只恢复 G”一步 1323 毫秒）。
+
+- 未通过的是 [site_lab.txt](regress-rc8/site/site_lab.txt) 第 4 步的一项：“C 能看到 A–B 之间的规则”。其余各步通过。
+- 这条核对的写法有问题：它在 C 的 `peers --json`、`rules --json` 两份输出里搜子串 `9000`、`9001`、`5353`（A–B 规则的端口号）。这两份 JSON 里有三台设备的指纹、证书指纹（十六进制）和若干 Unix 时间戳，随机数字里出现这几个四位串就会误报。重跑时留下的一份样本里规则与授权各列表都是空的，而指纹里有 `900a-9057` 这样只差一位的串（[site-rc8-rerun/c-peers.json](site-rc8-rerun/c-peers.json)）。
+- **未通过那次的两份 JSON 没有留下**（临时目录在回归结束时删掉了），不能证明那次就是误中，也不能排除 C 真的看到了规则。能说的是：同一候选包重跑 4 遍，C 的规则、授权列表都是空的。
+- 修法（只改实验脚本，不动产品）：改成按字段判定——`central_rules`、`inbound`、`outbound` 在两份输出里都是空列表，目录里恰好两条、且都不是有规则的对端；两份 JSON 一并存进输出目录。新写法对“C 看到规则”的任何形式都判未通过，不再依赖端口号。改前重跑 1 遍、改后重跑 3 遍，全部通过（[site-rc8-rerun](site-rc8-rerun/)）。
+- 运行记录 `20261216-netns-01`：37 份。30 份“通过（模拟环境）”，2 份“证据不足”（T07；T15 因为这一遍没有跑 scale），**5 份“失败：site 未通过”**（T14、T19、T23、X03、X05，都引用了 site），各加了一条人工补充。
+- 在线撤销传播（propagate，100 个样本）：从发出撤销命令算 P50 750、P95 1076 毫秒。
+- 网站截图 64 张没有入库，路径、字节数、SHA-256 在 [regress-rc8/未入库文件.txt](regress-rc8/未入库文件.txt)；托盘截图入库。
+- 入库前查过：证据里没有私钥、解锁秘密。
+
+### 没有运行
+
+- 规模实验（60 分钟与 24 小时）：这一轮没有要求，rc.8 上**未执行**。
+- 用改后的 `site_lab.sh` 重跑整套回归：没有做，只单独重跑了 site。
+- `make release` / `make rebuild-check`（正式构建与签名归负责人）。
 
 ### 尚待内网真机验证
 

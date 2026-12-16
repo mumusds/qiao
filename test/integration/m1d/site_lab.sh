@@ -164,7 +164,14 @@ pc="$(peers c)"; pa="$(peers a)"
 echo "$pc" | grep -q "node-a/仅目录/online" && echo "$pc" | grep -q "node-b/仅目录/online" && ok "目录开启：C（与谁都没有规则）看到 A、B 的已验签名称、指纹与在线提示（$pc）" || bad "C 的目录：$pc"
 echo "$pa" | grep -q "node-b/有规则" && echo "$pa" | grep -q "node-c/仅目录" && ok "A 区分“有规则的对端”与“仅目录条目”（$pa）" || bad "A 的目录：$pa"
 ctl c peers --json >"$W/c-peers.json"; ctl c rules --json >"$W/c-rules.json" 2>/dev/null || true
-grep -q "9000\|9001\|5353" "$W/c-peers.json" "$W/c-rules.json" && bad "C 能看到 A–B 之间的规则" || ok "C 看不到 A–B 之间的规则或授权关系"
+# 按字段核对，不在整份 JSON 里搜端口号的子串：指纹与时间戳里的数字会误中（rc.8 回归撞上过一次）。
+cp "$W/c-peers.json" "$W/c-rules.json" "$OUT/" 2>/dev/null || true
+python3 - "$W/c-peers.json" "$W/c-rules.json" <<'PY' && ok "C 看不到 A–B 之间的规则或授权关系（规则、授权各列表为空，目录条目都不是有规则的对端）" || bad "C 能看到 A–B 之间的规则"
+import json,sys
+p=json.load(open(sys.argv[1])); r=json.load(open(sys.argv[2]))
+lists=[d.get(k) for d in (p,r) for k in ("central_rules","inbound","outbound")]
+sys.exit(0 if all(x==[] for x in lists) and all(e.get("related") is False for e in p.get("peers",[])) and len(p.get("peers",[]))==2 else 1)
+PY
 grep -q "$AIP\|$BIP" "$W/c-peers.json" && bad "目录条目带了真实地址" || ok "目录条目不含 A、B 的真实地址"
 stop_qiaod b
 for _ in $(seq $(( (STALE + 12) * 5 ))); do peers c | grep -q "node-b/仅目录/stale" && break; sleep 0.2; done
