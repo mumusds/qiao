@@ -1,0 +1,4 @@
+已导出到 /var/tmp/qiao-regress.aZqtsi/audit_local/tmp.md5W0bbJll/a-audit.json：2 批、13 条授权事件，自查通过。
+文件里信任根的指纹是 SHA256:ff90-af40-399e-fc48-9a4f-d6dc-732e-f06c-53ca-8e2b-d57e-e6a9-ac68-3bf9-53d1-3d6e。
+离线核对时不要信文件里的指纹，用经独立途径得到的：qiaoctl audit verify /var/tmp/qiao-regress.aZqtsi/audit_local/tmp.md5W0bbJll/a-audit.json --trust-fingerprint 指纹
+导出只含授权事件的签名原文与公开材料，不含密钥；连接日志不导出。

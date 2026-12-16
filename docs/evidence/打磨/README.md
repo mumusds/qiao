@@ -355,7 +355,7 @@ rc.5 之后产品代码只有一项改动：阻断名单与规则合成一次重
 
 修复：`internal/tunnel` 新增 `closePeer`，把该对端的会话逐条拆完（上限 16 条），三处拆除都改用它。只加严，不动 `third_party/nebula`。测试里直接调上游 `CloseTunnel` 的两处也改用它。
 
-**这项修复在候选包 rc.6 之后，rc.6 不含它。** 发行前须再出候选包并重跑全量回归。
+**这项修复在候选包 rc.6 之后，rc.6 不含它。** 含它的候选包 rc.7 与回归见第 9 节。
 
 ### 修复后的结果（已运行）
 
@@ -384,3 +384,64 @@ rc.5 之后产品代码只有一项改动：阻断名单与规则合成一次重
   - 上游主线已把这段握手代码改写、日志不再带这个字段，没有能单独回移的几行，所以不是回移。
   - **这项补丁在候选包 rc.7 之后，rc.7 不含它。**
 - 同一遍里 `third_party/nebula/udp` 的 `TestStdConnIPv4Only`、`TestWriteBatchNoAllocs` 失败。它们是上游自带测试，不在 `make race` 的范围里。后来跑 `make upstream-test` 看了原因：两个都要开 IPv6 套接字，这个开发容器没有 IPv6（“address family not supported by protocol”），是环境问题；`make upstream-test` 在这个容器里因此不通过，其余上游测试通过。
+
+## 9. 候选包 rc.7 与全量回归（netns，2026-12-15）
+
+rc.6 之后产品代码只有一项改动：`closePeer`（提交 8a6cdbf，见第 8 节）。rc.7 含这项改动，**不含**其后登记的加锁读补丁（提交 70cf154，ADR 0029）。做法同第 6、7 节。全部是开发容器里的实验网结果，没有真机结果。
+
+### 候选包
+
+出包前 `make all` 与 `make upstream-check` 通过。`test/integration/lib/candidate.sh <目录> v1.0.0-rc.7`：从干净克隆构建，用实验生成的发布根签名。
+
+| | |
+|---|---|
+| 版本 | v1.0.0-rc.7 |
+| 提交 | 8a6cdbff02cf2389fbba6cb567c80d977a24c38f |
+| release.json SHA-256 | 2c7fa2e063fc159b75c781f3d12269ce7d1c4e6fe93a50ad1124767882b37eeb |
+| 发布根指纹（实验生成，不是负责人的发布根） | SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1 |
+
+候选包与发布根私钥在容器的临时目录里，没有入库，会话结束后不保留。
+
+### 发版前静态检查（已运行）
+
+与 rc.6 相同：staticcheck 121 行全部在 `third_party/nebula`（[static/staticcheck-rc7.txt](static/staticcheck-rc7.txt)）；govulncheck 没有发现漏洞（[static/govulncheck-rc7.txt](static/govulncheck-rc7.txt)）；ruff 13 条、托盘产品代码 0（[static/ruff-rc7.txt](static/ruff-rc7.txt)）。
+
+### 全量回归（已运行，netns）
+
+`QIAO_DIST=<候选包>/dist QIAO_RELEASE_FP=<指纹> test/integration/regress.sh docs/evidence/打磨/regress-rc7`，2026-12-15T20:23:35Z 至 22:07:39Z。
+
+**结果：规模实验之外的 32 个脚本，31 个通过，`paths` 未通过**（[regress-rc7/regress.tsv](regress-rc7/regress.tsv)）。
+
+- 未通过的是 [paths_lab.txt](regress-rc7/paths/paths_lab.txt) 第 6 步的两项：G 整机断开、A↔B 直连也切断之后只恢复 G，40 秒内业务没有经中继恢复，路径显示 none。同一步随后“再恢复直连”通过，其余各步通过。
+- 同一候选包随后单独重跑 `paths` 6 遍，全部通过，这一步用时 0.5～2.2 秒：3 遍空闲，3 遍同时循环跑 `go test -race` 叠加 CPU 负载（[paths-rc7-rerun](paths-rc7-rerun/)）。**没有复现。**
+- **原因未查明。** 未通过那次的服务日志随临时目录删掉了，没有留下。已知的只有：那次脚本整体用了 333 秒，重跑各次 118～152 秒；回归期间同一台机器上还并行做过别的检查与构建，是否正好与这一步重叠没有记录。负载是一个可能的解释，但叠加负载的 3 遍没有复现，不能当作结论。此前入库的各次回归里这一步都通过（0.6～5.2 秒）。rc.6 到 rc.7 的产品改动只有 `closePeer`，它只在规则移除对端和证书不符时调用，读代码看不出与这一步有关；这是读代码的判断，没有另外验证。
+- 运行记录 `20261215-netns-01`：37 份。30 份“通过（模拟环境）”，2 份“证据不足”（T07、X05），**5 份“失败：paths 未通过”**（T03、T26、T32、X01、X02，都引用了 paths）；这 5 份各加了一条人工补充，写明重跑情况。T15 那份在具名规模实验之后生成，不含 24 小时。
+- 在线撤销传播（propagate，100 个样本）：从发出撤销命令算 P50 756、P95 963 毫秒；从命令返回算 P95 316 毫秒。只有一遍，不与 rc.6 的 785 毫秒比较快慢（见第 6 节）。
+- 网站截图 64 张没有入库，路径、字节数、SHA-256 在 [regress-rc7/未入库文件.txt](regress-rc7/未入库文件.txt)；托盘截图入库。
+- 入库前查过：证据里没有私钥、解锁秘密。
+
+### 60 分钟规模实验（已运行，netns；负责人要求补跑）
+
+具名规则那一遍：`regress.sh docs/evidence/打磨/regress-rc7 scale`，参数全是默认值，2026-12-15T22:25:06Z 至 2026-12-16T00:07:18Z，与回归同一台主机。**通过，没有“未通过”项**（[scale_lab.txt](regress-rc7/scale/scale_lab.txt)）。
+
+| 项 | 结果 |
+|---|---|
+| 搭建 | 50 台入网 61.7 秒；中央策略 100 条发布后 2221 毫秒 50 台全部签名确认 |
+| 空闲（NFR-02，测量 30 分钟） | 三项在阈值内（网关最大 39.9 MiB，端点最大 29.0 MiB，CPU 平均 0.66%，[idle-report.txt](regress-rc7/scale/idle-report.txt)） |
+| 授权 | 100 条全部生效，15.3 秒 |
+| 业务 60 分钟，1000 条流 | TCP、UDP 常态各约 1804.2 万条、突发各 12.5 万条，发出的全部收到；断开 0、连接失败 0、序号错 0，UDP 重复 0、乱序 0 |
+| 控制面重启 | 网关起来后 18.3 秒内 50 台重新同步；期间 TCP 没有断开 |
+| 收尾 | 审计 50 条日志链无缺批；出站保护与闸门丢弃都是 0；内存走势后三分之一比前三分之一多不到 10% |
+| 签名器一轮（50 台） | 196、179、190 毫秒 |
+
+原始采样不入库，摘要在 [raw-sha256.txt](regress-rc7/scale/raw-sha256.txt)；查过没有解锁秘密与私钥。
+
+### 没有运行
+
+- 24 小时持续运行：**未执行**（开发容器开机约 8 小时即被回收，见第 7 节）。NFR-05 在 rc.7 上没有结论。
+- `make release` / `make rebuild-check`（正式构建与签名归负责人）。
+- 含加锁读补丁（ADR 0029）的候选包：没有出，也就没有回归。发行前须再出候选包并重跑。
+
+### 尚待内网真机验证
+
+与第 3 节相同：全部真机项未执行。

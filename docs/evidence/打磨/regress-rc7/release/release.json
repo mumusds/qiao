@@ -1,0 +1,110 @@
+{
+  "type": "qiao-release-manifest",
+  "version": "v1.0.0-rc.1",
+  "sequence": 1,
+  "expires": "2027-12-15T21:56:10Z",
+  "min_secure_version": "v1.0.0-rc.1",
+  "commit": "70cf154833c2743b3cf2662845aa505e7a414dd0",
+  "source_date_epoch": 1797367300,
+  "files": [
+    {
+      "name": "BUILD-INFO.json",
+      "size": 9147,
+      "sha256": "d7563e24e716aa3cae6c7f839ce100acf0931e26d6d2fcceac0c83ed7c8b572c"
+    },
+    {
+      "name": "SHA256SUMS",
+      "size": 1503,
+      "sha256": "66f51785d79aad0226f50e9ec82721340bc9dcf1958526b1217e5b2249abd40a"
+    },
+    {
+      "name": "qiao-admin_v1.0.0-rc.1_linux-amd64.spdx.json",
+      "size": 19720,
+      "sha256": "c88decf5134136eec6fb4f3b7d70fa0d6181d76c5dbd02c7b2132602805e8885",
+      "component": "qiao-admin",
+      "platform": "linux-amd64"
+    },
+    {
+      "name": "qiao-admin_v1.0.0-rc.1_linux-amd64.tar.gz",
+      "size": 6138507,
+      "sha256": "2458a326bd664e59d99c5339b8ef6a9697ac6a27f02fcb73c5829caa3cdce68d",
+      "component": "qiao-admin",
+      "platform": "linux-amd64"
+    },
+    {
+      "name": "qiao-admin_v1.0.0-rc.1_linux-arm64.spdx.json",
+      "size": 19720,
+      "sha256": "c802d58e77e026507b9a758b77be869c22bd97bf35eceac282fc66d3838ca824",
+      "component": "qiao-admin",
+      "platform": "linux-arm64"
+    },
+    {
+      "name": "qiao-admin_v1.0.0-rc.1_linux-arm64.tar.gz",
+      "size": 5605693,
+      "sha256": "fbec5e03495ef9171ba4a1b3dd508a363c25358ffa11ec9de1278c708f2adc5c",
+      "component": "qiao-admin",
+      "platform": "linux-arm64"
+    },
+    {
+      "name": "qiao-client_v1.0.0-rc.1_linux-amd64.spdx.json",
+      "size": 37117,
+      "sha256": "1f380bb6ed84b018d81b0f0dcde903f6f2d6f220c501b6509d75af0b11e20116",
+      "component": "qiao-client",
+      "platform": "linux-amd64"
+    },
+    {
+      "name": "qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz",
+      "size": 19922861,
+      "sha256": "dfbb45eaedbae9be2c8cab52d4457700665dba5bd0796d5451e77205bf5aec3a",
+      "component": "qiao-client",
+      "platform": "linux-amd64"
+    },
+    {
+      "name": "qiao-client_v1.0.0-rc.1_linux-arm64.spdx.json",
+      "size": 36202,
+      "sha256": "79841ee33d8f37a09cc338a9c9815eed9c2c4020fc251d2b802d5071b4414350",
+      "component": "qiao-client",
+      "platform": "linux-arm64"
+    },
+    {
+      "name": "qiao-client_v1.0.0-rc.1_linux-arm64.tar.gz",
+      "size": 18132328,
+      "sha256": "a9b21be54239eab44d22dd6e173387b7c98f2c0d644805ed3f01201646698300",
+      "component": "qiao-client",
+      "platform": "linux-arm64"
+    },
+    {
+      "name": "qiao-deps_v1.0.0-rc.1.tar.gz",
+      "size": 143907590,
+      "sha256": "13d2b4372f7b0b370aafefb8d56c32eb9329d54528e5682c8c673b92cd9261d1"
+    },
+    {
+      "name": "qiao-gateway_v1.0.0-rc.1_linux-amd64.spdx.json",
+      "size": 31899,
+      "sha256": "bbb21cb66b8155c3de08989c063aab10f1f37e7f859cbbe823a52fdc66ba0816",
+      "component": "qiao-gateway",
+      "platform": "linux-amd64"
+    },
+    {
+      "name": "qiao-gateway_v1.0.0-rc.1_linux-amd64.tar.gz",
+      "size": 15383315,
+      "sha256": "054a2172112fbe813cd0c9ee847a8ddcf8798f072e3cb8730c889f8ce3733339",
+      "component": "qiao-gateway",
+      "platform": "linux-amd64"
+    },
+    {
+      "name": "qiao-gateway_v1.0.0-rc.1_linux-arm64.spdx.json",
+      "size": 30977,
+      "sha256": "17220045b7e17a148d7ebc5c2a928881f882c1417b59bf14f9d4cd23019f2cc8",
+      "component": "qiao-gateway",
+      "platform": "linux-arm64"
+    },
+    {
+      "name": "qiao-gateway_v1.0.0-rc.1_linux-arm64.tar.gz",
+      "size": 13942713,
+      "sha256": "71fb3ba92968a9aeda24e1b0e9c8912aa3ac46e5d3f21caf095cc1f05b91cae2",
+      "component": "qiao-gateway",
+      "platform": "linux-arm64"
+    }
+  ]
+}

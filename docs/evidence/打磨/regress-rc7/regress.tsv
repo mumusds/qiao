@@ -1,0 +1,34 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+relay_ciphertext	test/integration/m0a/relay_ciphertext.sh	0	2026-12-15T20:23:35Z	2026-12-15T20:24:05Z	30	（输出里没有“程序：”行，见该脚本的说明）
+smtp_lab	test/integration/m0c/smtp_lab.sh	0	2026-12-15T20:24:05Z	2026-12-15T20:24:05Z	0	（输出里没有“程序：”行，见该脚本的说明）
+tun_leak	test/integration/m0c/tun_leak.sh	0	2026-12-15T20:24:05Z	2026-12-15T20:24:20Z	15	（输出里没有“程序：”行，见该脚本的说明）
+install	test/integration/m1a/install_lab.sh	0	2026-12-15T20:24:20Z	2026-12-15T20:24:51Z	31	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+paths	test/integration/m1b/paths_lab.sh	1	2026-12-15T20:24:51Z	2026-12-15T20:30:24Z	333	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+grants	test/integration/m1c/grants_lab.sh	0	2026-12-15T20:30:24Z	2026-12-15T20:35:15Z	291	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+local	test/integration/m1d/local_lab.sh	0	2026-12-15T20:35:15Z	2026-12-15T20:35:41Z	26	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+site	test/integration/m1d/site_lab.sh	0	2026-12-15T20:35:41Z	2026-12-15T20:36:51Z	70	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+tray	test/integration/m1d/tray_lab.sh	0	2026-12-15T20:36:51Z	2026-12-15T20:37:24Z	33	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+web	test/integration/m1d/web_lab.sh	0	2026-12-15T20:37:24Z	2026-12-15T20:39:27Z	123	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+audit	test/integration/m1e/audit_lab.sh	0	2026-12-15T20:39:27Z	2026-12-15T20:40:22Z	55	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+links	test/integration/m1e/links_lab.sh	0	2026-12-15T20:40:22Z	2026-12-15T20:40:34Z	12	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+open	test/integration/m1f/open_lab.sh	0	2026-12-15T20:40:34Z	2026-12-15T20:41:05Z	31	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+account	test/integration/m2a/account_lab.sh	0	2026-12-15T20:41:05Z	2026-12-15T20:42:11Z	66	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+business	test/integration/m2a/business_lab.sh	0	2026-12-15T20:42:11Z	2026-12-15T20:44:10Z	119	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+firstuse	test/integration/m2a/firstuse_lab.sh	0	2026-12-15T20:44:10Z	2026-12-15T20:44:46Z	36	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+mail	test/integration/m2a/mail_lab.sh	0	2026-12-15T20:44:46Z	2026-12-15T20:46:41Z	115	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+renew	test/integration/m2a/renew_lab.sh	0	2026-12-15T20:46:41Z	2026-12-15T20:49:03Z	142	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+restore	test/integration/m2a/restore_lab.sh	0	2026-12-15T20:49:03Z	2026-12-15T20:49:51Z	48	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+revoke	test/integration/m2a/revoke_lab.sh	0	2026-12-15T20:49:51Z	2026-12-15T20:50:45Z	54	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+rotate	test/integration/m2a/rotate_lab.sh	0	2026-12-15T20:50:45Z	2026-12-15T20:52:05Z	80	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+audit_local	test/integration/m2b/audit_local_lab.sh	0	2026-12-15T20:52:05Z	2026-12-15T20:52:28Z	23	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+failover	test/integration/m2b/failover_lab.sh	0	2026-12-15T20:52:28Z	2026-12-15T21:21:49Z	1761	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+interrupt	test/integration/m2b/interrupt_lab.sh	0	2026-12-15T21:21:49Z	2026-12-15T21:26:46Z	297	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+overload	test/integration/m2b/overload_lab.sh	0	2026-12-15T21:26:46Z	2026-12-15T21:35:45Z	539	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+secrecy	test/integration/m2b/secrecy_lab.sh	0	2026-12-15T21:35:45Z	2026-12-15T21:37:02Z	77	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+underlay	test/integration/m2b/underlay_lab.sh	0	2026-12-15T21:37:02Z	2026-12-15T21:48:52Z	710	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+adversary	test/integration/m3a/adversary_lab.sh	0	2026-12-15T21:48:52Z	2026-12-15T21:51:01Z	129	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+propagate	test/integration/m3a/propagate_lab.sh	0	2026-12-15T21:51:01Z	2026-12-15T21:54:15Z	194	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+release	test/integration/m3a/release_lab.sh	0	2026-12-15T21:54:15Z	2026-12-15T21:56:26Z	131	（输出里没有“程序：”行，见该脚本的说明）
+upgrade	test/integration/m3a/upgrade_lab.sh	0	2026-12-15T21:56:26Z	2026-12-15T22:01:44Z	318	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+egress	test/integration/m3a/egress_lab.sh	0	2026-12-15T22:01:44Z	2026-12-15T22:07:39Z	355	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
+scale	test/integration/m3a/scale_lab.sh	0	2026-12-15T22:25:06Z	2026-12-16T00:07:18Z	6132	候选包 v1.0.0-rc.7（8a6cdbff02cf），发布根 SHA256:2c4dd813fe885f05481d95c0b3c3caad2d40cdcf6bcf04786db5d6a6b6b960c1
