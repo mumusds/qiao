@@ -1,0 +1,5 @@
+time=2026-12-17T08:45:07.350Z level=INFO msg=数据路径变化 peer=dev-2817edc4fcff7cdb1524b657 from=relay to=direct
+time=2026-12-17T08:45:19.351Z level=INFO msg=数据路径变化 peer=dev-2817edc4fcff7cdb1524b657 from=direct to=relay
+time=2026-12-17T08:45:49.351Z level=INFO msg=数据路径变化 peer=dev-2817edc4fcff7cdb1524b657 from=relay to=direct
+time=2026-12-17T08:46:01.350Z level=INFO msg=数据路径变化 peer=dev-2817edc4fcff7cdb1524b657 from=direct to=relay
+time=2026-12-17T08:47:46.351Z level=INFO msg=数据路径变化 peer=dev-2817edc4fcff7cdb1524b657 from=relay to=direct
