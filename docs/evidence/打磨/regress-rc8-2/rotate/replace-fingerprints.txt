@@ -1,0 +1,5 @@
+旧设备：dev-5747abaccf3214e0e1b70fdb  10.77.0.2  node-a  SHA256:2ce9-cc99-415f-8156-c7a4-355f-c0d8-2983-be43-d35f-6a91-7b72-a065-3d09-0dc0-83ab
+新设备：dev-e26b8f503c7cff4efb19584f  10.77.0.5  node-a  SHA256:2d69-de7d-c90a-4de2-3196-8585-3985-b803-22d0-f80c-8f38-6ab2-7521-2700-8927-77cd
+B 看到的新设备指纹：SHA256:2d69-de7d-c90a-4de2-3196-8585-3985-b803-22d0-f80c-8f38-6ab2-7521-2700-8927-77cd
+旧授权 req-7cc22a02eec35a8c702428e7（A→B tcp/22）在 B 上生效：false
+新授权 req-b5476ccf7d7d0c43da76cb2e（A2→B tcp/22）在 B 上生效：true

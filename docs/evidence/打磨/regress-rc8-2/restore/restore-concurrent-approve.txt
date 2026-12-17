@@ -1,0 +1,2 @@
+{"device_id":"dev-72aed74715a3cf5e702a814e","enrollment_id":"enr-f6379aa525c1820b7ee795a6"}
+qiao-admin：网关上没有编号为 enr-f6379aa525c1820b7ee795a6 的待批申请

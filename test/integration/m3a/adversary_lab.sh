@@ -348,6 +348,10 @@ done
 tail -n +$((L0 + 1)) "$W/a.qiaod.log" | grep "relay_allow" | head -3 >"$OUT/fake-relay-a.log" || true
 # 之后 10 秒里 A 到 C 的路径。C 可以按 A 自己报告的中继（网关）回连 A（网关的打洞通知触发），所以“经网关中继”也是对的；
 # 要核对的是没有经过 B：C 发起的中继请求与经中继到达的握手都只经网关（rogue-relay.log 里是 C 一侧的上游日志）。
+# 警告可以先于旧隧道拆除出现（A 一申请就去问网关）：先等 A 到真 C 的那条旧直连拆掉，等不到算未通过；
+# 之后 10 秒里再出现直连同样算未通过（rc.8 第二遍回归里，警告后 36 毫秒旧直连才拆，第一次采样读到了它）。
+old=""; for _ in $(seq 40); do old="$(path_of a "${DEV[c]}")"; [ "$old" != direct ] && break; sleep 0.25; done
+[ "$old" != direct ] || bad "A 到真 C 的旧直连 10 秒内没有拆掉"
 seen=""; for _ in $(seq 20); do seen+=" $(path_of a "${DEV[c]}")"; sleep 0.5; done
 paths="$(tr -s ' ' '\n' <<<"$seen" | sed '/^$/d' | sort -u | paste -sd' ')"
 viab="$( { grep "send CreateRelayRequest" "$W/rogue-relay.log" | grep "relay=${VIP[b]}$"; grep "from=\"$BIP:[0-9]* (relayed)\"" "$W/rogue-relay.log"; } | wc -l || true)"

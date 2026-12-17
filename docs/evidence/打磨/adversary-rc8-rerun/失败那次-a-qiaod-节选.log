@@ -1,0 +1,9 @@
+time=2026-12-17T09:32:12.842Z level=INFO msg=数据路径变化 peer=dev-eac70a78b2c9944ff96740d1 from=none to=direct
+time=2026-12-17T09:32:13.398Z level=INFO msg=数据路径变化 peer=dev-db045453701beabcf2ab2e45 from=none to=direct
+time=2026-12-17T09:32:13.781Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-17T09:32:13.782Z level=WARN msg="qiao: relay not in relay_allow ignored" vpnAddr=10.77.0.4 relay=10.77.0.3
+time=2026-12-17T09:32:13.818Z level=INFO msg=数据路径变化 peer=dev-db045453701beabcf2ab2e45 from=direct to=none
+time=2026-12-17T09:32:15.111Z level=WARN msg="qiao: relay not in relay_allow ignored" vpnAddr=10.77.0.4 relay=10.77.0.3
+time=2026-12-17T09:32:19.818Z level=INFO msg=数据路径变化 peer=dev-db045453701beabcf2ab2e45 from=none to=relay
+time=2026-12-17T09:32:24.818Z level=INFO msg=数据路径变化 peer=dev-db045453701beabcf2ab2e45 from=relay to=none
+time=2026-12-17T09:32:26.311Z level=WARN msg="qiao: relay not in relay_allow ignored" vpnAddr=10.77.0.4 relay=10.77.0.3
