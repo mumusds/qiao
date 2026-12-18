@@ -1,0 +1,1 @@
+{"central_rules":[{"rule_id":"r-c32c989bfb10c157","grant_generation":1,"src":"dev-78061bb82a3774009c4f8734","dst":"dev-af68546005a32a10738a39e3","proto":"tcp","port":8443,"max_seconds":0}],"halt":"","inbound":[],"outbound":[],"policy_version":4,"proof_problem":"","proof_sequence":2,"proof_valid_until":1797605709,"unfinished":"","updated_at":1797604824}

@@ -1,0 +1,610 @@
+time=2026-12-18T14:35:30.192Z level=INFO msg=端点已就绪 device=dev-c4c2dd38ae43c443799cf137 name=node-b addr=10.77.0.3 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T14:35:31.199Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-18T14:35:35.139Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-18T14:35:35.151Z level=INFO msg=数据路径变化 peer=dev-61ca0db19523d97e2fbc19fa from=none to=direct
+time=2026-12-18T14:35:35.151Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=none to=direct
+time=2026-12-18T14:35:41.865Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-18T14:35:41.866Z level=INFO msg=入站授权已生效并签发回执 request=req-32344a564a029bef0bcb5208 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=22
+time=2026-12-18T14:35:41.866Z level=INFO msg=本机操作 uid=0 kind=approve request=req-32344a564a029bef0bcb5208 ok=true
+time=2026-12-18T14:35:45.183Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-18T14:35:45.278Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:45.279Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-96ae5f4009f30f185c8d5ec6 kind=生效回执
+time=2026-12-18T14:35:46.507Z level=INFO msg=本机操作 uid=0 kind=deny request=req-2162aa2e2462f14c0b848d10 ok=true
+time=2026-12-18T14:35:47.627Z level=INFO msg=本机操作 uid=0 kind=approve request=req-2162aa2e2462f14c0b848d10 ok=false
+time=2026-12-18T14:35:47.703Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:47.704Z level=INFO msg=入站授权已生效并签发回执 request=req-2162aa2e2462f14c0b848d10 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9002
+time=2026-12-18T14:35:47.704Z level=INFO msg=本机操作 uid=0 kind=approve request=req-2162aa2e2462f14c0b848d10 ok=true
+time=2026-12-18T14:35:47.837Z level=INFO msg=规则已更新 peers=2 in=3 out=1
+time=2026-12-18T14:35:47.838Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:35:47.838Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:49.444Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:49.444Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-32344a564a029bef0bcb5208 ok=true
+time=2026-12-18T14:35:55.007Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:55.008Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:55.790Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:55.790Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:35:55.791Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:55.910Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:55.911Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:56.712Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:56.713Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:35:56.713Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:57.265Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:57.265Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:58.051Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:58.051Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:35:58.052Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:58.119Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:58.119Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:58.910Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:58.910Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:35:58.910Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:58.977Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:58.978Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:59.769Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:35:59.770Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:35:59.770Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:35:59.893Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:35:59.894Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:00.685Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:00.686Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:00.686Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:01.243Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:01.243Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:02.047Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:02.048Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:02.048Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:02.121Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:02.122Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:02.920Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:02.921Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:02.921Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:03.477Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:03.477Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:04.262Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:04.263Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:04.263Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:04.330Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:04.331Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:05.128Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:05.129Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:05.129Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:05.197Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:05.197Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:05.978Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:05.979Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:05.979Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:06.101Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:06.102Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:06.886Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:06.886Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:06.886Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:07.439Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:07.439Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:08.248Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:08.249Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:08.249Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:08.591Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:08.592Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:09.405Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:09.406Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:09.406Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:09.476Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:09.477Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:10.280Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:10.281Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:10.281Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:10.843Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:10.843Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:11.645Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:11.646Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:11.646Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:11.985Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:11.985Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:12.774Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:12.775Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:12.775Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:12.843Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:12.843Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:13.635Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:13.636Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:13.636Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:14.244Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:14.244Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:15.041Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:15.042Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:15.042Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:15.111Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:15.112Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:15.910Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:15.911Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:15.911Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:16.465Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:16.465Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:17.262Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:17.262Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:17.262Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:17.331Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:17.331Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:18.124Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:18.125Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:18.125Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:18.730Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:18.731Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:19.522Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:19.523Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:19.523Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:19.591Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:19.591Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:20.388Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:20.389Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:20.389Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:21.002Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:21.002Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:21.791Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:21.792Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:21.792Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:21.859Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:21.859Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:22.649Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:22.650Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:22.650Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:22.720Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:22.720Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:23.518Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:23.519Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:23.519Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:23.589Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:23.590Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:24.393Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:24.395Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:24.395Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:24.959Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:24.960Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:25.757Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:25.758Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:25.758Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:25.827Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:25.827Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:26.618Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:26.619Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:26.619Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:27.228Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:27.228Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:28.037Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:28.038Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:28.038Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:28.109Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:28.110Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:28.911Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:28.912Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:28.912Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:29.465Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:29.465Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:30.253Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:30.254Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:30.254Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:30.377Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:30.377Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:31.179Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:31.181Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:31.181Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:31.742Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:31.742Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:32.538Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:32.538Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:32.538Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:32.609Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:32.610Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:33.400Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:33.401Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:33.401Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:34.010Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:34.010Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:34.804Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:34.805Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:34.805Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:34.877Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:34.878Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:35.669Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:35.669Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:35.669Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:36.275Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:36.276Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:37.063Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:37.063Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:37.063Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:37.133Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:37.133Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:37.922Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:37.922Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:37.923Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:37.991Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:37.991Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:38.793Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:38.793Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:38.793Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:38.862Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:38.862Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:39.656Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:39.657Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:39.657Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:40.259Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:40.259Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:41.049Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:41.050Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:41.050Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:41.172Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:41.172Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:41.978Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:41.978Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:41.978Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:42.482Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:42.482Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:43.275Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:43.275Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:43.276Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:43.614Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:43.615Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:44.410Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:44.411Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:44.411Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:44.535Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:44.535Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:45.335Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:45.336Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:45.336Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:45.836Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:45.837Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:46.629Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:46.630Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:46.630Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:46.699Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:46.699Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:47.491Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:47.491Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:47.492Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:48.095Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:48.095Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:48.888Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:48.889Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:48.889Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:49.014Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:49.014Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:49.819Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:49.820Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:49.820Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:50.320Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:50.320Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:51.108Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:51.109Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:51.109Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:51.177Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:51.178Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:51.976Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:51.976Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:51.976Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:52.588Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:52.589Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:53.385Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:53.386Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:53.386Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:53.456Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:53.457Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:54.266Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:54.267Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:54.267Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:54.820Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:54.820Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:55.626Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:55.627Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:55.627Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:55.697Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:55.697Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:56.489Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:56.490Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:56.490Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:57.042Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:57.043Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:57.834Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:57.835Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:57.835Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:57.903Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:57.903Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:58.689Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:58.690Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:58.690Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:58.705Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:58.705Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:59.514Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:36:59.515Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:36:59.515Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:36:59.587Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:36:59.587Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:00.388Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:00.389Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:00.389Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:00.943Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:00.943Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:01.745Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:01.745Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:01.745Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:01.819Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:01.819Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:02.614Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:02.614Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:02.614Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:03.167Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:03.167Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:03.971Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:03.972Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:03.972Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:04.044Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:04.044Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:04.848Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:04.849Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:04.849Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:05.406Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:05.407Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:06.200Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:06.200Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:06.201Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:06.272Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:06.272Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:07.067Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:07.067Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:07.068Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:07.668Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:07.668Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:08.456Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:08.457Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:08.457Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:08.526Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:08.526Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:09.321Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:09.322Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:09.323Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:09.931Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:09.932Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:10.717Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:10.718Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:10.718Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:11.053Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:11.053Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:11.845Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:11.847Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:11.847Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:11.917Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:11.918Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:12.719Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:12.720Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:12.720Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:13.275Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:13.275Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:14.067Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:14.068Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:14.068Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:14.195Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:14.195Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:14.999Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:14.999Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:14.999Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:15.498Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:15.499Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:16.294Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:16.294Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:16.294Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:16.634Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:16.634Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:17.430Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:17.431Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:17.431Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:17.499Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:17.499Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:18.283Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:18.283Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:18.284Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:18.298Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:18.299Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:19.084Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:19.086Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:19.086Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:19.153Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:19.153Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:19.953Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:19.954Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:19.954Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:20.562Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:20.563Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:21.365Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:21.366Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:21.366Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:21.436Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:21.436Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:22.225Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:22.225Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:22.226Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:22.782Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:22.782Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:23.582Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:23.583Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:23.584Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:23.653Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:23.654Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:24.458Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:24.459Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:24.459Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:25.016Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:25.016Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:25.811Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:25.811Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:25.811Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:25.879Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:25.879Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:26.677Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:26.679Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:26.679Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:27.234Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:27.234Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:28.016Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:28.016Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:28.016Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:28.140Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:28.140Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:28.937Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:28.940Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:28.940Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:29.497Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:29.497Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:30.297Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:30.297Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:30.297Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:30.367Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:30.367Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:31.171Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:31.172Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:31.172Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:31.728Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:31.728Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:32.521Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:32.522Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:32.523Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:32.591Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:32.592Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:33.386Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:33.387Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:33.387Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:33.995Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:33.995Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:34.785Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:34.786Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:34.786Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:34.856Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:34.856Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:35.646Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:35.646Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:35.647Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:36.252Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:36.253Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:37.044Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:37.044Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:37.045Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:37.117Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:37.117Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:37.906Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:37.907Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:37.907Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:38.520Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:38.520Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:39.312Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:39.312Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:39.313Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:39.652Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:39.652Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:40.446Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:40.447Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:40.447Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:40.516Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:40.516Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:41.306Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:41.306Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:41.306Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:41.925Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:41.926Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:42.728Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:42.729Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:42.729Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:42.802Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:42.803Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:43.601Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:43.602Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:43.602Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:44.187Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:44.188Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:52.522Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:37:52.523Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:37:52.523Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:53.124Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:53.124Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:37:53.126Z level=INFO msg=端点服务停止；出站保护保留
+time=2026-12-18T14:37:53.520Z level=INFO msg=端点已就绪 device=dev-c4c2dd38ae43c443799cf137 name=node-b addr=10.77.0.3 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T14:37:53.524Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-18T14:37:53.537Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=none to=direct
+time=2026-12-18T14:37:54.527Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-18T14:37:56.126Z level=INFO msg=对端不采用本机送去的对象（已过时或不一致），不再重送 peer=dev-61ca0db19523d97e2fbc19fa request=req-5c062391237d556027830233
+time=2026-12-18T14:37:56.126Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:37:56.527Z level=INFO msg=数据路径变化 peer=dev-61ca0db19523d97e2fbc19fa from=none to=direct
+time=2026-12-18T14:37:58.247Z level=INFO msg=未采用对端送来的对象 peer=dev-96ae5f4009f30f185c8d5ec6 kind=1 error=签名密钥不在本地受信集合中
+time=2026-12-18T14:38:02.926Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:38:02.927Z level=INFO msg=入站授权已生效并签发回执 request=req-f188c440a0681b52d512d1fb peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9001
+time=2026-12-18T14:38:02.927Z level=INFO msg=本机操作 uid=0 kind=approve request=req-f188c440a0681b52d512d1fb ok=true
+time=2026-12-18T14:38:03.051Z level=INFO msg=本机操作 uid=0 kind=approve request=req-f188c440a0681b52d512d1fb ok=true
+time=2026-12-18T14:38:22.528Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:38:24.411Z level=INFO msg=本机操作 uid=0 kind=shorten request=req-2162aa2e2462f14c0b848d10 ok=true
+time=2026-12-18T14:38:24.517Z level=INFO msg=本机操作 uid=0 kind=shorten request=req-2162aa2e2462f14c0b848d10 ok=false
+time=2026-12-18T14:38:25.140Z level=INFO msg=端点服务停止；出站保护保留
+time=2026-12-18T14:38:25.558Z level=INFO msg=端点已就绪 device=dev-c4c2dd38ae43c443799cf137 name=node-b addr=10.77.0.3 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T14:38:25.564Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-18T14:38:25.578Z level=INFO msg=数据路径变化 peer=dev-61ca0db19523d97e2fbc19fa from=none to=direct
+time=2026-12-18T14:38:25.578Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=none to=direct
+time=2026-12-18T14:38:25.582Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:38:26.568Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-18T14:38:27.753Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:27.805Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:30.138Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:30.180Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:32.518Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:32.563Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:34.904Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:34.951Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:37.292Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:37.340Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:39.676Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:39.713Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:42.046Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:42.087Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:44.405Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:44.442Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:46.769Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:46.813Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:49.143Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:49.190Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:51.517Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:51.553Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:53.879Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:53.921Z level=INFO msg=本机操作 uid=0 kind=approve request=req-1e52c01f0861b1c3fad5224a ok=false
+time=2026-12-18T14:38:56.252Z level=INFO msg=本机操作 uid=0 kind=deny request=req-1e52c01f0861b1c3fad5224a ok=true
+time=2026-12-18T14:38:56.328Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:38:56.328Z level=INFO msg=入站授权已生效并签发回执 request=req-5c062391237d556027830233 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9100
+time=2026-12-18T14:38:56.329Z level=INFO msg=本机操作 uid=0 kind=approve request=req-5c062391237d556027830233 ok=true
+time=2026-12-18T14:39:08.995Z level=INFO msg=端点服务停止；出站保护保留
+time=2026-12-18T14:39:09.400Z level=INFO msg=端点已就绪 device=dev-c4c2dd38ae43c443799cf137 name=node-b addr=10.77.0.3 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T14:39:09.406Z level=INFO msg=规则已更新 peers=2 in=2 out=0
+time=2026-12-18T14:39:09.418Z level=INFO msg=数据路径变化 peer=dev-61ca0db19523d97e2fbc19fa from=none to=direct
+time=2026-12-18T14:39:09.418Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=none to=direct
+time=2026-12-18T14:39:09.421Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:39:10.409Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-18T14:39:22.411Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-18T14:39:26.915Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-18T14:39:26.915Z level=INFO msg=本机操作 uid=0 kind=withdraw request=req-2162aa2e2462f14c0b848d10 ok=true
+time=2026-12-18T14:39:30.246Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:39:31.467Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:39:31.468Z level=INFO msg=入站授权已生效并签发回执 request=req-2162aa2e2462f14c0b848d10 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9002
+time=2026-12-18T14:39:31.468Z level=INFO msg=本机操作 uid=0 kind=approve request=req-2162aa2e2462f14c0b848d10 ok=true
+time=2026-12-18T14:39:32.108Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:39:41.078Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-61ca0db19523d97e2fbc19fa kind=申请
+time=2026-12-18T14:39:41.149Z level=INFO msg=规则已更新 peers=2 in=2 out=1
+time=2026-12-18T14:39:41.150Z level=INFO msg=入站授权已生效并签发回执 request=req-2162aa2e2462f14c0b848d10 peer=dev-61ca0db19523d97e2fbc19fa proto=tcp port=9002
+time=2026-12-18T14:39:41.150Z level=INFO msg=本机操作 uid=0 kind=approve request=req-2162aa2e2462f14c0b848d10 ok=true
+time=2026-12-18T14:39:41.409Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=direct to=none
+time=2026-12-18T14:39:41.600Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:39:50.409Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=none to=direct
+time=2026-12-18T14:39:50.411Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-18T14:39:50.413Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:39:54.141Z level=INFO msg=端点服务停止；出站保护保留
+time=2026-12-18T14:39:55.324Z level=INFO msg=端点已就绪 device=dev-c4c2dd38ae43c443799cf137 name=node-b addr=10.77.0.3 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T14:39:55.330Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-18T14:39:55.345Z level=INFO msg=数据路径变化 peer=dev-61ca0db19523d97e2fbc19fa from=none to=direct
+time=2026-12-18T14:39:55.345Z level=INFO msg=数据路径变化 peer=dev-96ae5f4009f30f185c8d5ec6 from=none to=direct
+time=2026-12-18T14:39:55.349Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-18T14:39:56.333Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
