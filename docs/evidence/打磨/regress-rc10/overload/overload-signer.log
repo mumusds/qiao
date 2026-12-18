@@ -1,0 +1,7 @@
+time=2026-12-18T20:44:10.417Z level=INFO msg=已为新的权威状态签发证明 sequence=1 took_ms=12
+time=2026-12-18T20:44:10.661Z level=INFO msg=已为新的权威状态签发证明 sequence=2 took_ms=5
+time=2026-12-18T20:47:26.518Z level=ERROR msg=签名器的库写不进：停止签发新证明，设备将在最近一份证明的截止时间停止业务；腾出空间或修复磁盘后自动继续 error="未签发：存储故障：database or disk is full (13)"
+time=2026-12-18T20:48:24.912Z level=INFO msg=签名器的库已恢复：继续签发
+time=2026-12-18T20:48:24.912Z level=INFO msg=已为新的权威状态签发证明 sequence=3 took_ms=6
+time=2026-12-18T20:52:33.450Z level=INFO msg=已为新的权威状态签发证明 sequence=3 took_ms=10
+time=2026-12-18T20:52:40.197Z level=INFO msg=已为新的权威状态签发证明 sequence=4 took_ms=5

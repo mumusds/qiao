@@ -1,0 +1,583 @@
+time=2026-12-18T19:48:55.430Z level=INFO msg=端点已就绪 device=dev-31672f5bde1a7120100917ed name=node-a addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T19:48:56.438Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-18T19:49:00.635Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:49:00.646Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=none to=direct
+time=2026-12-18T19:49:00.779Z level=INFO msg=本机操作 uid=0 kind=draft request="" ok=true
+time=2026-12-18T19:49:03.855Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-18T19:49:06.999Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:06.999Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:11.531Z level=INFO msg=本机操作 uid=0 kind=cancel request=req-a31074cb5b0a0426c7409cd9 ok=true
+time=2026-12-18T19:49:11.556Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-18T19:49:12.718Z level=INFO msg=本机操作 uid=0 kind=submit request=req-c0ec67e5d0a693063cc3d44e ok=true
+time=2026-12-18T19:49:12.788Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:12.788Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:12.835Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-18T19:49:12.911Z level=INFO msg=规则已更新 peers=1 in=0 out=3
+time=2026-12-18T19:49:12.912Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:14.512Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:14.513Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:20.130Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:20.131Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:20.845Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:20.914Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:20.914Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:21.034Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:21.034Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:21.747Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:21.819Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:21.819Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:22.368Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:22.368Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:23.084Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:23.164Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:23.164Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:23.498Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:23.498Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:24.216Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:24.294Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:24.294Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:24.361Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:24.361Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:25.077Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:25.151Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:25.151Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:25.756Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:25.756Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:26.471Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:26.550Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:26.550Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:26.889Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:26.889Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:27.606Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:27.681Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:27.681Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:27.753Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:27.753Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:28.466Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:28.539Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:28.539Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:29.141Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:29.142Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:29.859Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:29.943Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:29.943Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:30.018Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:30.018Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:30.734Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:30.814Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:30.815Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:31.363Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:31.363Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:32.079Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:32.150Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:32.150Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:32.486Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:32.486Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:33.200Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:33.293Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:33.293Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:33.636Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:33.637Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:34.355Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:34.450Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:34.450Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:34.525Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:34.526Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:35.246Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:35.357Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:35.358Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:35.859Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:35.859Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:36.575Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:36.653Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:36.654Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:36.992Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:36.992Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:37.705Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:37.776Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:37.777Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:37.843Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:37.843Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:38.560Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:38.629Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:38.629Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:38.697Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:38.698Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:39.413Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:39.484Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:39.484Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:39.606Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:39.607Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:40.321Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:40.386Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:40.386Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:40.936Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:40.936Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:41.656Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:41.733Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:41.733Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:42.070Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:42.070Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:42.786Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:42.865Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:42.866Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:42.934Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:42.934Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:43.651Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:43.730Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:43.730Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:44.291Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:44.292Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:45.008Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:45.079Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:45.079Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:45.417Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:45.417Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:46.133Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:46.216Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:46.216Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:46.289Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:46.290Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:47.005Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:47.084Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:47.084Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:47.651Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:47.651Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:48.372Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:48.464Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:48.464Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:48.535Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:48.535Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:49.254Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:49.344Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:49.344Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:49.909Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:49.909Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:50.625Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:50.719Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:50.719Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:50.792Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:50.792Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:51.512Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:51.606Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:51.606Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:52.168Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:52.168Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:52.885Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:52.965Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:52.966Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:53.038Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:53.038Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:53.756Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:53.837Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:53.837Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:54.391Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:54.391Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:55.108Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:55.183Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:55.184Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:55.251Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:55.251Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:55.967Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:56.040Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:56.040Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:56.106Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:56.106Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:56.825Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:56.900Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:56.901Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:56.966Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:56.966Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:57.681Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:57.754Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:57.754Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:57.820Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:57.821Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:58.538Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:58.617Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:58.617Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:49:58.742Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:49:58.742Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:49:59.459Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:49:59.526Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:49:59.527Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:00.074Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:00.074Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:00.788Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:00.857Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:00.857Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:00.978Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:00.978Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:01.692Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:01.768Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:01.768Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:02.315Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:02.315Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:03.034Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:03.111Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:03.112Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:03.448Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:03.448Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:04.164Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:04.237Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:04.237Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:04.302Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:04.303Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:05.016Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:05.086Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:05.086Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:05.155Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:05.155Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:05.871Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:05.939Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:05.940Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:06.007Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:06.007Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:06.724Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:06.794Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:06.794Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:06.859Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:06.859Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:07.574Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:07.653Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:07.653Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:07.723Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:07.723Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:08.436Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:08.507Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:08.507Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:08.576Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:08.576Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:09.292Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:09.363Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:09.363Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:09.429Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:09.429Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:10.143Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:10.216Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:10.216Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:10.282Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:10.282Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:10.997Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:11.070Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:11.070Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:11.190Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:11.190Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:11.906Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:11.978Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:11.978Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:12.520Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:12.520Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:13.235Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:13.304Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:13.304Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:13.425Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:13.426Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:14.139Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:14.212Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:14.212Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:14.764Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:14.764Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:15.479Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:15.550Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:15.550Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:15.672Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:15.672Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:16.388Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:16.463Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:16.463Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:17.008Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:17.009Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:17.723Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:17.795Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:17.795Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:17.915Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:17.915Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:18.630Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:18.704Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:18.704Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:19.250Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:19.251Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:19.966Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:20.037Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:20.037Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:20.368Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:20.368Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:21.086Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:21.163Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:21.163Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:21.229Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:21.229Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:21.945Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:22.015Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:22.015Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:22.084Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:22.084Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:22.797Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:22.864Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:22.864Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:22.985Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:22.986Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:23.698Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:23.766Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:23.767Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:24.318Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:24.318Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:25.033Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:25.107Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:25.107Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:25.171Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:25.171Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:25.886Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:25.965Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:25.965Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:26.031Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:26.031Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:26.749Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:26.821Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:26.821Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:26.942Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:26.942Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:27.657Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:27.728Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:27.728Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:28.273Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:28.273Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:28.987Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:29.054Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:29.054Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:29.172Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:29.172Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:29.886Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:29.954Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:29.954Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:30.500Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:30.500Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:31.212Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:31.279Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:31.279Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:31.399Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:31.399Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:32.113Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:32.185Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:32.185Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:32.740Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:32.740Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:33.457Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:33.531Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:33.532Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:33.654Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:33.654Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:34.368Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:34.440Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:34.440Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:34.987Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:34.987Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:35.702Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:35.770Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:35.770Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:35.891Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:35.891Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:36.608Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:36.689Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:36.689Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:37.238Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:37.239Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:37.954Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:38.024Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:38.024Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:38.093Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:38.093Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:38.808Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:38.881Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:38.881Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:38.951Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:38.951Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:39.667Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:39.741Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:39.741Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:39.863Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:39.863Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:40.578Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:40.649Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:40.649Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:41.198Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:41.198Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:41.913Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:41.981Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:41.982Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:42.104Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:42.104Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:42.817Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:42.891Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:42.892Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:43.442Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:43.442Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:44.155Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:44.229Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:44.229Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:44.350Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:44.350Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:45.065Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:45.136Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:45.136Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:45.684Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:45.685Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:46.399Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:46.470Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:46.470Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:46.537Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:46.538Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:47.255Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:47.327Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:47.327Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:47.395Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:47.395Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:48.110Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:48.180Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:48.180Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:48.306Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:48.306Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:49.024Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:49.094Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:49.094Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:49.641Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:49.641Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:50.358Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:50.430Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:50.430Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:50.769Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:50.769Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:51.483Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:51.556Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:51.556Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:51.622Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:51.622Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:52.339Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:52.409Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:52.409Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:52.476Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:52.477Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:53.193Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:53.260Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:53.260Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:53.596Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:53.596Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:54.311Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:54.382Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:54.382Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:54.450Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:54.450Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:55.167Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:55.250Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:55.250Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:55.857Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:55.857Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:56.571Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:56.643Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:56.643Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:56.712Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:56.712Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:57.425Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:57.499Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:57.499Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:57.569Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:57.569Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:58.287Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:58.364Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:58.364Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:58.487Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:58.487Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:50:59.202Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:50:59.274Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:50:59.274Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:50:59.826Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:50:59.827Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:51:00.540Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:51:00.610Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:00.610Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:00.678Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:00.678Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:51:01.394Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:51:01.467Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:01.467Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:01.536Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:01.536Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:51:02.253Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:51:02.329Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:02.329Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:02.401Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:02.401Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:51:03.118Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:51:03.196Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:03.197Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:03.801Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:03.801Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:51:04.518Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:51:04.595Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:04.596Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:05.692Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:05.693Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:51:14.970Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:51:15.072Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:15.073Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:15.477Z level=INFO msg=端点服务停止；出站保护保留
+time=2026-12-18T19:51:18.289Z level=INFO msg=端点已就绪 device=dev-31672f5bde1a7120100917ed name=node-a addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T19:51:18.295Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:51:18.306Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=none to=direct
+time=2026-12-18T19:51:18.313Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:18.907Z level=INFO msg=未采用对端送来的对象 peer=dev-b6627ec4c0ba02d316c43a45 kind=2 error="grants: 对象已过期或是旧版本"
+time=2026-12-18T19:51:19.298Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-18T19:51:19.443Z level=INFO msg=未采用对端送来的对象 peer=dev-b6627ec4c0ba02d316c43a45 kind=3 error="grants: 对象已过期或是旧版本"
+time=2026-12-18T19:51:25.090Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-18T19:51:25.171Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:51:25.171Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:45.300Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:47.412Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:51:47.550Z level=INFO msg=未采用对端送来的对象 peer=dev-b6627ec4c0ba02d316c43a45 kind=3 error="grants: 对象已过期或是旧版本"
+time=2026-12-18T19:51:48.298Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=direct to=none
+time=2026-12-18T19:51:49.299Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=none to=direct
+time=2026-12-18T19:51:49.300Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:51:49.304Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:51:50.630Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-18T19:51:53.036Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:51:55.398Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:51:57.761Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:00.131Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:02.496Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:04.867Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:07.294Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:09.703Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:12.079Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:14.452Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:16.826Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:19.209Z level=INFO msg=本机操作 uid=0 kind=submit request=req-8efbff4a06303545a07fed26 ok=true
+time=2026-12-18T19:52:19.249Z level=INFO msg=本机操作 uid=0 kind=submit request=req-ba8adc292ff60469e082dd57 ok=true
+time=2026-12-18T19:52:19.328Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:52:19.328Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:52:33.298Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=direct to=none
+time=2026-12-18T19:52:34.298Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=none to=direct
+time=2026-12-18T19:52:34.299Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:52:34.302Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:52:44.304Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:52:49.019Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:52:49.019Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=拒绝或撤回
+time=2026-12-18T19:52:50.625Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:52:52.226Z level=INFO msg=本机操作 uid=0 kind=submit request=req-c0ec67e5d0a693063cc3d44e ok=true
+time=2026-12-18T19:52:52.301Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:52:52.302Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:52:52.703Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:53:01.911Z level=INFO msg=本机操作 uid=0 kind=submit request=req-c0ec67e5d0a693063cc3d44e ok=true
+time=2026-12-18T19:53:02.032Z level=INFO msg=规则已更新 peers=1 in=0 out=2
+time=2026-12-18T19:53:02.032Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b6627ec4c0ba02d316c43a45 kind=生效回执
+time=2026-12-18T19:53:02.446Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:53:15.298Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=direct to=none
+time=2026-12-18T19:53:16.298Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=none to=direct
+time=2026-12-18T19:53:16.299Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:53:16.304Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:53:19.285Z level=INFO msg=端点服务停止；出站保护保留
+time=2026-12-18T19:53:19.658Z level=INFO msg=端点已就绪 device=dev-31672f5bde1a7120100917ed name=node-a addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-18T19:53:19.663Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+time=2026-12-18T19:53:19.675Z level=INFO msg=数据路径变化 peer=dev-b6627ec4c0ba02d316c43a45 from=none to=direct
+time=2026-12-18T19:53:19.679Z level=INFO msg=规则已更新 peers=1 in=0 out=1
+time=2026-12-18T19:53:20.667Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护

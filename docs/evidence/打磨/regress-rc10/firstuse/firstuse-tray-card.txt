@@ -1,0 +1,40 @@
+{
+ "title": "访问申请",
+ "id": "req-c41c824ff7f61526524e8fa2",
+ "revision": 1,
+ "digest": "4e9270847d568e729abc8e49d3bddf4109d9c7f6725f23426a5881f435eae85e",
+ "headline": "node-a 想访问本机的",
+ "scope": "SSH · tcp/22",
+ "direction": "入站（对方访问本机）",
+ "source": {
+  "role": "来源（对方）",
+  "name": "node-a",
+  "ip": "10.77.0.2",
+  "fingerprint": "SHA256:2854-b3da-e2bb-ddb2-7663-96ba-617e-5b24-13e9-0f43-9651-b7fd-9aa1-856f-d90f-1443",
+  "device_id": "dev-d18e91d3376a449478e305ef"
+ },
+ "destination": {
+  "role": "目的（本机）",
+  "name": "node-b",
+  "ip": "10.77.0.3",
+  "fingerprint": "SHA256:ad7d-52aa-1c07-0ae5-25bd-6314-4b63-00dc-00ce-837f-0fb7-5967-929e-3708-f207-bde4",
+  "device_id": "dev-0a66a82fa53b5d4ca5a4ded8"
+ },
+ "hint": "名称可以改。请按指纹确认对方是你认识的那台设备。",
+ "note": "",
+ "note_source": "对方写的说明（只供参考，核对以名称、地址与指纹为准）",
+ "warning": "",
+ "asked": "对方申请 8 小时",
+ "cap": "中央上限：8 小时",
+ "durations": [
+  "1h",
+  "8h"
+ ],
+ "duration_note": "更长的选项不可选：对方申请 8 小时",
+ "default": "8h",
+ "stage": "待本机处理",
+ "span": "申请 8 小时",
+ "effective": "本机此刻不放行：等待本机批准",
+ "path": "直连（本机观察）",
+ "can_decide": true
+}
