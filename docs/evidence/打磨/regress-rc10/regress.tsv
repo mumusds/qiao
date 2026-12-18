@@ -31,3 +31,4 @@ propagate	test/integration/m3a/propagate_lab.sh	0	2026-12-18T21:10:17Z	2026-12-1
 release	test/integration/m3a/release_lab.sh	0	2026-12-18T21:13:13Z	2026-12-18T21:14:29Z	76	（输出里没有“程序：”行，见该脚本的说明）
 upgrade	test/integration/m3a/upgrade_lab.sh	0	2026-12-18T21:14:29Z	2026-12-18T21:18:59Z	270	候选包 v1.0.0-rc.10（1fb26f41bfc3），发布根 SHA256:9dd28fdcbacc3e0aec26a0a56717615251fc4544a03834d6408ea7893e494fe0
 egress	test/integration/m3a/egress_lab.sh	0	2026-12-18T21:18:59Z	2026-12-18T21:24:08Z	309	候选包 v1.0.0-rc.10（1fb26f41bfc3），发布根 SHA256:9dd28fdcbacc3e0aec26a0a56717615251fc4544a03834d6408ea7893e494fe0
+scale	test/integration/m3a/scale_lab.sh	0	2026-12-18T21:24:30Z	2026-12-18T23:06:19Z	6109	候选包 v1.0.0-rc.10（1fb26f41bfc3），发布根 SHA256:9dd28fdcbacc3e0aec26a0a56717615251fc4544a03834d6408ea7893e494fe0
