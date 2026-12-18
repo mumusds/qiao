@@ -1,0 +1,14 @@
+19:07:45.942 iter=1 drop=1523ms RECOVERED 2083ms path=none
+19:08:29.942 iter=2 drop=1343ms RECOVERED 2114ms path=none
+19:09:16.990 iter=3 drop=896ms RECOVERED 2224ms path=relay
+19:10:05.739 iter=4 drop=1213ms RECOVERED 2924ms path=relay
+19:10:49.438 iter=5 drop=631ms RECOVERED 933ms path=none
+19:11:10.039 iter=6 drop=1275ms RECOVERED 2321ms path=none
+19:12:16.194 iter=7 drop=1123ms FAILED 20336ms path=none
+19:12:36.952 iter=8 drop=1218ms RECOVERED 2148ms path=none
+19:13:21.741 iter=9 drop=1470ms RECOVERED 2135ms path=none
+19:13:48.183 iter=10 drop=1581ms RECOVERED 5495ms path=relay
+19:14:33.015 iter=11 drop=852ms RECOVERED 2179ms path=none
+19:14:54.699 iter=12 drop=1562ms RECOVERED 2887ms path=relay
+19:16:01.373 iter=13 drop=1499ms FAILED 20696ms path=none
+19:16:21.841 iter=14 drop=988ms RECOVERED 1970ms path=none

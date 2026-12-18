@@ -1,0 +1,36 @@
+# 打开兜底（默认 30 秒）那一遍：各端的重建记录，以及第 15 轮 A 端重建前后的上游日志（调试构建，info 级；已去掉证书字段）。
+
+## A 端重建记录
+19:19:41.508Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=31s next_after=30s
+19:29:50.507Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=30s next_after=30s
+19:30:45.803Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=30s next_after=30s
+19:35:48.507Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=31s next_after=30s
+19:37:30.960Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=30s next_after=30s
+
+## B 端重建记录
+19:19:38.846Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=30s next_after=30s
+19:30:43.846Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=31s next_after=30s
+19:35:46.467Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=31s next_after=30s
+19:37:28.846Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=30s next_after=30s
+
+## C 端重建记录（应为空）
+
+## 第 15 轮：卡住期间（19:29:20～19:29:49）A 发出 CreateRelayRequest 5 次，收到中继控制消息 0 次；G 记“Failed to find target host info by ip” 36 次
+
+## 第 15 轮：A 端 19:29:50～19:29:51
+19:29:50.004Z level=INFO msg="Handshake timed out" vpnAddrs=[10.77.0.3] localIndex=3691192370 remoteIndex=0 udpAddrs=[192.0.2.20:4242] initiatorIndex=3691192370 durationNs=5962849983
+19:29:50.507Z level=WARN msg=到对端持续没有路径而经网关中继本该能通：重建到网关的会话 stuck_for=30s next_after=30s
+19:29:50.508Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.1] localIndex=2403349970 remoteIndex=0 udpAddrs=[192.0.2.1:4242] initiatorIndex=2403349970
+19:29:50.509Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.1] from=192.0.2.1:4242 initiatorIndex=2403349970 responderIndex=2446506321 durationNs=1283204 sentCachedPackets=0
+19:29:50.641Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.3] localIndex=1332790384 remoteIndex=0 udpAddr=192.0.2.20:4242 initiatorIndex=1332790384 error="sendto: operation not permitted"
+19:29:50.641Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.3] localIndex=1332790384 remoteIndex=0 udpAddrs=[] initiatorIndex=1332790384
+19:29:50.641Z level=INFO msg="Attempt to relay through hosts" vpnAddrs=[10.77.0.3] localIndex=1332790384 remoteIndex=0 relays=[10.77.0.1]
+19:29:50.641Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=3092199776 relay=10.77.0.1
+19:29:50.642Z level=INFO msg=handleCreateRelayResponse relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=3092199776 responderRelayIndex=4098480953 vpnAddrs=[10.77.0.1]
+19:29:50.741Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.3] from="192.0.2.1:4242 (relayed)" initiatorIndex=3143834224 responderIndex=306462931
+19:29:50.741Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.3] cached=false initiatorIndex=3143834224 responderIndex=306462931 relay=10.77.0.1
+19:29:50.904Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.3] from="192.0.2.1:4242 (relayed)" initiatorIndex=1332790384 responderIndex=1613412075 durationNs=262978456 sentCachedPackets=2
+19:29:51.219Z level=INFO msg="Host roamed to new udp ip/port." vpnAddrs=[10.77.0.3] localIndex=1332790384 remoteIndex=1613412075 udpAddr="" newAddr=192.0.2.20:4242
+19:29:51.507Z level=INFO msg=数据路径变化 peer=dev-7bba231e608fb6d81769eb22 from=none to=direct
+19:29:51.508Z level=INFO msg=规则已更新 peers=1 in=0 out=0
+19:29:51.511Z level=INFO msg=规则已更新 peers=1 in=0 out=1
