@@ -1,0 +1,352 @@
+17:04:46.622 iter=1 G down
+17:05:05.946 iter=1 block direct=10/10
+17:05:13.217 iter=1 G up none=4235ms jitter=2s
+17:05:15.827 iter=1 RECOVERED 2603ms
+17:05:40.821 iter=1 direct 24940ms
+17:05:42.825 iter=2 G down
+17:06:02.146 iter=2 block direct=10/10
+17:06:14.189 iter=2 G up none=10002ms jitter=1s
+17:06:16.034 iter=2 RECOVERED 1838ms
+17:06:42.194 iter=2 direct 25874ms
+17:06:44.199 iter=3 G down
+17:07:03.539 iter=3 block direct=10/10
+17:07:10.384 iter=3 G up none=5809ms jitter=0s
+17:07:11.693 iter=3 RECOVERED 1303ms
+17:07:39.256 iter=3 direct 27077ms
+17:07:41.259 iter=4 G down
+17:08:00.575 iter=4 block direct=10/10
+17:08:06.252 iter=4 G up none=4645ms jitter=0s
+17:08:07.630 iter=4 RECOVERED 1373ms
+17:08:35.266 iter=4 direct 26939ms
+17:08:37.270 iter=5 G down
+17:08:56.588 iter=5 block direct=10/10
+17:09:03.367 iter=5 G up none=5746ms jitter=0s
+17:09:04.330 iter=5 RECOVERED 957ms
+17:09:33.226 iter=5 direct 28415ms
+17:09:35.230 iter=6 G down
+17:09:54.564 iter=6 block direct=10/10
+17:10:07.363 iter=6 G up none=9763ms jitter=2s
+17:10:10.131 iter=6 RECOVERED 2763ms
+17:10:35.207 iter=6 direct 25037ms
+17:10:37.210 iter=7 G down
+17:10:56.528 iter=7 block direct=10/10
+17:11:04.392 iter=7 G up none=5827ms jitter=1s
+17:11:09.831 iter=7 RECOVERED 5432ms
+17:11:31.268 iter=7 direct 20935ms
+17:11:33.271 iter=8 G down
+17:11:52.599 iter=8 block direct=10/10
+17:12:06.287 iter=8 G up none=10652ms jitter=2s
+17:12:06.831 iter=8 RECOVERED 538ms
+17:12:33.291 iter=8 direct 25970ms
+17:12:35.294 iter=9 G down
+17:12:54.591 iter=9 block direct=10/10
+17:13:03.391 iter=9 G up none=5766ms jitter=2s
+17:13:04.701 iter=9 RECOVERED 1304ms
+17:13:29.760 iter=9 direct 24549ms
+17:13:31.764 iter=10 G down
+17:13:51.095 iter=10 block direct=10/10
+17:14:04.373 iter=10 G up none=10241ms jitter=2s
+17:14:06.964 iter=10 RECOVERED 2586ms
+17:14:31.336 iter=10 direct 24104ms
+17:14:33.339 iter=11 G down
+17:14:52.658 iter=11 block direct=10/10
+17:15:05.360 iter=11 G up none=10667ms jitter=1s
+17:15:06.672 iter=11 RECOVERED 1306ms
+17:15:34.210 iter=11 direct 26818ms
+17:15:36.214 iter=12 G down
+17:15:55.545 iter=12 block direct=10/10
+17:16:04.381 iter=12 G up none=5798ms jitter=2s
+17:16:08.254 iter=12 RECOVERED 3868ms
+17:16:30.304 iter=12 direct 21561ms
+17:16:32.308 iter=13 G down
+17:16:51.660 iter=13 block direct=10/10
+17:17:03.355 iter=13 G up none=10661ms jitter=0s
+17:17:04.662 iter=13 RECOVERED 1303ms
+17:17:06.275 iter=13 direct 905ms
+17:17:08.279 iter=14 G down
+17:17:27.612 iter=14 block direct=10/10
+17:17:38.204 iter=14 G up none=9559ms jitter=0s
+17:17:39.516 iter=14 RECOVERED 1307ms
+17:18:08.196 iter=14 direct 27960ms
+17:18:10.199 iter=15 G down
+17:18:29.506 iter=15 block direct=10/10
+17:18:40.188 iter=15 G up none=9643ms jitter=0s
+17:18:40.934 iter=15 RECOVERED 740ms
+17:18:42.181 iter=15 direct 960ms
+17:18:44.186 iter=16 G down
+17:19:03.515 iter=16 block direct=10/10
+17:19:15.265 iter=16 G up none=10714ms jitter=0s
+17:19:16.580 iter=16 RECOVERED 1309ms
+17:19:44.022 iter=16 direct 26941ms
+17:19:46.026 iter=17 G down
+17:20:05.348 iter=17 block direct=10/10
+17:20:13.296 iter=17 G up none=4911ms jitter=2s
+17:20:17.157 iter=17 RECOVERED 3855ms
+17:20:43.157 iter=17 direct 25945ms
+17:20:45.161 iter=18 G down
+17:21:04.526 iter=18 block direct=10/10
+17:21:17.233 iter=18 G up none=9663ms jitter=2s
+17:21:18.032 iter=18 RECOVERED 793ms
+17:21:19.227 iter=18 direct 919ms
+17:21:21.231 iter=19 G down
+17:21:40.527 iter=19 block direct=10/10
+17:21:54.392 iter=19 G up none=10823ms jitter=2s
+17:21:57.130 iter=19 RECOVERED 2732ms
+17:22:22.260 iter=19 direct 25081ms
+17:22:24.263 iter=20 G down
+17:22:43.568 iter=20 block direct=10/10
+17:22:51.262 iter=20 G up none=4659ms jitter=2s
+17:22:53.860 iter=20 RECOVERED 2592ms
+17:23:21.334 iter=20 direct 27427ms
+17:23:23.338 iter=21 G down
+17:23:42.621 iter=21 block direct=10/10
+17:23:48.204 iter=21 G up none=3549ms jitter=1s
+17:23:49.830 iter=21 RECOVERED 1620ms
+17:24:17.303 iter=21 direct 26984ms
+17:24:19.306 iter=22 G down
+17:24:38.617 iter=22 block direct=10/10
+17:24:44.340 iter=22 G up none=4681ms jitter=0s
+17:24:46.431 iter=22 RECOVERED 2085ms
+17:25:13.270 iter=22 direct 25915ms
+17:25:15.274 iter=23 G down
+17:25:34.601 iter=23 block direct=10/10
+17:25:41.199 iter=23 G up none=5563ms jitter=0s
+17:25:44.031 iter=23 RECOVERED 2826ms
+17:26:10.370 iter=23 direct 26071ms
+17:26:12.374 iter=24 G down
+17:26:31.667 iter=24 block direct=10/10
+17:26:37.388 iter=24 G up none=4686ms jitter=0s
+17:26:38.698 iter=24 RECOVERED 1305ms
+17:27:06.191 iter=24 direct 27439ms
+17:27:08.194 iter=25 G down
+17:27:27.507 iter=25 block direct=10/10
+17:27:35.250 iter=25 G up none=4700ms jitter=2s
+17:30:59.696 iter=25 FAILED 40s path=none
+17:31:19.734 iter=25 after +20s path=none
+17:31:30.808 iter=25 not relay: none
+17:31:31.302 iter=25 direct 463ms
+17:31:33.306 iter=26 G down
+17:31:52.621 iter=26 block direct=10/10
+17:32:06.319 iter=26 G up none=10662ms jitter=2s
+17:32:07.630 iter=26 RECOVERED 1305ms
+17:32:33.213 iter=26 direct 25094ms
+17:32:35.217 iter=27 G down
+17:32:54.523 iter=27 block direct=10/10
+17:33:08.184 iter=27 G up none=10627ms jitter=2s
+17:33:13.330 iter=27 RECOVERED 5140ms
+17:33:34.158 iter=27 direct 20778ms
+17:33:36.161 iter=28 G down
+17:33:55.473 iter=28 block direct=10/10
+17:34:07.289 iter=28 G up none=9780ms jitter=1s
+17:34:08.130 iter=28 RECOVERED 835ms
+17:34:35.203 iter=28 direct 27028ms
+17:34:37.207 iter=29 G down
+17:34:56.500 iter=29 block direct=10/10
+17:35:08.316 iter=29 G up none=9781ms jitter=1s
+17:35:09.131 iter=29 RECOVERED 809ms
+17:35:37.049 iter=29 direct 27861ms
+17:35:39.052 iter=30 G down
+17:35:58.369 iter=30 block direct=10/10
+17:36:06.290 iter=30 G up none=4890ms jitter=2s
+17:36:10.332 iter=30 RECOVERED 4036ms
+17:36:34.102 iter=30 direct 22822ms
+17:36:36.106 iter=31 G down
+17:36:55.424 iter=31 block direct=10/10
+17:37:02.266 iter=31 G up none=5808ms jitter=0s
+17:37:04.431 iter=31 RECOVERED 2160ms
+17:37:31.302 iter=31 direct 25951ms
+17:37:33.306 iter=32 G down
+17:37:52.596 iter=32 block direct=10/10
+17:37:58.308 iter=32 G up none=4675ms jitter=0s
+17:38:00.899 iter=32 RECOVERED 2585ms
+17:38:31.231 iter=32 direct 29832ms
+17:38:33.236 iter=33 G down
+17:38:52.533 iter=33 block direct=10/10
+17:39:00.231 iter=33 G up none=4665ms jitter=2s
+17:39:04.095 iter=33 RECOVERED 3858ms
+17:39:31.226 iter=33 direct 27091ms
+17:39:33.229 iter=34 G down
+17:39:52.556 iter=34 block direct=10/10
+17:40:04.245 iter=34 G up none=10657ms jitter=0s
+17:40:04.826 iter=34 RECOVERED 575ms
+17:40:33.197 iter=34 direct 27881ms
+17:40:35.201 iter=35 G down
+17:40:54.507 iter=35 block direct=10/10
+17:41:06.179 iter=35 G up none=10639ms jitter=0s
+17:41:12.600 iter=35 RECOVERED 6415ms
+17:41:35.299 iter=35 direct 21983ms
+17:41:37.303 iter=36 G down
+17:41:56.617 iter=36 block direct=10/10
+17:42:11.198 iter=36 G up none=11546ms jitter=2s
+17:42:11.831 iter=36 RECOVERED 627ms
+17:42:38.325 iter=36 direct 26010ms
+17:42:40.329 iter=37 G down
+17:42:59.655 iter=37 block direct=10/10
+17:43:07.375 iter=37 G up none=6688ms jitter=0s
+17:43:08.331 iter=37 RECOVERED 951ms
+17:43:36.345 iter=37 direct 27966ms
+17:43:38.348 iter=38 G down
+17:43:57.651 iter=38 block direct=10/10
+17:44:08.306 iter=38 G up none=9621ms jitter=0s
+17:44:10.894 iter=38 RECOVERED 2581ms
+17:44:11.175 iter=38 direct 240ms
+17:44:13.179 iter=39 G down
+17:44:32.500 iter=39 block direct=10/10
+17:44:45.246 iter=39 G up none=10711ms jitter=1s
+17:44:46.034 iter=39 RECOVERED 782ms
+17:44:47.206 iter=39 direct 903ms
+17:44:49.209 iter=40 G down
+17:45:08.553 iter=40 block direct=10/10
+17:45:21.311 iter=40 G up none=10724ms jitter=1s
+17:45:22.933 iter=40 RECOVERED 1617ms
+17:45:49.293 iter=40 direct 26077ms
+17:45:51.297 iter=41 G down
+17:46:10.605 iter=41 block direct=10/10
+17:46:16.211 iter=41 G up none=3571ms jitter=1s
+17:46:16.893 iter=41 RECOVERED 677ms
+17:46:18.316 iter=41 direct 1347ms
+17:46:20.320 iter=42 G down
+17:46:39.627 iter=42 block direct=10/10
+17:46:50.341 iter=42 G up none=9671ms jitter=0s
+17:46:52.034 iter=42 RECOVERED 1685ms
+17:47:19.268 iter=42 direct 26960ms
+17:47:21.272 iter=43 G down
+17:47:40.613 iter=43 block direct=10/10
+17:47:51.201 iter=43 G up none=7554ms jitter=2s
+17:47:53.803 iter=43 RECOVERED 2597ms
+17:48:15.355 iter=43 direct 21060ms
+17:48:17.358 iter=44 G down
+17:48:36.684 iter=44 block direct=10/10
+17:48:47.288 iter=44 G up none=9571ms jitter=0s
+17:48:48.596 iter=44 RECOVERED 1303ms
+17:49:16.152 iter=44 direct 27288ms
+17:49:18.156 iter=45 G down
+17:49:37.485 iter=45 block direct=10/10
+17:49:45.213 iter=45 G up none=4691ms jitter=2s
+17:49:46.533 iter=45 RECOVERED 1314ms
+17:50:15.269 iter=45 direct 28024ms
+17:50:17.273 iter=46 G down
+17:50:36.591 iter=46 block direct=10/10
+17:50:49.336 iter=46 G up none=10707ms jitter=1s
+17:50:54.477 iter=46 RECOVERED 5135ms
+17:51:16.335 iter=46 direct 21808ms
+17:51:18.339 iter=47 G down
+17:51:37.732 iter=47 block direct=10/10
+17:51:50.265 iter=47 G up none=10494ms jitter=1s
+17:51:52.876 iter=47 RECOVERED 2604ms
+17:52:18.320 iter=47 direct 24943ms
+17:52:20.323 iter=48 G down
+17:52:39.645 iter=48 block direct=10/10
+17:52:49.257 iter=48 G up none=7572ms jitter=1s
+17:52:50.831 iter=48 RECOVERED 1569ms
+17:53:17.354 iter=48 direct 26475ms
+17:53:19.358 iter=49 G down
+17:53:38.670 iter=49 block direct=10/10
+17:53:49.242 iter=49 G up none=9537ms jitter=0s
+17:53:50.173 iter=49 RECOVERED 925ms
+17:53:50.901 iter=49 direct 681ms
+17:53:52.904 iter=50 G down
+17:54:12.212 iter=50 block direct=10/10
+17:54:26.345 iter=50 G up none=11094ms jitter=2s
+17:54:27.324 iter=50 RECOVERED 972ms
+17:54:53.365 iter=50 direct 25550ms
+17:54:55.369 iter=51 G down
+17:55:14.718 iter=51 block direct=10/10
+17:55:26.250 iter=51 G up none=9491ms jitter=1s
+17:55:28.870 iter=51 RECOVERED 2611ms
+17:55:55.344 iter=51 direct 25985ms
+17:55:57.348 iter=52 G down
+17:56:16.714 iter=52 block direct=10/10
+17:56:25.002 iter=52 G up none=5251ms jitter=2s
+17:56:26.318 iter=52 RECOVERED 1310ms
+17:56:56.216 iter=52 direct 29847ms
+17:56:58.220 iter=53 G down
+17:57:17.561 iter=53 block direct=10/10
+17:57:31.327 iter=53 G up none=10732ms jitter=2s
+17:57:33.914 iter=53 RECOVERED 2583ms
+17:57:56.160 iter=53 direct 22201ms
+17:57:58.163 iter=54 G down
+17:58:17.546 iter=54 block direct=10/10
+17:58:26.197 iter=54 G up none=5613ms jitter=2s
+17:58:30.070 iter=54 RECOVERED 3868ms
+17:58:52.330 iter=54 direct 21990ms
+17:58:54.334 iter=55 G down
+17:59:13.645 iter=55 block direct=10/10
+17:59:19.808 iter=55 G up none=5129ms jitter=0s
+17:59:21.117 iter=55 RECOVERED 1304ms
+17:59:22.291 iter=55 direct 908ms
+17:59:24.295 iter=56 G down
+17:59:43.625 iter=56 block direct=10/10
+17:59:55.368 iter=56 G up none=9706ms jitter=1s
+17:59:56.231 iter=56 RECOVERED 857ms
+17:59:58.310 iter=56 direct 1362ms
+18:00:00.314 iter=57 G down
+18:00:19.616 iter=57 block direct=10/10
+18:00:31.385 iter=57 G up none=10734ms jitter=0s
+18:00:33.031 iter=57 RECOVERED 1640ms
+18:00:57.281 iter=57 direct 23980ms
+18:00:59.286 iter=58 G down
+18:01:18.620 iter=58 block direct=10/10
+18:01:26.265 iter=58 G up none=5605ms jitter=1s
+18:01:28.032 iter=58 RECOVERED 1761ms
+18:01:29.231 iter=58 direct 919ms
+18:01:31.234 iter=59 G down
+18:01:50.572 iter=59 block direct=10/10
+18:01:57.337 iter=59 G up none=4729ms jitter=1s
+18:01:59.921 iter=59 RECOVERED 2578ms
+18:02:26.309 iter=59 direct 26332ms
+18:02:28.312 iter=60 G down
+18:02:47.634 iter=60 block direct=10/10
+18:02:56.279 iter=60 G up none=7612ms jitter=0s
+18:02:57.586 iter=60 RECOVERED 1303ms
+18:03:23.198 iter=60 direct 24903ms
+18:03:25.202 iter=61 G down
+18:03:44.509 iter=61 block direct=10/10
+18:03:55.340 iter=61 G up none=9796ms jitter=0s
+18:03:56.648 iter=61 RECOVERED 1303ms
+18:04:24.343 iter=61 direct 26984ms
+18:04:26.346 iter=62 G down
+18:04:45.660 iter=62 block direct=10/10
+18:04:58.373 iter=62 G up none=9676ms jitter=2s
+18:05:01.138 iter=62 RECOVERED 2758ms
+18:05:26.195 iter=62 direct 24983ms
+18:05:28.200 iter=63 G down
+18:05:47.557 iter=63 block direct=10/10
+18:05:59.328 iter=63 G up none=10733ms jitter=0s
+18:06:00.641 iter=63 RECOVERED 1307ms
+18:06:02.059 iter=63 direct 691ms
+18:06:04.063 iter=64 G down
+18:06:23.388 iter=64 block direct=10/10
+18:06:29.354 iter=64 G up none=4929ms jitter=0s
+18:06:33.224 iter=64 RECOVERED 3864ms
+18:06:58.367 iter=64 direct 25095ms
+18:07:00.371 iter=65 G down
+18:07:19.693 iter=65 block direct=10/10
+18:07:32.289 iter=65 G up none=9559ms jitter=2s
+18:07:32.932 iter=65 RECOVERED 637ms
+18:07:59.195 iter=65 direct 25994ms
+18:08:01.200 iter=66 G down
+18:08:20.513 iter=66 block direct=10/10
+18:08:28.212 iter=66 G up none=4663ms jitter=2s
+18:08:32.231 iter=66 RECOVERED 4013ms
+18:08:56.297 iter=66 direct 23349ms
+18:08:58.301 iter=67 G down
+18:09:17.635 iter=67 block direct=10/10
+18:09:24.812 iter=67 G up none=5137ms jitter=1s
+18:09:25.830 iter=67 RECOVERED 1011ms
+18:09:53.310 iter=67 direct 27426ms
+18:09:55.314 iter=68 G down
+18:10:14.666 iter=68 block direct=10/10
+18:10:23.298 iter=68 G up none=7596ms jitter=0s
+18:10:24.332 iter=68 RECOVERED 1028ms
+18:10:52.361 iter=68 direct 27736ms
+18:10:54.365 iter=69 G down
+18:11:13.740 iter=69 block direct=10/10
+18:11:20.363 iter=69 G up none=3587ms jitter=2s
+18:11:22.957 iter=69 RECOVERED 2588ms
+18:11:51.352 iter=69 direct 28336ms
+18:11:53.356 iter=70 G down
+18:12:12.672 iter=70 block direct=10/10
+18:12:24.185 iter=70 G up none=8475ms jitter=2s
+18:12:26.799 iter=70 RECOVERED 2608ms
+18:12:49.364 iter=70 direct 22064ms

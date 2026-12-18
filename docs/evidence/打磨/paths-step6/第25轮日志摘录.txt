@@ -1,0 +1,70 @@
+# 第 25 轮（2026-12-18，UTC）三端上游日志摘录。来自调试构建（上游日志级别临时调到 info，未入库）。
+# 地址：G=10.77.0.1（192.0.2.1）A=10.77.0.2（192.0.2.10）B=10.77.0.3（192.0.2.20）。已去掉证书字段；完整日志不入库。
+
+## 网关 G，17:27:35～17:27:38，以及 17:27:41 的转发失败
+17:27:35.320Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.2] from=192.0.2.10:4242 initiatorIndex=2428169210 responderIndex=3762202110
+17:27:35.320Z level=INFO msg="Taking new handshake" vpnAddrs=[10.77.0.2] localIndex=2805191591 remoteIndex=2875992667
+17:27:35.320Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.2] cached=false initiatorIndex=2428169210 responderIndex=3762202110 from=192.0.2.10:4242
+17:27:35.573Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.3] from=192.0.2.20:4242 initiatorIndex=266882065 responderIndex=558575162
+17:27:35.573Z level=INFO msg="Taking new handshake" vpnAddrs=[10.77.0.3] localIndex=389656318 remoteIndex=166865725
+17:27:35.573Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.3] cached=false initiatorIndex=266882065 responderIndex=558575162 from=192.0.2.20:4242
+17:27:35.574Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.3 relayTo=10.77.0.2 initiatorRelayIndex=2595178615 vpnAddrs=[10.77.0.3]
+17:27:35.574Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.3 relayTo=10.77.0.2 initiatorRelayIndex=3429690402 responderRelayIndex=0 vpnAddr=10.77.0.2
+17:27:35.673Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.3 relayTo=10.77.0.2 initiatorRelayIndex=2595178615 vpnAddrs=[10.77.0.3]
+17:27:35.673Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.3 relayTo=10.77.0.2 initiatorRelayIndex=3429690402 responderRelayIndex=0 vpnAddr=10.77.0.2
+17:27:36.321Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.2] from=192.0.2.10:4242 initiatorIndex=2428169210 responderIndex=2322960716
+17:27:36.321Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.2] cached=true initiatorIndex=2428169210 responderIndex=3762202110 from=192.0.2.10:4242
+17:27:36.323Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=4215742524 vpnAddrs=[10.77.0.2]
+17:27:36.323Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=0 vpnAddr=10.77.0.3
+17:27:36.323Z level=INFO msg=handleCreateRelayResponse relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=2595178615 vpnAddrs=[10.77.0.3]
+17:27:37.832Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=4215742524 vpnAddrs=[10.77.0.2]
+17:27:37.832Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=0 vpnAddr=10.77.0.3
+17:27:37.832Z level=INFO msg=handleCreateRelayResponse relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=2595178615 vpnAddrs=[10.77.0.3]
+17:27:41.324Z level=INFO msg="Failed to find target host info by ip" vpnAddrs=[10.77.0.3] localIndex=558575162 remoteIndex=266882065 relayTo=10.77.0.2 relayFrom=10.77.0.3 error="unable to find host with relay"
+17:27:41.573Z level=INFO msg="Failed to find target host info by ip" vpnAddrs=[10.77.0.3] localIndex=558575162 remoteIndex=266882065 relayTo=10.77.0.2 relayFrom=10.77.0.3 error="unable to find host with relay"
+
+## 端点 B，17:27:34～17:27:41
+17:27:34.073Z level=INFO msg="Tunnel status" vpnAddrs=[10.77.0.2] localIndex=4179313519 remoteIndex=945881078 tunnelCheck="map[method:active state:dead]"
+17:27:34.572Z level=INFO msg="Handshake timed out" vpnAddrs=[10.77.0.1] localIndex=2194452489 remoteIndex=0 udpAddrs=[192.0.2.1:4242] initiatorIndex=2194452489 durationNs=6994202789
+17:27:34.579Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.1] localIndex=266882065 remoteIndex=0 udpAddrs=[192.0.2.1:4242] initiatorIndex=266882065
+17:27:34.579Z level=INFO msg=数据路径变化 peer=dev-5379967b5be0406803d86758 from=direct to=none
+17:27:35.574Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.1] from=192.0.2.1:4242 initiatorIndex=266882065 responderIndex=558575162 durationNs=995077740 sentCachedPackets=1
+17:27:35.574Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.2] localIndex=2817273483 remoteIndex=0 udpAddrs=[192.0.2.10:4242] initiatorIndex=2817273483
+17:27:35.574Z level=INFO msg="Attempt to relay through hosts" vpnAddrs=[10.77.0.2] localIndex=2817273483 remoteIndex=0 relays=[10.77.0.1]
+17:27:35.574Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.3 relayTo=10.77.0.2 initiatorRelayIndex=2595178615 relay=10.77.0.1
+17:27:36.323Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 vpnAddrs=[10.77.0.1]
+17:27:36.323Z level=INFO msg="send CreateRelayResponse" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=2595178615 vpnAddrs=[10.77.0.1]
+17:27:37.832Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 vpnAddrs=[10.77.0.1]
+17:27:37.832Z level=INFO msg="send CreateRelayResponse" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=2595178615 vpnAddrs=[10.77.0.1]
+17:27:40.172Z level=INFO msg="Handshake timed out" vpnAddrs=[10.77.0.2] localIndex=2817273483 remoteIndex=0 udpAddrs=[192.0.2.10:4242] initiatorIndex=2817273483 durationNs=5593478409
+17:27:41.324Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.2] localIndex=2634388783 remoteIndex=0 udpAddrs=[192.0.2.10:4242] initiatorIndex=2634388783
+17:27:41.324Z level=INFO msg="Attempt to relay through hosts" vpnAddrs=[10.77.0.2] localIndex=2634388783 remoteIndex=0 relays=[10.77.0.1]
+17:27:41.324Z level=INFO msg="Send handshake via relay" vpnAddrs=[10.77.0.2] localIndex=2634388783 remoteIndex=0 relay=10.77.0.1
+17:27:41.621Z level=INFO msg=handleCreateRelayRequest relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 vpnAddrs=[10.77.0.1]
+17:27:41.621Z level=INFO msg="send CreateRelayResponse" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=2123714483 responderRelayIndex=2595178615 vpnAddrs=[10.77.0.1]
+
+## 端点 A，17:27:30～17:27:44
+17:27:30.620Z level=INFO msg="Handshake timed out" vpnAddrs=[10.77.0.1] localIndex=3752867187 remoteIndex=0 udpAddrs=[192.0.2.1:4242] initiatorIndex=3752867187 durationNs=6484457610
+17:27:30.886Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.1] localIndex=2428169210 remoteIndex=0 udpAddrs=[192.0.2.1:4242] initiatorIndex=2428169210
+17:27:31.620Z level=INFO msg="Tunnel status" vpnAddrs=[10.77.0.3] localIndex=945881078 remoteIndex=4179313519 tunnelCheck="map[method:active state:dead]"
+17:27:32.135Z level=INFO msg=数据路径变化 peer=dev-9b4bb27f1d6c761cb7153f19 from=direct to=none
+17:27:36.322Z level=INFO msg="Handshake message received" vpnAddrs=[10.77.0.1] from=192.0.2.1:4242 initiatorIndex=2428169210 responderIndex=3762202110 durationNs=5436254573 sentCachedPackets=2
+17:27:36.322Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.3] localIndex=4069458817 remoteIndex=0 udpAddr=192.0.2.20:4242 initiatorIndex=4069458817 error="sendto: operation not permitted"
+17:27:36.322Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.3] localIndex=4069458817 remoteIndex=0 udpAddrs=[] initiatorIndex=4069458817
+17:27:36.322Z level=INFO msg="Attempt to relay through hosts" vpnAddrs=[10.77.0.3] localIndex=4069458817 remoteIndex=0 relays=[10.77.0.1]
+17:27:36.322Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=4215742524 relay=10.77.0.1
+17:27:36.720Z level=INFO msg="Handshake timed out" vpnAddrs=[10.77.0.3] localIndex=4069458817 remoteIndex=0 udpAddrs=[192.0.2.20:4242] initiatorIndex=4069458817 durationNs=4584913624
+17:27:37.832Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.3] localIndex=3426576745 remoteIndex=0 udpAddr=192.0.2.20:4242 initiatorIndex=3426576745 error="sendto: operation not permitted"
+17:27:37.832Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.3] localIndex=3426576745 remoteIndex=0 udpAddrs=[] initiatorIndex=3426576745
+17:27:37.832Z level=INFO msg="Attempt to relay through hosts" vpnAddrs=[10.77.0.3] localIndex=3426576745 remoteIndex=0 relays=[10.77.0.1]
+17:27:37.832Z level=INFO msg="Re-send CreateRelay request" vpnAddrs=[10.77.0.3] localIndex=3426576745 remoteIndex=0 relay=10.77.0.1
+17:27:37.832Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=4215742524 relay=10.77.0.1
+17:27:43.720Z level=INFO msg="Handshake timed out" vpnAddrs=[10.77.0.3] localIndex=3426576745 remoteIndex=0 udpAddrs=[192.0.2.20:4242] initiatorIndex=3426576745 durationNs=5889361801
+17:27:44.221Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.3] localIndex=1023907368 remoteIndex=0 udpAddr=192.0.2.20:4242 initiatorIndex=1023907368 error="sendto: operation not permitted"
+17:27:44.221Z level=INFO msg="Handshake message sent" vpnAddrs=[10.77.0.3] localIndex=1023907368 remoteIndex=0 udpAddrs=[] initiatorIndex=1023907368
+17:27:44.221Z level=INFO msg="Attempt to relay through hosts" vpnAddrs=[10.77.0.3] localIndex=1023907368 remoteIndex=0 relays=[10.77.0.1]
+17:27:44.221Z level=INFO msg="Re-send CreateRelay request" vpnAddrs=[10.77.0.3] localIndex=1023907368 remoteIndex=0 relay=10.77.0.1
+17:27:44.222Z level=INFO msg="send CreateRelayRequest" relayFrom=10.77.0.2 relayTo=10.77.0.3 initiatorRelayIndex=4215742524 relay=10.77.0.1
+
+## 整个卡住期间（17:27:35～17:31:30）的计数
+A 发出 CreateRelayRequest：37 次；A 收到中继控制消息：0 次；G 发给 A 的 CreateRelayResponse：0 次；G 记“Failed to find target host info by ip”：308 次
