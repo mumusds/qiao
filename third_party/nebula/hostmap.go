@@ -751,7 +751,8 @@ func (i *HostInfo) TryPromoteBest(preferredRanges []netip.Prefix, ifce *Interfac
 		}
 
 		// qiao：经中继的会话向候选地址发测试包，受回切冷却与探测间隔约束（qiao_promote.go）
-		if remote.IsValid() || ifce.qiaoPromote.allow(i.vpnAddrs[0], time.Now()) {
+		// 没有候选地址时不问名额：问了就排下一次并把间隔翻倍，却一个包也发不出去。
+		if remote.IsValid() || (i.remotes.qiaoHasAddrs(preferredRanges) && ifce.qiaoPromote.allow(i.vpnAddrs[0], time.Now())) {
 			i.remotes.ForEach(preferredRanges, func(addr netip.AddrPort, preferred bool) {
 				if remote.IsValid() && (!addr.IsValid() || !preferred) {
 					return

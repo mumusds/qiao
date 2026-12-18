@@ -109,3 +109,16 @@ func (p *qiaoPromote) allow(addr netip.Addr, now time.Time) bool {
 	s.next = now.Add(s.every)
 	return true
 }
+
+// qiaoHasAddrs 报告 r 里此刻有没有可以探测的候选地址（与 ForEach 遍历的是同一份）。
+// TryPromoteBest 在向 qiaoPromote 要探测名额之前先问它：候选为空（例如经中继握手建起会话时
+// 灯塔还没给过对端的地址）时不消耗名额，等有了候选，第一轮探测不会被白白推迟。
+func (r *RemoteList) qiaoHasAddrs(preferredRanges []netip.Prefix) bool {
+	if r == nil {
+		return false
+	}
+	r.Rebuild(preferredRanges)
+	r.RLock()
+	defer r.RUnlock()
+	return len(r.addrs) > 0
+}

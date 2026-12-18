@@ -69,3 +69,41 @@ func TestQiaoPromote(t *testing.T) {
 		t.Fatal("没有读到 qiao.promote_* 配置")
 	}
 }
+
+// 候选地址为空时 TryPromoteBest 不消耗探测名额（rc.8 回归里 failover 第 8 步偶发：冷却后的前三轮名额
+// 在候选为空时被用掉，第一批测试包推迟到约 65 秒）。
+func TestQiaoPromoteNoAddrsKeepsSlot(t *testing.T) {
+	peer := netip.MustParseAddr("10.77.0.3")
+	ifce := &Interface{}
+	ifce.tryPromoteEvery.Store(1)
+	ifce.reQueryEvery.Store(1 << 30)
+	ifce.qiaoPromote.cooldown.Store(int64(30 * time.Second))
+	ifce.qiaoPromote.interval.Store(int64(5 * time.Second))
+	ifce.qiaoPromote.max.Store(int64(20 * time.Second))
+
+	rl := NewRemoteList([]netip.Addr{peer}, nil)
+	if rl.qiaoHasAddrs(nil) {
+		t.Fatal("新建的地址表不应有候选")
+	}
+	h := &HostInfo{vpnAddrs: []netip.Addr{peer}, remotes: rl} // remote 无效：会话经中继
+	for i := 0; i < 5; i++ {
+		h.TryPromoteBest(nil, ifce)
+	}
+	ifce.qiaoPromote.mu.Lock()
+	_, spent := ifce.qiaoPromote.peers[peer]
+	ifce.qiaoPromote.mu.Unlock()
+	if spent {
+		t.Fatal("候选为空时不应向 qiaoPromote 要名额")
+	}
+	if !ifce.qiaoPromote.allow(peer, time.Now()) {
+		t.Fatal("候选为空期间名额被消耗了")
+	}
+
+	rl.LearnRemote(peer, netip.MustParseAddrPort("192.0.2.9:4242"))
+	if !rl.qiaoHasAddrs(nil) {
+		t.Fatal("学到地址后应有候选")
+	}
+	if (*RemoteList)(nil).qiaoHasAddrs(nil) {
+		t.Fatal("空指针不应有候选")
+	}
+}

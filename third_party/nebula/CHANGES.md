@@ -78,7 +78,7 @@ qiao 自写的替身，接口与上游用到的 `go-metrics` 子集相同：计�
 | `qiao_lhfilter_test.go`（新） | 拒绝时不应答、不发打洞通知；允许时照常应答；未设置时与上游相同 | 回归 |
 | `qiao_probe.go`（新） | `Control.QiaoRequestLivenessCheck`：把一条已有会话标记为“有发出”，让上游自己的失效检测在下一个周期核对它 | 上游不检查空闲会话，路径断了要等下一次业务流量才发现；显示当前路径与“无可用路径”诊断需要它（NET-01、T32）。它不发包、不建会话、不改判定条件 |
 | `interface.go`（M2-B） | 结构体加一个字段 `qiaoPromote`；`RegisterConfigChangeCallbacks` 启动时读一次、并登记重载 `qiaoReloadPromote` | 回切冷却与探测频率上限（NET-01；规格“直连探测……限制探测频率”；补充与勘误第 2 节）。配置里没有 `qiao.promote_*` 键时三个值为 0，行为与上游相同 |
-| `hostmap.go`（M2-B） | `TryPromoteBest`：会话经中继时，向候选地址发测试包的那段 `ForEach` 外面加一道 `qiaoPromote.allow` 检查（灯塔重查不受影响）；会话已是直连时清掉该对端的记录。`unlockedInnerAddHostInfo`：经中继的会话顶替直连会话时记一次“失去直连” | 同上。只少发测试包，不改握手、认证与“收到经认证的直连应答即切回”（受保护的 `outside.go`） |
+| `hostmap.go`（M2-B） | `TryPromoteBest`：会话经中继时，向候选地址发测试包的那段 `ForEach` 外面加一道 `qiaoPromote.allow` 检查（灯塔重查不受影响）；会话已是直连时清掉该对端的记录。候选地址为空时不问 `allow`（`RemoteList.qiaoHasAddrs`，在 `qiao_promote.go`；2026-12-18 加）：问了会排下一次并把间隔翻倍，却发不出包，rc.8 回归里 failover 第 8 步因此偶发地把第一批测试包推迟到约 65 秒。`unlockedInnerAddHostInfo`：经中继的会话顶替直连会话时记一次“失去直连” | 同上。只少发测试包，不改握手、认证与“收到经认证的直连应答即切回”（受保护的 `outside.go`） |
 | `connection_manager.go`（M2-B） | 判定主会话失效的分支里加 3 行：失效的是直连会话就记一次“失去直连” | 同上 |
 | `qiao_promote.go`（新） | `qiaoPromote`：按对端组网地址记失去直连的时刻；冷却期内不探测，之后按起始间隔、每次翻倍、到上限的间隔探测；计数原子化，没有记录时直连会话的快路径不加锁 | 同上 |
 | `qiao_promote_test.go`（新） | 未配置时不限制；冷却、退避序列、按对端分开、回到直连后重置；配置键读取 | 回归 |
