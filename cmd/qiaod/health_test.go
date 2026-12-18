@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,5 +193,39 @@ func TestAuditState(t *testing.T) {
 	}
 	if got, _ := ipc.AuditText(&ipc.Status{Audit: a}); !strings.Contains(got, "第 4 批") {
 		t.Fatalf("显示文字 %q", got)
+	}
+}
+
+// 建中继卡死的兜底：卡满时长才重建，连续重建的间隔翻倍到 8 倍为止，没有卡住的对端或关闭时不重建并归零。
+func TestGwResetDue(t *testing.T) {
+	const after = 30 * time.Second
+	t0 := time.Unix(1_700_000_000, 0)
+	var g gwReset
+	if g.due(time.Time{}, t0, after) {
+		t.Fatal("没有卡住的对端也重建了")
+	}
+	if g.due(t0, t0.Add(29*time.Second), after) {
+		t.Fatal("没卡满时长就重建了")
+	}
+	if g.due(t0, t0.Add(time.Hour), 0) {
+		t.Fatal("关闭时也重建了")
+	}
+	// 每次重建后调用方把起点挪到当下；这里照做，看间隔。
+	now, since := t0.Add(after), t0
+	var gaps []time.Duration
+	last := now
+	for i := 0; i < 6; i++ {
+		for !g.due(since, now, after) {
+			now = now.Add(time.Second)
+		}
+		gaps = append(gaps, now.Sub(last))
+		last, since = now, now
+	}
+	want := []time.Duration{0, 30 * time.Second, 60 * time.Second, 120 * time.Second, 240 * time.Second, 240 * time.Second}
+	if !slices.Equal(gaps, want) {
+		t.Fatalf("重建间隔 = %v，应为 %v", gaps, want)
+	}
+	if g.due(time.Time{}, now, after); g.every != 0 || !g.next.IsZero() {
+		t.Fatal("对端恢复后间隔没有归零")
 	}
 }

@@ -57,6 +57,7 @@ type options struct {
 	certOverlap, certWarn        time.Duration
 	promoteCool, promoteMax      time.Duration
 	retryMax                     time.Duration
+	relayResetAfter              time.Duration
 	tunBuf                       int
 	guardEvery                   time.Duration
 }
@@ -93,6 +94,7 @@ func main() {
 	fs.DurationVar(&o.promoteCool, "promote-cooldown", tunnel.DefaultPromoteCooldown, "直连失效后这么久之内不探测直连、留在中继上（NET-01 回切冷却）")
 	fs.DurationVar(&o.promoteMax, "promote-interval-max", tunnel.DefaultPromoteIntervalMax, "冷却之后探测直连的间隔上限：从 5 秒（不超过上限）起每次翻倍（NET-01、规格“限制探测频率”）")
 	fs.DurationVar(&o.retryMax, "retry-interval-max", 8*time.Second, "到对端没有可用数据路径时自动重试的间隔上限：从 --probe-interval 起每次翻倍（规格 L328 退避重试；受 NFR-04 网络恢复后 10 秒内重连约束）")
+	fs.DurationVar(&o.relayResetAfter, "relay-reset-after", 30*time.Second, "到对端持续这么久没有数据路径、而网关连着、中继开着、网关报它在线时，重建本机到网关的会话再试（建中继卡死的兜底；连续重建的间隔每次翻倍，到 8 倍为止）；0 = 关闭")
 	fs.DurationVar(&o.guardEvery, "guard-interval", 10*time.Second, "每隔多久从内核读回一次出站保护，被别的工具清掉时重装；装不回去则暂停全部业务（CL-04；范围 1s～60s）")
 	fs.IntVar(&o.tunBuf, "tunnel-buffer", tunnel.DefaultSocketBuffer, "隧道 UDP 套接字的收、发缓冲各多少字节，接住突发（NFR-05）；0 = 用系统默认")
 	fs.Parse(os.Args[1:])
@@ -113,6 +115,9 @@ func main() {
 	// 探测间隔也是“会话出示的证书不是登记的那张”被发现并拆除的最长间隔，所以有上限。
 	if o.probeEvery > time.Minute {
 		cli.Die(program, cli.ExitUsage, errors.New("--probe-interval 不能超过 1 分钟"))
+	}
+	if o.relayResetAfter != 0 && o.relayResetAfter < 5*time.Second {
+		cli.Die(program, cli.ExitUsage, errors.New("--relay-reset-after 须为 0（关闭）或不少于 5 秒"))
 	}
 	if o.guardEvery < time.Second || o.guardEvery > time.Minute {
 		cli.Die(program, cli.ExitUsage, errors.New("--guard-interval 须在 1 秒～1 分钟之间"))

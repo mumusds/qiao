@@ -122,6 +122,7 @@ type daemon struct {
 	sent     chan []sendResult
 	sendBusy bool
 	sendMore bool
+	gwReset  gwReset
 }
 
 // retryState 是到一个对端的退避重试（规格 L328）：间隔从探测周期起每次翻倍，到 --retry-interval-max 为止。
@@ -130,6 +131,33 @@ type retryState struct {
 	next    time.Time
 	every   time.Duration
 	certBad bool // 对端出示过与登记不符的证书，会话被拆除
+	// stuck：从这一刻起，到它没有路径、而经网关中继本该能通（网关连着、中继开着、网关报它在线）。零值 = 不是这种情况。
+	stuck time.Time
+}
+
+// gwReset 是“中继本该能通却一直不通”时重建到网关会话的兜底（--relay-reset-after）。
+// 连续重建的间隔每次翻倍，到 gwResetMaxFactor 倍为止；没有卡住的对端时归零。
+type gwReset struct {
+	next  time.Time
+	every time.Duration
+}
+
+const gwResetMaxFactor = 8
+
+// due 判断现在该不该重建：oldest 是卡得最久的对端从何时起卡住（零值 = 没有），after 是 --relay-reset-after（0 = 关闭）。
+// 返回 true 时已把下一次排好。
+func (g *gwReset) due(oldest, now time.Time, after time.Duration) bool {
+	if oldest.IsZero() || after <= 0 {
+		g.every = 0
+		g.next = time.Time{}
+		return false
+	}
+	if now.Sub(oldest) < after || now.Before(g.next) {
+		return false
+	}
+	g.every = backoff(g.every, after, gwResetMaxFactor*after)
+	g.next = now.Add(g.every)
+	return true
 }
 
 // controlOfflineAfter：连续这么多次同步失败即判“控制面离线”，与同步失败事件同一个阈值。
@@ -889,6 +917,13 @@ func (d *daemon) probe(ctx context.Context) {
 			if path == tunnel.PathNone {
 				keep[p.DeviceID] = true
 				d.retryPeer(p.DeviceID, p.IP, !pi.CertOK, nowT) // 不可达：按退避间隔重试，不是每个探测周期都建连
+				if on, _ := d.online(p.DeviceID, now); on == "online" && pi.CertOK && d.st.Gateway == "connected" && !d.relayOff.Load() {
+					if s := d.retry[p.DeviceID]; s.stuck.IsZero() {
+						s.stuck = nowT
+					}
+				} else {
+					d.retry[p.DeviceID].stuck = time.Time{}
+				}
 			} else {
 				d.tn.Probe(p.IP)
 			}
@@ -927,6 +962,7 @@ func (d *daemon) probe(ctx context.Context) {
 			delete(d.retry, id) // 已不是对端，或不再主动连它
 		}
 	}
+	d.resetGatewayIfStuck(nowT)
 	d.forgetGone(ctx)
 	// 成员目录里与本机没有规则的设备：只列出身份，不探测、不建隧道，也拿不到它们的真实地址。
 	for _, p := range d.loaded.Directory {
@@ -985,6 +1021,28 @@ func (d *daemon) forgetGone(ctx context.Context) {
 		rest, _ := strings.CutPrefix(key, "identity/")
 		if id, _, _ := strings.Cut(rest, "/"); !cur[id] {
 			delete(d.idBad, key)
+		}
+	}
+}
+
+// resetGatewayIfStuck 是建中继卡死的兜底：有对端持续 --relay-reset-after 没有路径，而网关连着、中继开着、
+// 网关报它在线，就重建本机到网关的会话（Tunnel.ResetGateway），各对端重新计时。
+// 代价是本机经网关的其他中继要跟着重建，所以连续重建的间隔翻倍。
+func (d *daemon) resetGatewayIfStuck(now time.Time) {
+	var oldest time.Time
+	for _, s := range d.retry {
+		if !s.stuck.IsZero() && (oldest.IsZero() || s.stuck.Before(oldest)) {
+			oldest = s.stuck
+		}
+	}
+	if !d.gwReset.due(oldest, now, d.o.relayResetAfter) {
+		return
+	}
+	d.log.Warn("到对端持续没有路径而经网关中继本该能通：重建到网关的会话", "stuck_for", now.Sub(oldest).Round(time.Second).String(), "next_after", d.gwReset.every.String())
+	d.tn.ResetGateway()
+	for _, s := range d.retry {
+		if !s.stuck.IsZero() {
+			s.stuck = now
 		}
 	}
 }

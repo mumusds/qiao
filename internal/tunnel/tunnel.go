@@ -475,6 +475,14 @@ func (t *Tunnel) Probe(peer netip.Addr) {
 	}
 }
 
+// ResetGateway 拆掉本机到网关的会话（并通知网关）再立即重建。两端在各自到网关的会话下记的中继条目随之清掉，
+// 之后的建中继请求从头来过。只给 qiaod 的兜底用：上游在两端同时请求互建中继、而网关转出的请求丢失时，
+// 中继条目会停在互相等待的状态，不重建会话解不开（docs/evidence/打磨 第 12 节）。握手、认证照常，不放宽任何检查。
+func (t *Tunnel) ResetGateway() {
+	t.closePeer(t.base.gwVIP)
+	t.ctrl.CreateTunnel(t.base.gwVIP)
+}
+
 // Rebind 在本机网络变化后调用：重新绑定底层 UDP 套接字（只有部分平台需要）、立即向网关重新通告本机地址，
 // 并让已有隧道在下一个包时重新打洞（上游 Control.RebindUDPServer）。
 func (t *Tunnel) Rebind() { t.ctrl.RebindUDPServer() }
