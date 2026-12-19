@@ -578,6 +578,8 @@ func (d *daemon) Check(ctx context.Context, id string) (*ipc.Service, error) {
 		c.Close()
 	case errors.Is(derr, syscall.ECONNREFUSED):
 		state = "refused"
+	case ctx.Err() != nil:
+		return nil, ctx.Err() // 调用方走了（界面关了、命令被打断）：没测完，不记成“超时”
 	default:
 		state = "timeout"
 	}

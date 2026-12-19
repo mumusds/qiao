@@ -82,6 +82,23 @@ func Uninstall(root, component string, keep []string) (*Removed, error) {
 			res.Links = append(res.Links, filepath.Join("/", BinDir, e.Name()))
 		}
 	}
+	// 两个组件都带的命令（qiao-install）只有一条链接，指向最后装的那个组件。刚才删掉的链接里，
+	// 另一个仍装着的组件也有同名程序的，改指向它：不然那个组件还在，安装器却从 PATH 里消失了。
+	for _, l := range res.Links {
+		name := filepath.Base(l)
+		for _, other := range Components {
+			if other == component || CurrentVersion(root, other) == "" {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, OptDir, other, "current", "bin", name)); err != nil {
+				continue
+			}
+			if err := replaceLink(filepath.Join(bin, name), path.Join("../../..", OptDir, other, "current", "bin", name)); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	names := slices.Sorted(maps.Keys(shipped))
 	for _, u := range names {
 		p := filepath.Join(root, UnitDir, u)

@@ -99,7 +99,12 @@ func Snapshot(root, stateDir, component, from string, now time.Time) (string, er
 		return "", err
 	}
 	tmp := dst + ".partial"
-	os.RemoveAll(tmp)
+	// 上一次复制到一半被打断留下的半份（名字带时间，不会重名）：里面是状态目录的副本，不留着。
+	if old, _ := filepath.Glob(filepath.Join(filepath.Dir(dst), component+"-*.partial")); len(old) > 0 {
+		for _, o := range old {
+			os.RemoveAll(o)
+		}
+	}
 	if err := copyTree(stateDir, tmp); err != nil {
 		os.RemoveAll(tmp)
 		return "", err

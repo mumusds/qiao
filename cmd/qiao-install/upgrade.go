@@ -176,7 +176,8 @@ func (u *upgrader) run(ctx context.Context, dir, platform string) (int, error) {
 	}
 	stopped := time.Now()
 	if err := u.svc.Stop(ctx, u.info.unit); err != nil {
-		return cli.ExitFailed, err
+		// 停到一半失败时服务可能已经不在跑：原来在跑的就拉回来，不把机器留在“没升级、也没服务”的状态。
+		return cli.ExitFailed, fmt.Errorf("停止服务失败，%s：%w", u.restart(ctx, wasActive), err)
 	}
 	snap, err := release.Snapshot(u.root, u.stateDir, u.component, from, stopped)
 	if err != nil {

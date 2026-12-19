@@ -631,6 +631,7 @@ func (b *Book) Rebind(ctx context.Context, w *World) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var first error
 	for i := range rows {
 		r := &rows[i]
 		if r.State != StRequested || b.isHeld(heldKey{out: true, id: r.RequestID}) {
@@ -640,12 +641,16 @@ func (b *Book) Rebind(ctx context.Context, w *World) (int, error) {
 		if rule == nil || (rule.RuleID == r.RuleID && rule.GrantGeneration == r.GrantGen) {
 			continue
 		}
+		// 一条重签不成（比如新规则不再覆盖它）不拦住后面的：各条互不相干。错误留到最后报第一条。
 		if err := b.Submit(ctx, w, r.RequestID); err != nil {
-			return n, err
+			if first == nil {
+				first = err
+			}
+			continue
 		}
 		n++
 	}
-	return n, nil
+	return n, first
 }
 
 // Submit 把草稿（或被拒、过期、撤回后的记录）签成新的修订并放进待发队列。
@@ -1226,7 +1231,9 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 			}
 			if req.Revision == cur.Revision {
 				// 重送：不改状态，把本机的最新通知回给对方（同步）。
-				if cur.noticeRaw != nil && (cur.State != StApproved || cur.Applied) {
+				// 两种情况不回：操作者已拒绝或撤回、只是还没写成（held）——回“已生效”的回执会让对端以为仍然放行；
+				// 行已过期——留着的通知是过期前的那一份，种类也对不上。不回只是让对端稍后再问。
+				if cur.noticeRaw != nil && (cur.State != StApproved || cur.Applied) && cur.State != StExpired && !b.isHeld(heldKey{id: cur.RequestID}) {
 					reply = cur.noticeRaw
 					replyKind = KindDecision
 					if cur.State == StApproved {
@@ -1273,6 +1280,11 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 			}
 		}
 		changed = cur != nil && cur.State == StApproved
+		// 待处理截止是对端自己填的：本机最多认到 MaxPendingTTL，不让一条申请挂上几年等人误点批准。
+		expires := req.ExpiresAt
+		if limit := now.Add(MaxPendingTTL).Unix(); expires > limit {
+			expires = limit
+		}
 		kind := core.AuditRequestReceived
 		if req.Cancelled {
 			kind = core.AuditRequestCancelled
@@ -1285,12 +1297,12 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 			// 取消一条本机没见过的申请也要留下记录：它的修订号是水位，迟到或重放的旧修订不能再被当成新申请。
 			_, err = tx.Exec(`INSERT INTO inbound (request_id, revision, peer, proto, port, seconds, rule_id, grant_gen, state, expires, request_raw, note, created, updated)
 				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, req.RequestID, req.Revision, from, req.Proto, req.Port, req.Seconds, req.RuleID,
-				req.GrantGeneration, state, req.ExpiresAt, raw, req.Note, now.Unix(), now.Unix())
+				req.GrantGeneration, state, expires, raw, req.Note, now.Unix(), now.Unix())
 			return err
 		}
 		_, err = tx.Exec(`UPDATE inbound SET revision=?, proto=?, port=?, seconds=?, rule_id=?, grant_gen=?, state=?, not_before=0, not_after=0,
 			expires=?, applied=0, request_raw=?, notice_raw=NULL, note=?, updated=? WHERE request_id=?`,
-			req.Revision, req.Proto, req.Port, req.Seconds, req.RuleID, req.GrantGeneration, state, req.ExpiresAt, raw, req.Note, now.Unix(), req.RequestID)
+			req.Revision, req.Proto, req.Port, req.Seconds, req.RuleID, req.GrantGeneration, state, expires, raw, req.Note, now.Unix(), req.RequestID)
 		return err
 	})
 	return reply, replyKind, changed, err

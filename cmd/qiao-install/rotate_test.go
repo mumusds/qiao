@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
@@ -284,4 +285,43 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// 轮换在归档途中被打断（旧库已移进归档、新库没换上）：重跑时停下并指路，不拿空库顶替。
+func TestRotateGatewayInterrupted(t *testing.T) {
+	g1, g2, _, _, t2, _ := trusts(t)
+	dir := gatewayDir(t, g1)
+	cfg := &conf.Config{Listen: "127.0.0.1:1"}
+	arch := filepath.Join(dir, "archive", "gen-1-20260101T000000Z")
+	if err := os.MkdirAll(arch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, conf.FileDB), filepath.Join(arch, conf.FileDB)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rotateGateway(ctx, dir, cfg, g2, t2.Fingerprint()); err == nil || !strings.Contains(err.Error(), "被打断") {
+		t.Fatalf("旧库已归档时重跑: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, conf.FileDB)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("停下时不该新建库")
+	}
+	// 信任根也已归档的情形。
+	if err := os.Rename(filepath.Join(dir, conf.FileTrust), filepath.Join(arch, conf.FileTrust)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rotateGateway(ctx, dir, cfg, g2, t2.Fingerprint()); err == nil || !strings.Contains(err.Error(), "被打断") {
+		t.Fatalf("信任根已归档时重跑: %v", err)
+	}
+	// 按提示移回后能完成，账号还在。
+	for _, f := range []string{conf.FileDB, conf.FileTrust} {
+		if err := os.Rename(filepath.Join(arch, f), filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := rotateGateway(ctx, dir, cfg, g2, t2.Fingerprint()); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, filepath.Join(dir, conf.FileDB), "accounts"); n == 0 {
+		t.Fatal("移回后轮换，网页账号没有迁入")
+	}
 }

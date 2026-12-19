@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -75,6 +76,16 @@ func archiveDir(dir string, gen uint64) string {
 	return filepath.Join(dir, "archive", fmt.Sprintf("gen-%d-%s", gen, time.Now().UTC().Format("20060102T150405Z")))
 }
 
+// interrupted 找出装着旧库的归档目录（最新的一个）；没有则返回空串。
+func interrupted(dir string) string {
+	m, _ := filepath.Glob(filepath.Join(dir, "archive", "gen-*", conf.FileDB))
+	if len(m) == 0 {
+		return ""
+	}
+	sort.Strings(m)
+	return filepath.Dir(m[len(m)-1])
+}
+
 // listening 报告本机能否连上 addr（监听地址为空主机或任意地址时连回环）：用来判断网关或 qiaod 是否还在运行。
 func listening(network, addr string) bool {
 	if network == "tcp" {
@@ -101,6 +112,9 @@ func listening(network, addr string) bool {
 func rotateGateway(ctx context.Context, dir string, cfg *conf.Config, trustPath, fp string) (string, *core.TrustBundle, error) {
 	data, err := os.ReadFile(filepath.Join(dir, conf.FileTrust))
 	if err != nil {
+		if a := interrupted(dir); a != "" {
+			return "", nil, fmt.Errorf("上一次轮换在归档途中被打断：旧世代的文件一部分已在 %s。把那里的文件原样移回 %s 后重跑本命令；未做任何改动", a, dir)
+		}
 		return "", nil, fmt.Errorf("这台网关还没有安装（%w）：首次安装不加 --rotate", err)
 	}
 	cur, err := core.ParseTrustBundle(data)
@@ -116,6 +130,13 @@ func rotateGateway(ctx context.Context, dir string, cfg *conf.Config, trustPath,
 	}
 	if listening("tcp", cfg.Listen) {
 		return "", nil, fmt.Errorf("网关还在运行（控制端口 %s 能连上）：先停止 qiao-gateway 再轮换", cfg.Listen)
+	}
+	// 旧库不在原地而归档里有：上一次轮换在归档途中被打断。这时照常往下走会新建一个空库、
+	// 把空的账号表“迁”过去，网页账号就丢了。停下，让操作者先把归档移回来。
+	if _, serr := os.Stat(filepath.Join(dir, conf.FileDB)); errors.Is(serr, os.ErrNotExist) {
+		if a := interrupted(dir); a != "" {
+			return "", nil, fmt.Errorf("上一次轮换在归档途中被打断：旧库已在 %s。把那里的文件原样移回 %s 后重跑本命令；未做任何改动", a, dir)
+		}
 	}
 	rows, err := readAccounts(ctx, filepath.Join(dir, conf.FileDB))
 	if err != nil {

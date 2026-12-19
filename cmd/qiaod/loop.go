@@ -97,6 +97,8 @@ type daemon struct {
 	// revokedKey：最近一次交给隧道层的撤销证书名单；revokedErr：那一次没成功，下一轮重试。
 	revokedKey string
 	revokedErr bool
+	// rebindErr：最近一次重新签发申请的错误文字；相同的不重复告警。
+	rebindErr string
 	// storageBad 非空：启动时本机库写不进，无法保证此前的拒绝已落盘，业务全部暂停，恢复可写后自动放开（规格 L279）。
 	storageBad string
 	// 运行中的网段冲突（规格 L220、CL-02）：overlay 是组网网段；netKey 是本机接口地址与路由的摘要，变了才重查；
@@ -330,9 +332,16 @@ func (d *daemon) recompute(ctx context.Context) {
 	now := time.Now()
 	w := d.world()
 	// 尚未批准的申请所依据的中央规则换了：按当前规则重新签发，否则目的端会一直拒收旧修订。
-	if n, rerr := d.book.Rebind(ctx, w); rerr != nil {
-		d.log.Warn("按当前规则重新签发申请失败", "error", rerr)
-	} else if n > 0 {
+	n, rerr := d.book.Rebind(ctx, w)
+	msg := ""
+	if rerr != nil {
+		msg = rerr.Error()
+	}
+	if msg != "" && msg != d.rebindErr { // 这里每秒走一遍：同一个错只报一次
+		d.log.Warn("按当前规则重新签发申请失败，下一轮重试", "error", rerr)
+	}
+	d.rebindErr = msg
+	if n > 0 {
 		d.log.Info("中央规则已变，尚未批准的申请已按当前规则重新签发", "count", n)
 		defer d.kickSend(ctx)
 	}
@@ -868,6 +877,10 @@ func (d *daemon) makeAck() {
 	reason := d.unfinished
 	if reason == "" {
 		reason = d.loaded.ProofProblem
+	}
+	// 撤销名单还没写进握手阻断名单时不报“已应用”：确认里带着撤销版本，签发端据此判断撤销是否到位（T07）。
+	if reason == "" && d.revokedErr {
+		reason = "撤销的证书尚未写进握手阻断名单"
 	}
 	rev := d.loaded.RevocationVersion
 	key := fmt.Sprintf("%d/%d/%s", v, rev, reason)

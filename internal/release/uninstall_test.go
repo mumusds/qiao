@@ -102,3 +102,34 @@ func TestUninstall(t *testing.T) {
 		t.Error("不认识的组件应当拒绝")
 	}
 }
+
+// 两个组件都带 qiao-install、链接指向被卸载的那个：卸载后链接改指向仍装着的组件，安装器不从 PATH 里消失。
+func TestUninstallKeepsSharedCommand(t *testing.T) {
+	root := t.TempDir()
+	v := signedDir(t, "v1.0.0", 1, goodTar(t, "qiao-client_v1.0.0_linux-amd64", "1"))
+	if _, err := Install(v, "qiao-client", "linux-amd64", root); err != nil {
+		t.Fatal(err)
+	}
+	gw := filepath.Join(root, OptDir, "qiao-gateway")
+	if err := os.MkdirAll(filepath.Join(gw, "releases", "v1.0.0", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(gw, "releases", "v1.0.0", "bin", "qiao-install"), []byte("x"), 0o755)
+	if err := os.Symlink("releases/v1.0.0", filepath.Join(gw, "current")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, BinDir, "qiao-install")
+	os.Remove(link)
+	if err := os.Symlink("../../../opt/qiao/qiao-client/current/bin/qiao-install", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Uninstall(root, "qiao-client", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != "../../../opt/qiao/qiao-gateway/current/bin/qiao-install" {
+		t.Fatalf("qiao-install 链接：%q %v", got, err)
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Fatalf("链接指向的程序不在：%v", err)
+	}
+}

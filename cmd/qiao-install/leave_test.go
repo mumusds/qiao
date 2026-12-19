@@ -248,9 +248,9 @@ func TestLeaveRefuses(t *testing.T) {
 		dir  string
 		want string
 	}{
-		"网关的状态目录":       {mk(conf.FileConfig, conf.FileBootstrap, "tunnel.key", "state.json"), "网关的状态目录"},
-		"不是状态目录":        {mk("notes.txt", "some.key"), "不是客户端状态目录"},
-		"不存在":           {filepath.Join(t.TempDir(), "none"), "没有客户端状态目录"},
+		"网关的状态目录": {mk(conf.FileConfig, conf.FileBootstrap, "tunnel.key", "state.json"), "网关的状态目录"},
+		"不是状态目录":  {mk("notes.txt", "some.key"), "不是客户端状态目录"},
+		"不存在":     {filepath.Join(t.TempDir(), "none"), "没有客户端状态目录"},
 		"读不出身份而没有明确选离线": {mk("state.json", "auth.key"), "--no-wait"},
 	} {
 		before := snapshot(c.dir)

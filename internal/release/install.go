@@ -232,6 +232,12 @@ func Prepare(v *Verified, component, platform, root string) (_ *Installed, err e
 	if err != nil {
 		return nil, err
 	}
+	// 上一次安装被强行终止时留下的暂存目录：安装器同一时刻只跑一个，见到的都是残留。
+	if old, _ := filepath.Glob(filepath.Join(comp, ".stage-*")); len(old) > 0 {
+		for _, o := range old {
+			os.RemoveAll(o)
+		}
+	}
 	stage, err := os.MkdirTemp(comp, ".stage-")
 	if err != nil {
 		return nil, err

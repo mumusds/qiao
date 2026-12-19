@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -31,6 +32,20 @@ func ReadHidden(prompt string) ([]byte, error) {
 		return nil, err
 	}
 	defer unix.IoctlSetTermios(fd, unix.TCSETS, old)
+	// 输入到一半被 Ctrl-C 或终止信号打断：先把回显恢复，再退出。不然使用者的终端之后敲什么都不显示。
+	sig := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signal.Notify(sig, unix.SIGINT, unix.SIGTERM, unix.SIGHUP)
+	defer func() { signal.Stop(sig); close(done) }()
+	go func() {
+		select {
+		case <-sig:
+			unix.IoctlSetTermios(fd, unix.TCSETS, old)
+			fmt.Fprintln(os.Stderr)
+			os.Exit(ExitFailed)
+		case <-done:
+		}
+	}()
 	fmt.Fprint(os.Stderr, prompt)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	fmt.Fprintln(os.Stderr)
