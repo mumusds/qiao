@@ -15,7 +15,7 @@ func (c *Control) QiaoCloseIndex(localIndex uint32) bool {
 	if h == nil {
 		return false
 	}
-	c.f.send(header.CloseTunnel, 0, h.ConnectionState, h, []byte{}, make([]byte, 12, 12), make([]byte, mtu))
+	c.f.send(header.CloseTunnel, 0, h.ConnectionState, h, []byte{}, make([]byte, 12), make([]byte, mtu))
 	c.f.closeTunnel(h)
 	return true
 }
