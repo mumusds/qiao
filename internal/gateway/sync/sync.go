@@ -156,6 +156,8 @@ type Service struct {
 	events    atomic.Pointer[EventFunc]
 	// relayOff：网关按配置不提供中继，随同步应答告诉端点（只用于显示）。
 	relayOff atomic.Bool
+	// established：网关隧道当前已建立会话的对端地址（SetEstablished）；nil = 没有隧道，在线提示里不报隧道状态。
+	established atomic.Pointer[func() []netip.Addr]
 	// 状态提示（watch.go）：wake 是挂着的请求共用的通道，收到新状态时关掉、换新；watching 是挂着的请求数。
 	wake     atomic.Pointer[chan struct{}]
 	watching atomic.Int32
@@ -206,6 +208,10 @@ func (s *Service) SetDirectory(on bool) { s.directory.Store(on) }
 
 // SetRelay 记下网关是否提供中继（relay）。端点据此区分“中继不通”与“网关没有开启中继”。
 func (s *Service) SetRelay(on bool) { s.relayOff.Store(!on) }
+
+// SetEstablished 交给同步服务一个取“网关隧道当前与哪些地址有已建立会话”的函数。同步应答的在线提示据此
+// 报告各可见设备的隧道状态（control.Presence.Tunnel），只作提示。
+func (s *Service) SetEstablished(f func() []netip.Addr) { s.established.Store(&f) }
 
 // SetStaleAfter 设置在线状态的陈旧阈值。
 func (s *Service) SetStaleAfter(d time.Duration) {
@@ -550,8 +556,22 @@ func (s *Service) Sync(ctx context.Context, rawAuth []byte) (*control.SyncRespon
 			if err != nil {
 				return err
 			}
+			var up map[netip.Addr]bool
+			if f := s.established.Load(); f != nil {
+				up = map[netip.Addr]bool{}
+				for _, a := range (*f)() {
+					up[a] = true
+				}
+			}
 			for _, id := range visible {
-				resp.Presence = append(resp.Presence, control.Presence{DeviceID: id, LastSync: last[id]})
+				p := control.Presence{DeviceID: id, LastSync: last[id]}
+				if m := v.byID[id]; up != nil && m != nil {
+					p.Tunnel = control.PresenceTunnelDown
+					if up[m.ip] {
+						p.Tunnel = control.PresenceTunnelUp
+					}
+				}
+				resp.Presence = append(resp.Presence, p)
 			}
 		}
 		var err error

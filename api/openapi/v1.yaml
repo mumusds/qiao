@@ -584,6 +584,7 @@ components:
             properties:
               device_id: {type: string}
               last_sync: {type: integer, format: int64}
+              tunnel: {type: string, enum: [up, down], description: "网关的隧道此刻与这台设备有没有已建立的会话；没有这一项表示网关没有给出。未签名，只作提示：端点只用它决定要不要重建自己到网关的会话，不参与放行与授权"}
     DraftRule:
       type: object
       required: [src, dst, proto, port]

@@ -3,6 +3,7 @@ package sync_test
 import (
 	"bytes"
 	"errors"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -60,6 +61,20 @@ func TestDirectorySwitch(t *testing.T) {
 	}
 	if seen[b.id] == 0 || seen[c.id] != 0 || len(seen) != 2 {
 		t.Errorf("在线提示 %v：b 同步过，c 没有", seen)
+	}
+	// 没有交给同步服务隧道状态时不报；交了以后按网关隧道的已建立会话报 up / down。
+	for _, p := range resp.Presence {
+		if p.Tunnel != "" {
+			t.Errorf("没有隧道状态来源时 %s 的 tunnel = %q", p.DeviceID, p.Tunnel)
+		}
+	}
+	w.syn.SetEstablished(func() []netip.Addr { return []netip.Addr{b.ip} })
+	tun := map[string]string{}
+	for _, p := range w.sync(a).Presence {
+		tun[p.DeviceID] = p.Tunnel
+	}
+	if tun[b.id] != control.PresenceTunnelUp || tun[c.id] != control.PresenceTunnelDown {
+		t.Errorf("隧道状态 %v：b 应为 up，c 应为 down", tun)
 	}
 	if w.syn.Allowed(a.ip, c.ip) || w.syn.Allowed(c.ip, a.ip) {
 		t.Error("目录让没有规则的设备拿到了彼此的候选地址")

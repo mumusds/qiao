@@ -46,7 +46,8 @@ func TestDirectoryAndNames(t *testing.T) {
 		f.name(f.issuer, "dev-gone", "不在册", 1),     // 不可见的设备
 		f.name(f.issuer, "dev-c", "带\u202e控制符", 3), // 签了名也不显示含双向控制符的名称
 	}
-	resp.Presence = []control.Presence{{DeviceID: "dev-b", LastSync: f.now.Unix() - 5}, {DeviceID: "dev-c", LastSync: f.now.Unix() - 500}, {DeviceID: "dev-gone", LastSync: 1}}
+	resp.Presence = []control.Presence{{DeviceID: "dev-b", LastSync: f.now.Unix() - 5, Tunnel: control.PresenceTunnelUp}, {DeviceID: "dev-c", LastSync: f.now.Unix() - 500, Tunnel: control.PresenceTunnelDown},
+		{DeviceID: "dev-gone", LastSync: 1, Tunnel: control.PresenceTunnelUp}}
 	if err := Accept(f.dir, f.en, resp, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +63,9 @@ func TestDirectoryAndNames(t *testing.T) {
 	}
 	if want := map[string]int64{"dev-b": f.now.Unix() - 5, "dev-c": f.now.Unix() - 500}; !reflect.DeepEqual(l.Presence, want) || l.PresenceAt != f.now.Unix() {
 		t.Errorf("在线提示 %v @%d", l.Presence, l.PresenceAt)
+	}
+	if want := map[string]bool{"dev-b": true}; !reflect.DeepEqual(l.TunnelUp, want) {
+		t.Errorf("隧道状态 %v，应为 %v", l.TunnelUp, want)
 	}
 	// 目录不进入判定用的世界：c 不是对端，没有任何规则指向它。
 	if _, ok := l.World.Peers["dev-c"]; ok {

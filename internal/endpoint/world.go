@@ -12,6 +12,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
+	"github.com/mumusds/qiao/internal/control"
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/freshness"
 	"github.com/mumusds/qiao/internal/grants"
@@ -42,7 +43,9 @@ type Loaded struct {
 	// Names 是设备编号 → 已验签的显示名（对端、目录条目与本机）。没有的设备界面上显示地址。
 	Names map[string]string
 	// Presence 是网关上报的各设备最近一次同步时间（网关的时钟，未签名）；PresenceAt 是本机收到它的时间。
-	Presence   map[string]int64
+	Presence map[string]int64
+	// TunnelUp：网关报告它的隧道与这台设备有已建立的会话（同样未签名、只作提示）。网关没有给出或报告没有的不在里面。
+	TunnelUp   map[string]bool
 	PresenceAt int64
 }
 
@@ -54,7 +57,7 @@ type Loaded struct {
 func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	trust := &en.Bootstrap.Trust
 	w := &grants.World{NetworkID: trust.NetworkID, Generation: trust.Generation, Self: *en.Binding, Peers: map[string]core.DeviceBinding{}}
-	out := &Loaded{World: w, Peers: []Peer{}, Directory: []Peer{}, Names: map[string]string{}, Presence: map[string]int64{}}
+	out := &Loaded{World: w, Peers: []Peer{}, Directory: []Peer{}, Names: map[string]string{}, Presence: map[string]int64{}, TunnelUp: map[string]bool{}}
 
 	polRaw, err := os.ReadFile(filepath.Join(dir, filePolicy))
 	if errors.Is(err, os.ErrNotExist) {
@@ -236,6 +239,9 @@ func LoadWorld(dir string, en *Enrolled, now time.Time) (*Loaded, error) {
 	for _, p := range df.Presence {
 		if _, ok := nameVer[p.DeviceID]; ok && p.LastSync > 0 {
 			out.Presence[p.DeviceID] = p.LastSync
+			if p.Tunnel == control.PresenceTunnelUp {
+				out.TunnelUp[p.DeviceID] = true
+			}
 		}
 	}
 	out.PresenceAt = df.At

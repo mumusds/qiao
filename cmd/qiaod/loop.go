@@ -131,7 +131,7 @@ type retryState struct {
 	next    time.Time
 	every   time.Duration
 	certBad bool // 对端出示过与登记不符的证书，会话被拆除
-	// stuck：从这一刻起，到它没有路径、而经网关中继本该能通（网关连着、中继开着、网关报它在线）。零值 = 不是这种情况。
+	// stuck：从这一刻起，到它没有路径、而经网关中继本该能通（网关连着、中继开着、网关报它在线且网关到它的隧道连着）。零值 = 不是这种情况。
 	stuck time.Time
 }
 
@@ -917,7 +917,7 @@ func (d *daemon) probe(ctx context.Context) {
 			if path == tunnel.PathNone {
 				keep[p.DeviceID] = true
 				d.retryPeer(p.DeviceID, p.IP, !pi.CertOK, nowT) // 不可达：按退避间隔重试，不是每个探测周期都建连
-				if on, _ := d.online(p.DeviceID, now); on == "online" && pi.CertOK && d.st.Gateway == "connected" && !d.relayOff.Load() {
+				if on, _ := d.online(p.DeviceID, now); on == "online" && d.loaded.TunnelUp[p.DeviceID] && pi.CertOK && d.st.Gateway == "connected" && !d.relayOff.Load() {
 					if s := d.retry[p.DeviceID]; s.stuck.IsZero() {
 						s.stuck = nowT
 					}
@@ -1026,7 +1026,8 @@ func (d *daemon) forgetGone(ctx context.Context) {
 }
 
 // resetGatewayIfStuck 是建中继卡死的兜底：有对端持续 --relay-reset-after 没有路径，而网关连着、中继开着、
-// 网关报它在线，就重建本机到网关的会话（Tunnel.ResetGateway），各对端重新计时。
+// 网关报它在线且网关到它的隧道连着，就重建本机到网关的会话（Tunnel.ResetGateway），各对端重新计时。
+// 对端只通 HTTPS 时控制面在线而隧道不通，重建解决不了，所以要看网关报的隧道状态；网关没给出时不重建。
 // 代价是本机经网关的其他中继要跟着重建，所以连续重建的间隔翻倍。
 func (d *daemon) resetGatewayIfStuck(now time.Time) {
 	var oldest time.Time

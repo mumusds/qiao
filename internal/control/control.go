@@ -430,7 +430,16 @@ type DraftResolve struct {
 type Presence struct {
 	DeviceID string `json:"device_id"`
 	LastSync int64  `json:"last_sync"` // 0：从未同步
+	// Tunnel：网关的隧道此刻与这台设备有没有已建立的会话，PresenceTunnelUp / PresenceTunnelDown；空 = 网关没有给出
+	// （没有起隧道，或旧版网关）。与 LastSync 一样未签名、只作提示：端点只用它决定要不要重建自己到网关的会话
+	// （qiaod --relay-reset-after），不参与放行与授权。
+	Tunnel string `json:"tunnel,omitempty"`
 }
+
+const (
+	PresenceTunnelUp   = "up"
+	PresenceTunnelDown = "down"
+)
 
 type Health struct {
 	NetworkID string `json:"network_id"`

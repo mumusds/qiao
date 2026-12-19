@@ -371,6 +371,7 @@ func startTunnel(dir, unlockFile string, cfg *conf.Config, trust *core.TrustBund
 		return nil, err
 	}
 	t.SetQueryFilter(syn.Allowed)
+	syn.SetEstablished(t.Established)
 	log.Info("网关隧道已启动", "listen", cfg.TunnelListen, "relay", cfg.RelayEnabled(), "relay_rate_mbit", cfg.RelayRate(tunnel.DefaultRelayRate)*8/1_000_000,
 		"tunnel_buffer", cmp.Or(cfg.TunnelBuffer, tunnel.DefaultSocketBuffer))
 	return t, nil
