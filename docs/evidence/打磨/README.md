@@ -911,6 +911,9 @@ rc.9 上两遍整套回归都是 32 个脚本全部通过。rc.7、rc.8 的三�
 
 - `make all`（静态检查、单元测试、构建、托盘单元测试）、`make race`、`make upstream-check`、`make docs-check`：全部通过（2026-12-19，改完之后）。
 - `m3a/adversary_lab.sh`：新增的第 6 步在旧闸门上失败、修后通过；其余各步通过。
-- 规模实验之外的整套回归（当前源码直接编译）：写这一段时正在跑，结果补在本节末尾。
+- 规模实验之外的整套回归（当前源码直接编译，07:27～09:08 UTC）：**32 个脚本 31 个通过，renew 未通过**（[regress.tsv](audit2/regress.tsv)）。
+  - renew 第 4a 步（旧证书冒用，OPS-04）4 项未通过：B 没有记“身份不符”事件（[第一遍](audit2/renew-第一遍-未通过.txt)）。原因是这一轮自己引入的：新加的 `SweepSessions` 在探测开头就把不符的会话拆了，后面的 `Path` 看不到它，提醒也就没记。会话照样被拆、没有放行，丢的只是提醒。
+  - 修法：`SweepSessions` 返回拆了哪些对端、什么原因，探测循环据此照样记一次身份不符。修后 `make all`、`make race`、`make upstream-check` 通过，renew 单跑一遍通过（[修后](audit2/renew-修后.txt)）。
+  - **修后没有重跑整套回归**：其余 31 个脚本的结果是修这一处之前的源码上的。这一处只改了提醒的记账，没有动拆会话与放行的判断。
 
 没有运行：规模实验、24 小时持续运行、`make upstream-test`、`make release` 与 `rebuild-check`；没有出候选包。真机：未执行。

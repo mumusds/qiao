@@ -897,7 +897,7 @@ func (d *daemon) makeAck() {
 
 func (d *daemon) probe(ctx context.Context) {
 	now := time.Now().Unix()
-	d.tn.SweepSessions() // 先把证书不符的会话（含非主会话）拆掉，下面再看路径
+	swept := d.tn.SweepSessions() // 先把证书不符的会话（含非主会话）拆掉，下面再看路径；拆了谁记下来，身份不符提醒要用
 	d.tn.Probe(d.tn.GatewayVIP())
 	d.st.Gateway = "unreachable"
 	if d.tn.Path(d.tn.GatewayVIP()).State != tunnel.PathNone {
@@ -924,6 +924,10 @@ func (d *daemon) probe(ctx context.Context) {
 		pi := d.tn.Path(p.IP)
 		path := pi.State
 		d.noteIdentity(p.DeviceID, pi, nowT)
+		if why := swept[p.IP]; why != "" {
+			// 不符的会话刚才已被拆掉，Path 看不到它了（真设备的会话可能还连着）：照样记一次身份不符。
+			d.idBad[identityKey(p.DeviceID, why)] = nowT
+		}
 		if path != tunnel.PathNone {
 			delete(d.retry, p.DeviceID)
 		}

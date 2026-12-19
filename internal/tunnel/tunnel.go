@@ -455,11 +455,12 @@ func (t *Tunnel) sessionProblem(h *nebula.ControlHostInfo, peer netip.Addr) (why
 // （双方同时发起、重新握手），Path 只看得到主会话；一条出示别的证书的会话只要不是主会话，就一直不被核对，
 // 却按这个对端的规则收发（ID-03、POL-07）。发现不符就只拆这一条（证书相符的会话不动）并把那张证书记进阻断名单。
 // 只管登记了证书的对端与网关；每个探测周期调用一次。
-func (t *Tunnel) SweepSessions() {
+func (t *Tunnel) SweepSessions() map[netip.Addr]string {
 	certs := t.certs.Load()
 	if certs == nil {
-		return
+		return nil
 	}
+	var bad map[netip.Addr]string
 	for _, h := range t.ctrl.ListHostmapIndexes(false) {
 		if len(h.VpnAddrs) == 0 {
 			continue
@@ -474,8 +475,13 @@ func (t *Tunnel) SweepSessions() {
 			if fp != "" {
 				t.noteBadCert(fp)
 			}
+			if bad == nil {
+				bad = map[netip.Addr]string{}
+			}
+			bad[peer] = why
 		}
 	}
+	return bad
 }
 
 // Path 给出到 peer 的当前路径。
