@@ -113,9 +113,16 @@ func (s *Service) StartSecure(ctx context.Context, sess *Session, purpose, newEm
 		if norm == sess.Email {
 			return nil, ErrSameEmail
 		}
-		if _, err := s.start(ctx, PurposeEmailNew, norm, sess.CSRF, source, sess.AccountID); err != nil {
+		// 更换邮箱要发两封信：任何一封这次没发出，都照实报告。
+		chNew, err := s.start(ctx, PurposeEmailNew, norm, sess.CSRF, source, sess.AccountID)
+		if err != nil {
 			return nil, err
 		}
+		ch, err := s.Start(ctx, purpose, sess.Email, sess.CSRF, source)
+		if err == nil && ch != nil && chNew != nil && chNew.Held {
+			ch.Held = true
+		}
+		return ch, err
 	default:
 		return nil, errors.New("auth: 未知的账号安全操作")
 	}

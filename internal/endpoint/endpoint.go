@@ -143,7 +143,8 @@ func Enroll(ctx context.Context, o Options) (*State, error) {
 		return nil, err
 	}
 	fp := core.KeyFingerprint(keys.auth.Public())
-	if st != nil && st.Phase == PhaseRejected {
+	// 被拒绝后：不带新邀请码的重入照旧报被拒；带了新邀请码就是重新申请（密钥沿用，网关让旧申请让位）。
+	if st != nil && st.Phase == PhaseRejected && o.Invite == "" {
 		return st, ErrRejected
 	}
 

@@ -223,13 +223,10 @@ func writeNewGatewayDB(ctx context.Context, path string, in map[string]tableRows
 	})
 }
 
-// writeAtomic 先写临时文件再改名。
+// writeAtomic 原子地写文件。状态目录属于服务账户而安装器以 root 运行：临时文件名随机、独占创建，
+// 改名不跟随目标处的符号链接，所以目录里预先放好的链接不会让 root 写到别处去。
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return store.WriteFileAtomic(path, data, mode)
 }
 
 // rejoinClient 把一台入过网的端点换到同一网络的新信任世代（ADR 0022 第 4 条）：核对新引导文件，确认 qiaod 已停，

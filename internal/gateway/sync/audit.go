@@ -243,7 +243,14 @@ func (s *Service) auditAccept(ctx context.Context, who *member, raw []byte) (sta
 			values(?,?,?,?,?,?,?,?,?,?,?)`, b.DeviceID, b.QueueID, b.BatchSeq, b.BootID, b.FirstSeq, b.LastSeq, b.IssuedAt, now.Unix(), sum[:], prev, raw); err != nil {
 			return err
 		}
+		// 事件时间是设备自报的。晚于收到时刻（加容差）的按收到时刻入索引：不然一台时钟拨快过的设备，
+		// 或一台故意填远期时间的设备，会长期占住按时间倒序的页面顶部。签名原文照存不改；
+		// 不拒收，是因为设备时钟回拨后补传的正常批次也会带“将来”的事件，拒收会让它的队列永远传不上来。
+		latest := now.Add(RequestSkew).Unix()
 		for _, ev := range b.Events {
+			if ev.At > latest {
+				ev.At = now.Unix()
+			}
 			if _, err := tx.ExecContext(ctx, `insert into audit_events(device_id, queue_id, batch_seq, seq, at, kind, dir, request_id, revision, peer, proto, port, seconds, not_before, not_after, rule_id, policy_version)
 				values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.DeviceID, b.QueueID, b.BatchSeq, ev.Seq, ev.At, ev.Kind, ev.Direction, ev.RequestID, ev.Revision,
 				ev.PeerDeviceID, ev.Proto, ev.Port, ev.Seconds, ev.NotBefore, ev.NotAfter, ev.RuleID, ev.PolicyVersion); err != nil {

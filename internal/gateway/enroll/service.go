@@ -242,17 +242,24 @@ func (s *Service) Enroll(ctx context.Context, invite string, rawRequest []byte) 
 		if err := notRecovering(ctx, tx); err != nil {
 			return err
 		}
+		var replace string
 		// 幂等：这把授权公钥已有申请，直接返回它（必须是同一个邀请）。
 		if e, err := s.get(ctx, tx, `auth_key = ?`, req.AuthPublicKey); err == nil {
 			var boundInvite []byte
 			if err := tx.QueryRowContext(ctx, `select invite_hash from enrollments where id = ?`, e.ID).Scan(&boundInvite); err != nil {
 				return err
 			}
-			if !bytes.Equal(boundInvite, ih) {
+			if bytes.Equal(boundInvite, ih) {
+				out = e
+				return nil
+			}
+			// 同一把授权公钥拿着另一个邀请来：只有旧申请还没签出过任何东西（待批准或已被拒绝）时，
+			// 才让位给新申请——设备放弃申请或被拒后密钥是保留沿用的，不让位它就再也入不了网。
+			// 已签发或已撤销的不让：那把钥匙的身份已经定了。新邀请本身照下面的规则核对，仍须管理员批准。
+			if e.State != StatePending && e.State != StateRejected {
 				return ErrInviteInvalid
 			}
-			out = e
-			return nil
+			replace = e.ID
 		} else if !errors.Is(err, ErrNotFound) {
 			return err
 		}
@@ -264,6 +271,11 @@ func (s *Service) Enroll(ctx context.Context, invite string, rawRequest []byte) 
 		}
 		if err != nil {
 			return err
+		}
+		if replace != "" {
+			if _, err := tx.ExecContext(ctx, `delete from enrollments where id = ? and state in ('pending','rejected')`, replace); err != nil {
+				return err
+			}
 		}
 		taken := func(k string) bool {
 			var n int

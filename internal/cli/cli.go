@@ -97,11 +97,17 @@ func WriteSecretFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
 	}
-	return f.Close()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(path) // 没写全的秘密文件不留：留着的话重跑会因“已存在”失败，使用者也可能把半份当整份
+	}
+	return err
 }
 
 // BackupSecret 取加密备份的秘密（T10、ADR 0020）：--secret-file 优先；否则用解锁秘密（--unlock-file）。

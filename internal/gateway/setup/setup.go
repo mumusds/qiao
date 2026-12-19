@@ -165,7 +165,7 @@ func BeginSMTPTest(ctx context.Context, dir string, cfg *conf.Config, keys *keys
 
 func writePending(dir string, p *pending) error {
 	data, _ := json.Marshal(p)
-	return os.WriteFile(filepath.Join(dir, pendingFile), data, 0o600)
+	return store.WriteFileAtomic(filepath.Join(dir, pendingFile), data, 0o600)
 }
 
 // ConfirmSMTPTest 核对操作者回填的码；一致则启用网页登录。

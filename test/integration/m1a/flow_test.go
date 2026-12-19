@@ -570,6 +570,13 @@ func TestGatewayVerifiesIssuanceAndRejectFreesSlot(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dirA, "auth.key")); err != nil {
 		t.Error("放弃入网不应删除密钥")
 	}
+	// 放弃后、被拒后，沿用原密钥拿新邀请码都能重新申请。
+	if st, err := endpoint.Enroll(ctx, w.opts(dirA, w.invite(), "A 机")); err != nil || st.Phase != endpoint.PhasePending {
+		t.Errorf("放弃后重新申请: %+v %v", st, err)
+	}
+	if st, err := endpoint.Enroll(ctx, w.opts(dirB, w.invite(), "B 机二")); err != nil || st.Phase != endpoint.PhasePending {
+		t.Errorf("被拒后重新申请: %+v %v", st, err)
+	}
 }
 
 // T01：网关的数据库与目录里没有任何端点私钥，也没有邀请码明文。

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mumusds/qiao/deploy"
@@ -75,6 +76,9 @@ const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gat
 `
 
 func main() {
+	// 程序目录、服务单元要让服务账户读得到，状态目录与秘密文件各自显式给 0700 / 0600：
+	// 不让调用者的 umask（比如加固过的 077，或放开的 000）决定装出来的权限。
+	syscall.Umask(0o022)
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
@@ -382,7 +386,7 @@ func runGateway(g *gatewayFlags) (int, error) {
 		return cli.ExitFailed, err
 	}
 	if errors.Is(oldErr, os.ErrNotExist) {
-		if err := os.WriteFile(savedTrust, old, 0o644); err != nil {
+		if err := store.WriteFileAtomic(savedTrust, old, 0o644); err != nil {
 			return cli.ExitFailed, err
 		}
 	}
@@ -407,7 +411,7 @@ func runGateway(g *gatewayFlags) (int, error) {
 	if err != nil {
 		return cli.ExitFailed, err
 	}
-	if err := os.WriteFile(filepath.Join(g.dir, conf.FileTunnelPub), []byte(hex.EncodeToString(tunnelPub)+"\n"), 0o644); err != nil {
+	if err := store.WriteFileAtomic(filepath.Join(g.dir, conf.FileTunnelPub), []byte(hex.EncodeToString(tunnelPub)+"\n"), 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
 	crtPath := filepath.Join(g.dir, conf.FileTunnelCrt)
@@ -419,7 +423,7 @@ func runGateway(g *gatewayFlags) (int, error) {
 		if err := checkGatewayCert(trust, pem, tunnelPub); err != nil {
 			return cli.ExitFailed, fmt.Errorf("证书未采用：%w", err)
 		}
-		if err := os.WriteFile(crtPath, pem, 0o644); err != nil {
+		if err := store.WriteFileAtomic(crtPath, pem, 0o644); err != nil {
 			return cli.ExitFailed, err
 		}
 	}
@@ -446,7 +450,7 @@ func runGateway(g *gatewayFlags) (int, error) {
 	}
 	data, _ := json.MarshalIndent(boot, "", "  ")
 	bootPath := filepath.Join(g.dir, conf.FileBootstrap)
-	if err := os.WriteFile(bootPath, data, 0o644); err != nil {
+	if err := store.WriteFileAtomic(bootPath, data, 0o644); err != nil {
 		return cli.ExitFailed, err
 	}
 	svcUser := g.serviceUser

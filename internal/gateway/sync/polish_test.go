@@ -248,3 +248,46 @@ func TestSourceKey(t *testing.T) {
 		}
 	}
 }
+
+// 设备放弃申请或被拒后密钥是保留的：同一把授权公钥拿新邀请再申请，旧的未签发申请让位；已签发的不让。
+func TestReEnrollWithNewInvite(t *testing.T) {
+	w := newWorld(t)
+	again := func(d *device, name string) (*enroll.Enrollment, error) {
+		tun, err := keystore.GenerateTunnel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		invite, _, err := w.enr.CreateInvite(ctx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := core.Sign(d.auth, core.EnrollmentRequest{NetworkID: w.trust.NetworkID, Challenge: core.EnrollChallenge(invite),
+			RequestedName: name, TunnelPublicKey: tun.Public(), AuthPublicKey: d.auth.Public(), AuditPublicKey: d.audit.Public(), CreatedAt: w.now.Unix()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.enr.Enroll(ctx, invite, raw)
+	}
+	// 被拒绝后重新申请：新申请待批准，名称与地址可沿用。
+	d, e, _ := w.request("甲")
+	if err := w.enr.Reject(ctx, e.ID, "指纹不符"); err != nil {
+		t.Fatal(err)
+	}
+	e2, err := again(d, "甲")
+	if err != nil || e2.State != enroll.StatePending || e2.ID == e.ID {
+		t.Fatalf("被拒后重新申请：%+v %v", e2, err)
+	}
+	// 待批准时换邀请再申请（设备放弃过）：旧申请让位。
+	e3, err := again(d, "甲")
+	if err != nil || e3.State != enroll.StatePending || e3.ID == e2.ID {
+		t.Fatalf("放弃后重新申请：%+v %v", e3, err)
+	}
+	if p, err := w.enr.Pending(ctx); err != nil || len(p) != 1 || p[0].ID != e3.ID {
+		t.Fatalf("旧申请应已让位：%+v %v", p, err)
+	}
+	// 已签发的设备拿新邀请：不让位。
+	issued := w.enrollDevice("乙")
+	if _, err := again(issued, "乙二"); !errors.Is(err, enroll.ErrInviteInvalid) {
+		t.Fatalf("已签发设备换邀请：%v", err)
+	}
+}

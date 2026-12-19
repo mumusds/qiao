@@ -214,3 +214,23 @@ func TestPruneAuditWithoutUpload(t *testing.T) {
 		t.Fatalf("清理不应算缺口 %+v", gaps)
 	}
 }
+
+// 事件自报时间远在将来：照收（签名原文不动），但按收到时刻入索引，不让它长期占住页面顶部。
+func TestAuditFutureEventTime(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.enrollDevice("甲"), w.enrollDevice("乙")
+	raw := w.batch(a, "q1", 1, 1, nil, func(x *core.AuditBatch) { x.Events[0].At = w.now.Add(10 * 365 * 24 * time.Hour).Unix() },
+		ev(core.AuditRequestSent, "out", "req1", b.id), ev(core.AuditRequestDelivered, "out", "req1", b.id))
+	if r := w.upload(a, raw); r[0].Status != control.AuditAccepted {
+		t.Fatalf("%+v", r)
+	}
+	evs, err := w.syn.AuditEvents(ctx, a.id, 10)
+	if err != nil || len(evs) != 2 {
+		t.Fatalf("%d 条 %v", len(evs), err)
+	}
+	for _, e := range evs {
+		if e.At != w.now.Unix() {
+			t.Fatalf("事件时间 %d，应为收到时刻 %d", e.At, w.now.Unix())
+		}
+	}
+}

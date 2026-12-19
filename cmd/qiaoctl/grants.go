@@ -567,11 +567,33 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 				return err
 			}
 			op := ipc.Op{Kind: ipc.OpEdit, ID: edit, Proto: wantProto, Port: wantPort, Seconds: seconds}
-			fs.Visit(func(f *flag.Flag) {
-				if f.Name == "note" {
-					op.Note = &note // 给了才改；没给保留原来的说明
+			given := map[string]bool{}
+			fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+			if given["note"] {
+				op.Note = &note // 给了才改；没给保留原来的说明
+			}
+			// 没给的字段保留原值：不然只想改说明的人，会把时长悄悄改成永久、把端口改成默认值。
+			if !given["for"] || !given["proto"] || !given["port"] {
+				st, err := c.Status(ctx)
+				if err != nil {
+					return err
 				}
-			})
+				r := findRow(st.Outbound, edit)
+				if r == nil {
+					return fmt.Errorf("没有这条申请：%s", cli.CleanLine(edit))
+				}
+				if !given["for"] {
+					op.Seconds = r.Seconds
+				}
+				switch {
+				case !given["proto"] && !given["port"]:
+					op.Proto, op.Port = r.Proto, int(r.Port)
+				case !given["proto"] && wantProto != core.ProtoAny && r.Proto != core.ProtoAny:
+					op.Proto = r.Proto // 只改端口：协议照旧
+				case !given["port"] && r.Proto != core.ProtoAny:
+					op.Port = int(r.Port) // 只改协议：端口照旧
+				}
+			}
 			return do(op)
 		case to != "":
 			if err := scopeArgs(); err != nil {

@@ -413,6 +413,10 @@ type DraftsRequest struct {
 	All bool  `json:"all,omitempty"`
 }
 
+// MaxDraftsBody 是草稿列表应答的上限：网关一次最多列 200 份，每份规则部分不超过 64 KiB（dev/10“策略草稿大小”）。
+// 用普通接口的 MaxBody 的话，两份大草稿就会让列表报“响应过大”。
+const MaxDraftsBody = 16 << 20
+
 type DraftsResponse struct {
 	Published uint64  `json:"published"` // 网关当前发布的策略版本
 	Drafts    []Draft `json:"drafts"`
@@ -716,7 +720,7 @@ func (c *Client) PublishPolicy(ctx context.Context, s Signer, policy []byte) err
 // Drafts 拉取网站提交的策略草稿。
 func (c *Client) Drafts(ctx context.Context, s Signer, req DraftsRequest) (*DraftsResponse, error) {
 	var r DraftsResponse
-	return &r, c.admin(ctx, s, PathAdminDrafts, ActionDrafts, req, &r)
+	return &r, c.adminLimit(ctx, s, PathAdminDrafts, ActionDrafts, req, &r, MaxDraftsBody)
 }
 
 // ResolveDraft 回报一份草稿的处理结果。
