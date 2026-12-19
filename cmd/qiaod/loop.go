@@ -884,6 +884,7 @@ func (d *daemon) makeAck() {
 
 func (d *daemon) probe(ctx context.Context) {
 	now := time.Now().Unix()
+	d.tn.SweepSessions() // 先把证书不符的会话（含非主会话）拆掉，下面再看路径
 	d.tn.Probe(d.tn.GatewayVIP())
 	d.st.Gateway = "unreachable"
 	if d.tn.Path(d.tn.GatewayVIP()).State != tunnel.PathNone {

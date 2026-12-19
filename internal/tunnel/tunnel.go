@@ -433,27 +433,65 @@ const maxPeerSessions = 16
 // RelayDrops 取出并清零各节点自上次调用以来因中继限速被丢弃的包数，按节点的组网地址（网关用，GW-02）。
 func (t *Tunnel) RelayDrops() map[netip.Addr]uint64 { return t.ctrl.QiaoRelayDrops() }
 
+// sessionProblem 核对一条会话的证书：符合签发约束、地址就是这个对端、指纹是该设备登记的那张（网关除外）。
+// 没有问题时返回空；指纹不是登记的那张时一并返回指纹，供记进握手阻断名单。
+func (t *Tunnel) sessionProblem(h *nebula.ControlHostInfo, peer netip.Addr) (why, fp string) {
+	if err := nebcert.Conforms(h.Cert); err != nil || len(h.VpnAddrs) != 1 || h.VpnAddrs[0] != peer {
+		return MismatchNonconforming, ""
+	}
+	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
+		got, err := h.Cert.Fingerprint()
+		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(got, w) }) {
+			if err != nil {
+				got = ""
+			}
+			return MismatchUnregistered, got
+		}
+	}
+	return "", ""
+}
+
+// SweepSessions 把每一条已建立的会话都核对一遍，不只是各对端的主会话。同一个地址可以并存几条会话
+// （双方同时发起、重新握手），Path 只看得到主会话；一条出示别的证书的会话只要不是主会话，就一直不被核对，
+// 却按这个对端的规则收发（ID-03、POL-07）。发现不符就只拆这一条（证书相符的会话不动）并把那张证书记进阻断名单。
+// 只管登记了证书的对端与网关；每个探测周期调用一次。
+func (t *Tunnel) SweepSessions() {
+	certs := t.certs.Load()
+	if certs == nil {
+		return
+	}
+	for _, h := range t.ctrl.ListHostmapIndexes(false) {
+		if len(h.VpnAddrs) == 0 {
+			continue
+		}
+		peer := h.VpnAddrs[0]
+		if _, ok := (*certs)[peer]; !ok && peer != t.base.gwVIP {
+			continue
+		}
+		if why, fp := t.sessionProblem(&h, peer); why != "" {
+			t.cfg.Logger.Warn("拆除证书不符的会话", "peer", peer.String(), "why", why)
+			t.ctrl.QiaoCloseIndex(h.LocalIndex)
+			if fp != "" {
+				t.noteBadCert(fp)
+			}
+		}
+	}
+}
+
 // Path 给出到 peer 的当前路径。
 func (t *Tunnel) Path(peer netip.Addr) PathInfo {
 	h := t.ctrl.GetHostInfoByVpnAddr(peer, false)
 	if h == nil {
 		return PathInfo{State: PathNone, CertOK: true}
 	}
-	if err := nebcert.Conforms(h.Cert); err != nil || len(h.VpnAddrs) != 1 || h.VpnAddrs[0] != peer {
+	if why, fp := t.sessionProblem(h, peer); why != "" {
+		// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行；并记进握手阻断名单，
+		// 否则对方可以立刻用同一张证书再握手，在下一次检查之前又得到一段放行。
 		t.closePeer(peer)
-		return PathInfo{State: PathNone, Mismatch: MismatchNonconforming}
-	}
-	if certs := t.certs.Load(); certs != nil && peer != t.base.gwVIP {
-		fp, err := h.Cert.Fingerprint()
-		if want, ok := (*certs)[peer]; !ok || err != nil || !slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(fp, w) }) {
-			// 会话出示的不是登记的那张证书（例如已被替换或撤销的旧证书）：拆除，不放行；并记进握手阻断名单，
-			// 否则对方可以立刻用同一张证书再握手，在下一次检查之前又得到一段放行。
-			t.closePeer(peer)
-			if err == nil {
-				t.noteBadCert(fp)
-			}
-			return PathInfo{State: PathNone, Mismatch: MismatchUnregistered}
+		if fp != "" {
+			t.noteBadCert(fp)
 		}
+		return PathInfo{State: PathNone, Mismatch: why}
 	}
 	switch {
 	case h.CurrentRemote.IsValid():

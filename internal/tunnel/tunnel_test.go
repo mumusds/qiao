@@ -699,6 +699,23 @@ func TestSetCertRenewal(t *testing.T) {
 	if p := b.tun.Path(a.ip); p.State == PathNone {
 		t.Fatal("只认新证书后会话被拆了")
 	}
+	// 续证前用旧证书建的那条会话可能还并存着，它不是主会话，Path 看不到。逐条核对把它拆掉，新证书的会话不动。
+	stale := 0
+	for _, h := range b.tun.ctrl.ListHostmapIndexes(false) {
+		if fp, _ := h.Cert.Fingerprint(); len(h.VpnAddrs) == 1 && h.VpnAddrs[0] == a.ip && strings.EqualFold(fp, oldFP) {
+			stale++
+		}
+	}
+	t.Logf("逐条核对之前，出示旧证书的并存会话 %d 条", stale)
+	b.tun.SweepSessions()
+	for _, h := range b.tun.ctrl.ListHostmapIndexes(false) {
+		if fp, _ := h.Cert.Fingerprint(); len(h.VpnAddrs) == 1 && h.VpnAddrs[0] == a.ip && !strings.EqualFold(fp, newFP) {
+			t.Fatalf("逐条核对后仍留着出示旧证书的会话（索引 %d）", h.LocalIndex)
+		}
+	}
+	if p := b.tun.Path(a.ip); p.State == PathNone {
+		t.Fatal("逐条核对把新证书的会话也拆了")
+	}
 	ping("after")
 	// 登记的换成另一张（例如这台设备已换机）：会话出示的不是登记的那张，拆除并给出原因（OPS-04）。
 	b.tun.SetPeerCerts(map[netip.Addr][]string{a.ip: {strings.Repeat("0", 64)}})
