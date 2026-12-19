@@ -916,4 +916,54 @@ rc.9 上两遍整套回归都是 32 个脚本全部通过。rc.7、rc.8 的三�
   - 修法：`SweepSessions` 返回拆了哪些对端、什么原因，探测循环据此照样记一次身份不符。修后 `make all`、`make race`、`make upstream-check` 通过，renew 单跑一遍通过（[修后](audit2/renew-修后.txt)）。
   - **修后没有重跑整套回归**：其余 31 个脚本的结果是修这一处之前的源码上的。这一处只改了提醒的记账，没有动拆会话与放行的判断。
 
-没有运行：规模实验、24 小时持续运行、`make upstream-test`、`make release` 与 `rebuild-check`；没有出候选包。真机：未执行。
+没有运行：规模实验、24 小时持续运行、`make release` 与 `rebuild-check`。真机：未执行。之后出了 rc.11 并重跑整套回归，见第 17 节。
+
+## 17. 候选包 rc.11 与全量回归（netns，2026-12-19）
+
+负责人要求出 rc.11 并跑回归。全部是开发容器里的实验网结果，没有真机结果。
+
+### 候选包
+
+`test/integration/lib/candidate.sh <目录> v1.0.0-rc.11`：从干净克隆构建，用实验生成的发布根签名。
+
+| | |
+|---|---|
+| 版本 | v1.0.0-rc.11 |
+| 提交 | 16f1f9fb182e9cfc2db4c615a36aefec8c253b3c |
+| release.json SHA-256 | 18d240567b17373aa0b8e96c61a295f6198a8df080864a6fe273217e9e9af2cb |
+| 发布根指纹（实验生成，不是负责人的发布根） | SHA256:1548f5975187108a2c6f6a7420c6c62943805d2d85457299e0b6a4ed2b651365 |
+
+候选包与发布根私钥在容器的临时目录里，没有入库，会话结束后不保留。rc.11 相对 rc.10 包含：第 15 节收紧的兜底触发条件、第 16 节第二轮审核的全部修复（含 renew 那处身份不符提醒的修复）。
+
+### 发版前检查（已运行）
+
+- `make all`、`make race`、`make upstream-check`、`make docs-check` 通过。
+- `make upstream-test`（这一轮 `third_party/nebula` 新增了 `qiao_close.go`，所以重跑）：**udp 包两项未通过**——`TestStdConnIPv4Only`、`TestWriteBatchNoAllocs/v6`，报“address family not supported by protocol”，开发容器不支持 IPv6（Makefile 注明这两项需要 IPv6）。其余 20 个包通过。make 在这里停下，端到端部分（`-tags e2e_testing`）单独补跑，通过。这两项**待有 IPv6 的机器验证**。
+- staticcheck 121 行全部在 `third_party/nebula`，与 rc.10 相同（[static/staticcheck-rc11.txt](static/staticcheck-rc11.txt)）；`qiao_close.go` 多出过一行写法提示，出包前已改，`upstream-check` 仍通过。govulncheck 没有发现漏洞（[static/govulncheck-rc11.txt](static/govulncheck-rc11.txt)）；ruff 与 rc.10 相同（[static/ruff-rc11.txt](static/ruff-rc11.txt)）。
+
+### 全量回归（已运行，netns）
+
+`QIAO_DIST=<候选包>/dist QIAO_RELEASE_FP=<指纹> test/integration/regress.sh docs/evidence/打磨/regress-rc11`，2026-12-19T15:51:53Z 至 17:33:11Z，回归期间没有并行跑别的检查。
+
+**结果：规模实验之外的 32 个脚本全部通过**（[regress-rc11/regress.tsv](regress-rc11/regress.tsv)）。只跑了一遍。
+
+- renew 第 4a 步（第 16 节那次未通过的一步）通过；adversary 新增的第 6 步通过。
+- failover 第 8 步探测轮次 29.4、34.5、44.5、64.7、84.8 秒，间隔 5.0、10.1、20.1、20.1 秒。
+- paths：切断直连后 6250 毫秒转入中继，20590 毫秒切回直连；仅靠中继的路径中断后 4418 毫秒显示“无可用路径”。这一遍有没有碰到第 12 节的死锁没有查。
+- 在线撤销传播（propagate，100 个样本）：从发出撤销命令算 P50 731、P95 1002、最大 1052 毫秒（rc.10 是 618、759）。限值是 P95 ≤5 秒；变慢的原因没有查。
+- **兜底在这一遍里触发了几次没有查**：端点日志在各脚本的临时目录里，脚本结束即删，这次没有留副本统计。收紧后 failover 不再白重建的依据仍是第 15 节的单跑。
+- 网站截图 64 张没有入库，路径、字节数、SHA-256 在 [regress-rc11/未入库文件.txt](regress-rc11/未入库文件.txt)；托盘截图入库。
+- 入库前查过：证据里没有私钥、解锁秘密。
+- 运行记录 `20261219-netns-01`：37 份，34 份“通过（模拟环境）”，3 份“证据不足”（T07、X05，以及 T15——这次没有跑 scale）。
+
+### 没有运行
+
+- 60 分钟规模实验（具名、通配）：rc.11 上**没有跑**。
+- 24 小时持续运行：**未执行**，留待内网真机。
+- 第二遍整套回归；`make release` / `make rebuild-check`。
+
+### 尚待验证
+
+- 全部真机项未执行（同第 3、13、14 节）。
+- udp 两项上游测试待有 IPv6 的机器。
+- 第 16.3 节留给负责人的 12 项。
