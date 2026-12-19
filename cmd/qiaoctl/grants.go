@@ -49,10 +49,17 @@ func forText(sec uint64) string {
 }
 
 // allowedDurations 给出在中央上限与申请时长之内可批准的选项（UX-06）。
+// approveLimit 是这条申请可批准的最长时长（秒，0 = 不限）：对方申请的时长与中央上限里短的那个。
+func approveLimit(r *ipc.Row) uint64 {
+	if r.HasRule && r.CapSeconds != 0 && (r.Seconds == 0 || r.CapSeconds < r.Seconds) {
+		return r.CapSeconds
+	}
+	return r.Seconds
+}
+
 func allowedDurations(r *ipc.Row) (ok []string, note string) {
-	limit := r.Seconds // 0 = 永久
-	if r.HasRule && r.CapSeconds != 0 && (limit == 0 || r.CapSeconds < limit) {
-		limit = r.CapSeconds
+	limit := approveLimit(r) // 0 = 永久
+	if limit != r.Seconds {
 		note = "中央策略上限 " + forText(r.CapSeconds)
 	} else if r.Seconds != 0 {
 		note = "对方申请 " + forText(r.Seconds)
@@ -115,12 +122,33 @@ var serviceText = map[string]string{"open": "有服务应答", "refused": "对�
 
 var pathText = map[string]string{"direct": "直连", "relay": "经自有网关中继", "none": "没有可用数据路径", ipc.PathIdle: "尚未连接"}
 
+// clockText 把一个时刻写成本机时区的时间：当天只写时分秒，不是当天带月日（与托盘相同），
+// 免得几天前的时刻被读成今天。
+func clockText(unix int64) string {
+	t, now := time.Unix(unix, 0).Local(), time.Now()
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04:05")
+	}
+	if t.Year() == now.Year() {
+		return t.Format("01-02 15:04:05")
+	}
+	return t.Format("2006-01-02 15:04:05")
+}
+
+// onlineNote 是在线状态后面的说明。网关没有这台设备的同步记录时不写时间。
+func onlineNote(at int64) string {
+	if at <= 0 {
+		return "网关没有它的同步记录"
+	}
+	return "网关记录的最后同步 " + clockText(at)
+}
+
 // pathSince 给出路径后面的说明：尚未连接的对端没有“自何时”，写明什么时候会连。
 func pathSince(p ipc.Peer) string {
 	if p.Path == ipc.PathIdle {
 		return "发出申请时建立"
 	}
-	return "本机观察，自 " + time.Unix(p.Since, 0).Local().Format("15:04:05")
+	return "本机观察，自 " + clockText(p.Since)
 }
 
 // allPortsWarning 是“全部端口”申请在批准前必须看到的一行（ADR 0016）。
@@ -200,7 +228,7 @@ func card(st *ipc.Status, r *ipc.Row) {
 		}
 	}
 	if r.Service != nil {
-		fmt.Printf("  服务连通　　%s（本机检查于 %s；授权有效不代表服务在运行）\n", serviceText[r.Service.State], time.Unix(r.Service.At, 0).Local().Format("15:04:05"))
+		fmt.Printf("  服务连通　　%s（本机检查于 %s；授权有效不代表服务在运行）\n", serviceText[r.Service.State], clockText(r.Service.At))
 	}
 	fmt.Printf("  最近更新　　%s\n", time.Unix(r.Updated, 0).Local().Format("2006-01-02 15:04:05 MST"))
 }
@@ -378,7 +406,7 @@ func eventText(e grants.Event) string {
 		s += fmt.Sprintf("　×%d", e.Count)
 	}
 	if e.Resolved != 0 {
-		s += "　已恢复于 " + time.Unix(e.Resolved, 0).Local().Format("15:04:05")
+		s += "　已恢复于 " + clockText(e.Resolved)
 	}
 	return s
 }
@@ -657,6 +685,10 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 		if interactive {
 			card(st, r)
 			opts, note := allowedDurations(r)
+			if len(opts) == 0 {
+				// 上限比最短一档（1 小时）还短：只能按上限批准。
+				opts = []string{forText(approveLimit(r))}
+			}
 			fmt.Printf("  可批准时长　%s", strings.Join(opts, "、"))
 			if note != "" {
 				fmt.Printf("（%s）", note)
@@ -711,7 +743,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 		if *asJSON {
 			json.NewEncoder(os.Stdout).Encode(res)
 		} else {
-			fmt.Printf("服务连通：%s（本机检查于 %s）。这只说明服务此刻是否应答，不改变授权。\n", serviceText[res.State], time.Unix(res.At, 0).Local().Format("15:04:05"))
+			fmt.Printf("服务连通：%s（本机检查于 %s）。这只说明服务此刻是否应答，不改变授权。\n", serviceText[res.State], clockText(res.At))
 		}
 		if res.State != "open" {
 			os.Exit(cli.ExitFailed)

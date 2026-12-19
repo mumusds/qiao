@@ -586,6 +586,7 @@ var actionText = map[string]string{
 	"account.add": "添加账号", "account.set": "修改账号", "policy.draft": "提交策略草稿", "policy.draft.withdraw": "撤回策略草稿",
 	"policy.draft.signed": "签署并发布草稿", "policy.draft.rejected": "退回草稿", "smtp.test": "邮件试发",
 	"device.renew": "续证", "device.rename": "设备改名", "gateway.rotate": "信任世代轮换", "device.leave": "设备申请退网",
+	"state.fork": "签名器状态分叉（已拒收）", control.ActionRedeliver: "网关恢复后补登设备",
 }
 
 // actorText 是不属于任何登录账号的操作者：页面上写明它是谁，不显示内部名。
@@ -755,7 +756,7 @@ func (s *Server) grantRows(gs []gwsync.GrantView) []grantRow {
 			row.Class, row.order = "ok", 0
 			row.Until = "直到撤回"
 			if main.NotAfter != 0 {
-				row.Until = "至 " + time.Unix(main.NotAfter, 0).Format("2006-01-02 15:04")
+				row.Until = "至 " + time.Unix(main.NotAfter, 0).Format("2006-01-02 15:04 MST")
 			}
 		case gwsync.GrantWaiting:
 			row.Class, row.order = "warn", 1

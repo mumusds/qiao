@@ -205,7 +205,7 @@ func main() {
 				line += "\t（成员目录；与本机之间没有中央规则）"
 			}
 			if p.Online != "" {
-				line += fmt.Sprintf("\t%s（网关上报于 %s）", map[string]string{"online": "近期在线", "stale": "状态陈旧", "unknown": "状态未知"}[p.Online], time.Unix(p.OnlineAt, 0).Local().Format("15:04:05"))
+				line += fmt.Sprintf("\t%s（%s）", map[string]string{"online": "近期在线", "stale": "状态陈旧", "unknown": "状态未知"}[p.Online], onlineNote(p.OnlineAt))
 			}
 			fmt.Println(line)
 		}
@@ -217,7 +217,7 @@ func main() {
 		}
 		now := time.Now()
 		if st.Control == ipc.ControlOffline {
-			line := "控制面离线（本机观察，最后同步 " + time.Unix(st.LastSyncOK, 0).Local().Format("15:04:05") + "）"
+			line := "控制面离线（本机观察，最后同步 " + clockText(st.LastSyncOK) + "）"
 			if st.LastSyncOK == 0 {
 				line = "控制面离线（本机观察，从未同步）"
 			}

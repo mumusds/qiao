@@ -186,6 +186,26 @@ class ModelTest(unittest.TestCase):
         self.pending["has_rule"] = False
         self.assertIn("不会放行", model.card(self.st, self.pending)["cap"])
 
+    def test_cap_shorter_than_an_hour_can_still_be_decided(self):
+        # 中央上限 30 分钟：四档都超了，另给一档“按上限”，卡片仍可批准或拒绝。
+        self.pending.update(cap_seconds=1800, has_rule=True)
+        keys, note = model.allowed_durations(self.pending)
+        self.assertEqual(keys, [model.LIMIT_KEY])
+        self.assertIn("中央策略上限 30 分钟", note)
+        c = model.card(self.st, self.pending)
+        self.assertTrue(c["can_decide"])
+        self.assertEqual(c["default"], model.LIMIT_KEY)
+        self.assertEqual(model.approve_op(self.pending, model.LIMIT_KEY)["seconds"], 1800)
+        self.assertIn("为止", model.until_text(model.LIMIT_KEY, NOW, self.pending))
+
+    def test_for_text_matches_duration_text(self):
+        self.assertEqual(model.for_text(5400), "1 小时 30 分钟")
+        self.assertEqual(model.for_text(90), "1 分钟 30 秒")
+        self.assertEqual(model.for_text(30), "30 秒")
+        self.assertEqual(model.for_text(7200), "2 小时")
+        self.assertEqual(model.for_text(3600), "1 小时")
+        self.assertEqual(model.for_text(0), "永久")
+
     def test_approve_carries_revision_and_digest(self):
         op = model.approve_op(self.pending, "1h")
         self.assertEqual(op, {"kind": "approve", "id": "req-5a1f", "seconds": 3600, "expect_revision": 2, "expect_digest": fixture.DIGEST})

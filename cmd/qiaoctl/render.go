@@ -183,7 +183,7 @@ func cardTTY(w io.Writer, s cli.Style, st *ipc.Status, r *ipc.Row, now time.Time
 		}
 	}
 	if r.Service != nil {
-		field("服务", fmt.Sprintf("%s %s", serviceText[r.Service.State], s.Dim("本机检查于 "+time.Unix(r.Service.At, 0).Local().Format("15:04:05")+"；授权有效不代表服务在运行")))
+		field("服务", fmt.Sprintf("%s %s", serviceText[r.Service.State], s.Dim("本机检查于 "+clockText(r.Service.At)+"；授权有效不代表服务在运行")))
 	}
 	field("更新", s.Dim(time.Unix(r.Updated, 0).Local().Format("2006-01-02 15:04:05 MST")))
 	fmt.Fprintln(w, s.Dim(strings.Repeat("─", cardWidth)))
@@ -224,7 +224,7 @@ func doctorTTY(w io.Writer, s cli.Style, r *doctor.Report) {
 // peersTTY 打印本机身份与本机看得到的设备。指纹整行显示；路径是本机观察，在线状态是网关上报，分开写。
 // 没有证据不写“离线”：只有“近期在线 / 状态陈旧 / 状态未知”。
 func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
-	clock := func(unix int64) string { return time.Unix(unix, 0).Local().Format("15:04:05") }
+	clock := clockText
 	fmt.Fprintf(w, "%s  %s  %s\n", s.Bold(nameOf(st.Self.Name, st.Self.IP, st.Self.DeviceID)), s.Dim(dash(st.Self.IP)), s.Dim("本机"))
 	fmt.Fprintf(w, "  %s  %s\n", s.Dim(cli.Pad("身份指纹", 8)), st.Self.Fingerprint)
 	label := func(text string) string { return s.Dim(cli.Pad(text, 8)) }
@@ -325,7 +325,7 @@ func peersTTY(w io.Writer, s cli.Style, st *ipc.Status, now time.Time) {
 		}
 		if p.Online != "" {
 			text := map[string]string{"online": s.OK("近期在线"), "stale": s.Warn("状态陈旧"), "unknown": s.Dim("状态未知")}[p.Online]
-			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("在线"), text, s.Dim("网关上报于 "+clock(p.OnlineAt)))
+			fmt.Fprintf(w, "  %s  %s %s\n", s.Dim("在线"), text, s.Dim(onlineNote(p.OnlineAt)))
 		}
 		// 已获得的授权端口：我能访问它的、它能访问我的
 		for _, side := range []struct {
@@ -389,7 +389,7 @@ func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
 		detail += s.Dim(fmt.Sprintf(" ×%d", e.Count))
 	}
 	if e.Resolved != 0 {
-		detail += s.OK(" 已恢复于 " + time.Unix(e.Resolved, 0).Local().Format("15:04:05"))
+		detail += s.OK(" 已恢复于 " + clockText(e.Resolved))
 	}
 	fmt.Fprintf(w, "%s  %s  %s\n", s.Dim(stamp), kind, strings.TrimSpace(detail))
 	if e.Kind == grants.EvRequestNew && e.Resolved == 0 && e.Subject != "" {
@@ -419,9 +419,12 @@ func nextStep(kind, id string) string {
 }
 
 // defaultApprove 是批准时没有指定时长的取值：对方申请的时长在可批准范围内就用它，
-// 否则取可批准的最长一档。可批准范围与托盘相同（allowedDurations）。
+// 否则取可批准的最长一档；上限比最短一档还短时就取上限。可批准范围与托盘相同（allowedDurations）。
 func defaultApprove(r *ipc.Row) uint64 {
 	opts, _ := allowedDurations(r)
+	if len(opts) == 0 {
+		return approveLimit(r)
+	}
 	best := uint64(3600)
 	for _, k := range opts {
 		sec := durations[k]

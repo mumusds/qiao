@@ -107,7 +107,7 @@ class App(Gio.Application):
                 if sent_locked:
                     continue  # 锁屏时多条事件只提示一次，不暴露数量与种类
                 sent_locked = True
-            self._notifier.show(note)
+            self._notifier.show(note, locked=locked)
 
     # ---- 用户操作 ----
 

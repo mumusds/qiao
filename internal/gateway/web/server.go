@@ -167,7 +167,8 @@ var funcs = template.FuncMap{
 		if unix == 0 {
 			return "—"
 		}
-		return time.Unix(unix, 0).Format("2006-01-02 15:04:05")
+		// 带时区名：网站没有脚本，时间是网关主机的时区，管理员不在同一时区时要看得出来。
+		return time.Unix(unix, 0).Format("2006-01-02 15:04:05 MST")
 	},
 	"dur": func(sec uint64) string { return "最长 " + control.DurationText(time.Duration(sec)*time.Second) },
 	"add": func(a, b int) int { return a + b },

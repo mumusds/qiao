@@ -126,7 +126,7 @@ func TestPeersTTY(t *testing.T) {
 	var buf bytes.Buffer
 	peersTTY(&buf, cli.Style{On: true}, st, time.Unix(100, 0))
 	out := strip(buf.String())
-	for _, want := range []string{"推理服务器", fpB, "已连接 本机观察", "策略版本 5", "开发笔记本", fpA, "直连 本机观察", "状态陈旧 网关上报于", "不能申请", "dev-d", "有 1 条访问申请待本机处理"} {
+	for _, want := range []string{"推理服务器", fpB, "已连接 本机观察", "策略版本 5", "开发笔记本", fpA, "直连 本机观察", "状态陈旧 网关记录的最后同步", "不能申请", "dev-d", "有 1 条访问申请待本机处理"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺少 %q：\n%s", want, out)
 		}
@@ -272,7 +272,8 @@ func TestDefaultApproveFollowsRequestWithinCap(t *testing.T) {
 	for _, c := range []struct {
 		name            string
 		asked, cap, out uint64
-	}{{"申请永久无上限", 0, 0, 0}, {"申请永久上限8小时", 0, 8 * 3600, 8 * 3600}, {"申请1小时", 3600, 0, 3600}, {"申请24小时上限8小时", 24 * 3600, 8 * 3600, 8 * 3600}} {
+	}{{"申请永久无上限", 0, 0, 0}, {"申请永久上限8小时", 0, 8 * 3600, 8 * 3600}, {"申请1小时", 3600, 0, 3600}, {"申请24小时上限8小时", 24 * 3600, 8 * 3600, 8 * 3600},
+		{"上限30分钟（比最短一档还短）", 0, 1800, 1800}, {"申请10分钟", 600, 0, 600}} {
 		r := &ipc.Row{Row: grants.Row{Seconds: c.asked}, HasRule: true, CapSeconds: c.cap}
 		if got := defaultApprove(r); got != c.out {
 			t.Errorf("%s：%d，应为 %d", c.name, got, c.out)

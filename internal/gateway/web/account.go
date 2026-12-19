@@ -45,7 +45,7 @@ func (s *Server) accountView(w http.ResponseWriter, r *http.Request, se *auth.Se
 	}
 	p := s.base(r, "账号安全", se, "")
 	p.Flash = flash
-	s.render(w, http.StatusOK, "account", accountData{p, pend != nil, done, left, int(s.cfg.Auth.Options().SessionIdle.Minutes()), se.MaxUntil.Format("2006-01-02 15:04")})
+	s.render(w, http.StatusOK, "account", accountData{p, pend != nil, done, left, int(s.cfg.Auth.Options().SessionIdle.Minutes()), se.MaxUntil.Format("2006-01-02 15:04 MST")})
 }
 
 func (s *Server) accountPage(w http.ResponseWriter, r *http.Request) {

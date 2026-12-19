@@ -229,6 +229,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._status, self._events, self._hide = None, [], 0
         self._down = None  # 正显示着的“连不上本机服务”提示；连上后收起
         self._devices_shown = ()  # 设备页上一次画出来的内容
+        self._events_shown = None  # 事件页上一次画出来的内容
         bar = Gtk.HeaderBar()
         self._who = label("qiao", "title")
         self._conn = label("", "chip")
@@ -367,7 +368,13 @@ class MainWindow(Gtk.ApplicationWindow):
         self._conn.add_css_class({model.TRAY_OK: "ok", model.TRAY_DOWN: "bad"}.get(state, "warn"))
         can = bool(status) and status.get("caller") == "operate"
         self._request.set_sensitive(can)
-        self._request.set_tooltip_text("选择设备与端口，向对方申请（Ctrl+N）" if can else "当前账户只能查看：操作需属于 qiao-operator 组")
+        if can:
+            tip = "选择设备与端口，向对方申请（Ctrl+N）"
+        elif status is None:
+            tip = "连不上本机服务 qiaod，暂时不能申请"
+        else:
+            tip = "当前账户只能查看：操作需属于 qiao-operator 组"
+        self._request.set_tooltip_text(tip)
         if status is None:
             self._who.set_label("qiao")
             down = error or "连不上本机服务 qiaod：服务没有运行时，本机不放行任何访问。"
@@ -492,8 +499,12 @@ class MainWindow(Gtk.ApplicationWindow):
         self._devices.append(panel)
 
     def _render_events(self):
-        clear(self._inbox)
         rows = model.inbox(self._events, self._status)
+        shown = repr(rows)
+        if shown == self._events_shown:  # 内容没变不重建：免得每次轮询都清掉键盘焦点
+            return
+        self._events_shown = shown
+        clear(self._inbox)
         n = sum(1 for x in rows if not x["resolved"] and x["kind"] != "ipc_denied")
         self._tabs["events"].set_label("事件 · %d" % n if n else "事件")
         panel = box(True, 0, 0, "panel")
@@ -664,7 +675,7 @@ class CardWindow(Gtk.Window):
             root.append(label("允许多久", "title"))
             opts = box(False, 6, 0)
             group = None
-            for key, _sec, text in model.DURATIONS:
+            for key, _sec, text in model.duration_options(row):
                 b = Gtk.ToggleButton(label=text)
                 b.add_css_class("flat")
                 if group is None:
@@ -714,9 +725,9 @@ class CardWindow(Gtk.Window):
     def _refresh(self):
         if self._allow is None:
             return
-        text = dict((k, t) for k, _s, t in model.DURATIONS).get(self._key, "")
+        text = dict((k, t) for k, _s, t in model.duration_options(self._row)).get(self._key, "")
         self._allow.set_label("允许" + (" " + text if text else ""))
-        self._until.set_label(model.until_text(self._key))
+        self._until.set_label(model.until_text(self._key, row=self._row))
 
     def _decide(self, kind):
         self._on_decide(kind, self._row, self._key)

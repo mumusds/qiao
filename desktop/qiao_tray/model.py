@@ -74,8 +74,13 @@ def for_text(seconds):
     for _, sec, text in DURATIONS:
         if sec == seconds:
             return text
-    h, rem = divmod(int(seconds), 3600)
-    return ("%d 小时" % h if h else "") + ("%d 分钟" % (rem // 60) if rem // 60 or not h else "")
+    # 与 control.DurationText 同一种写法：小时、分钟、秒三段，空格分隔，为零的段不写。
+    seconds = int(seconds)
+    if seconds <= 0:
+        return "0 秒"
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return " ".join(t for n, t in ((h, "%d 小时" % h), (m, "%d 分钟" % m), (s, "%d 秒" % s)) if n)
 
 
 def scope_text(proto, port):
@@ -139,17 +144,31 @@ def search(rows, text):
     return out
 
 
-def allowed_durations(row):
-    """在中央上限与申请时长之内可批准的选项；返回 (选项键列表, 说明)。与 qiaoctl 相同（UX-06）。"""
+# 上限比最短一档（1 小时）还短时的唯一选项：按上限批准。
+LIMIT_KEY = "limit"
+
+
+def _limit(row):
+    """可批准的最长时长（秒，0 = 不限）与它的来由。"""
     limit = row.get("seconds", 0)
     cap = row.get("cap_seconds", 0)
-    note = ""
     if row.get("has_rule") and cap != 0 and (limit == 0 or cap < limit):
-        limit = cap
-        note = "中央策略上限 " + for_text(cap)
-    elif limit != 0:
-        note = "对方申请 " + for_text(limit)
-    keys = [k for k, sec, _ in DURATIONS if limit == 0 or (sec != 0 and sec <= limit)]
+        return cap, "中央策略上限 " + for_text(cap)
+    return limit, ("对方申请 " + for_text(limit) if limit != 0 else "")
+
+
+def duration_options(row):
+    """卡片上的时长选项 (键, 秒, 文字)。固定四档之外，上限比 1 小时还短时加一档“按上限”，否则这样的申请没法批准。"""
+    limit, _ = _limit(row)
+    if limit != 0 and limit < DURATIONS[0][1]:
+        return [(LIMIT_KEY, limit, for_text(limit))] + DURATIONS
+    return list(DURATIONS)
+
+
+def allowed_durations(row):
+    """在中央上限与申请时长之内可批准的选项；返回 (选项键列表, 说明)。与 qiaoctl 相同（UX-06）。"""
+    limit, note = _limit(row)
+    keys = [k for k, sec, _ in duration_options(row) if limit == 0 or (sec != 0 and sec <= limit)]
     if note and len(keys) < len(DURATIONS):
         note = "更长的选项不可选：" + note
     else:
@@ -160,7 +179,7 @@ def allowed_durations(row):
 def default_duration(row):
     """默认选中对方申请的时长（在可选范围内），否则选可选项里最长的。"""
     keys, _ = allowed_durations(row)
-    for k, sec, _ in DURATIONS:
+    for k, sec, _ in duration_options(row):
         if sec == row.get("seconds") and k in keys:
             return k
     return keys[-1] if keys else None
@@ -542,10 +561,10 @@ def card(status, row, now=None):
     }
 
 
-def until_text(key, now=None):
+def until_text(key, now=None, row=None):
     """选中某个时长后，卡片上显示的“到何时为止”。"""
     now = time.time() if now is None else now
-    for k, sec, _ in DURATIONS:
+    for k, sec, _ in (duration_options(row) if row is not None else DURATIONS):
         if k == key:
             return "一直有效，可随时撤回。" if sec == 0 else "到%s为止，可随时撤回。" % clock(now + sec, now)
     return ""
@@ -558,7 +577,7 @@ def approve_op(row, key):
         raise ValueError("这个时长超出了可批准的范围")
     if not row.get("digest"):
         raise ValueError("这条申请没有可核对的摘要，不能批准")
-    seconds = dict((k, s) for k, s, _ in DURATIONS)[key]
+    seconds = dict((k, s) for k, s, _ in duration_options(row))[key]
     return {"kind": "approve", "id": row["request_id"], "seconds": seconds,
             "expect_revision": row["revision"], "expect_digest": row["digest"]}
 

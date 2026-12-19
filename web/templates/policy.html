@@ -2,7 +2,7 @@
 <main>
 <h1>访问策略</h1>
 <p class="sub">规则是访问上限；每台设备是否拿到并执行了它，分三列说明。</p>
-{{if .Submitted}}<div class="note ok">草稿 {{.Submitted}} 已提交。它还没有生效：需要持签名密钥的管理员运行 <code>qiao-admin policy sign --id {{.Submitted}}</code> 核对差异并签署。</div>{{end}}
+{{if .Submitted}}<div class="note ok" role="status">草稿 {{.Submitted}} 已提交。它还没有生效：需要持签名密钥的管理员运行 <code>qiao-admin policy sign --id {{.Submitted}}</code> 核对差异并签署。</div>{{end}}
 <div class="card">
 <h2>当前发布的策略{{if .Policy.Version}}：版本 {{.Policy.Version}}<span class="mute">（签署于 {{ts .Policy.IssuedAt}}）</span>{{end}}</h2>
 {{if .Policy.Version}}
