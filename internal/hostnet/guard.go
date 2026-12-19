@@ -11,12 +11,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // 出站保护（CL-04、发布阻断项“客户端崩溃导致已登记业务从普通接口明文发出”）：
 // 发往组网网段的包只允许从隧道接口出去。隧道接口不存在或守护进程崩溃时，
 // 内核路由会把这些包改走默认路由；本表在 output 与 forward 钩子上把它们丢弃。
+//
+// 同一张表的 input 钩子管反方向：目的或来源是组网地址的包只允许从隧道接口（与本机回环）进来。
+// Linux 默认按“弱主机”收包，同一网段的主机把目的写成本机组网地址的包直接发到物理网卡，内核照样交给
+// 监听在该地址上的服务，不经过隧道里的放行判定；来源冒充成对端组网地址的包同理。这两种都在这里丢弃。
 //
 // 表的寿命独立于守护进程：qiaod 装入后，它崩溃、被杀、重启或升级时停服务都不会移除这张表；
 // qiaod 同时把规则写进状态目录的 guard.nft，由 qiao-guard.service 在开机时、网络上线之前装入（L140）。
@@ -64,6 +69,12 @@ func RenderGuard(c GuardConfig) (string, error) {
 		fmt.Fprintf(&b, "\t\toifname != \"%s\" ip daddr %s counter drop comment \"qiao: overlay traffic must leave via tunnel\"\n", c.TunName, c.Overlay)
 		fmt.Fprintf(&b, "\t}\n")
 	}
+	fmt.Fprintf(&b, "\tchain input {\n")
+	fmt.Fprintf(&b, "\t\ttype filter hook input priority filter - 10; policy accept;\n")
+	for _, dir := range []string{"daddr", "saddr"} {
+		fmt.Fprintf(&b, "\t\tiifname != { \"%s\", \"lo\" } ip %s %s counter drop comment \"qiao: overlay traffic must arrive via tunnel\"\n", c.TunName, dir, c.Overlay)
+	}
+	fmt.Fprintf(&b, "\t}\n")
 	fmt.Fprintf(&b, "}\n")
 	return b.String(), nil
 }
@@ -95,7 +106,7 @@ func ApplyGuard(ctx context.Context, run Runner, c GuardConfig) error {
 	return VerifyGuard(ctx, run, c)
 }
 
-// VerifyGuard 从内核读回规则，确认 output 与 forward 两条丢弃规则都在且内容与配置一致。
+// VerifyGuard 从内核读回规则，确认 output、forward 的丢弃规则与 input 的两条丢弃规则都在且内容与配置一致。
 func VerifyGuard(ctx context.Context, run Runner, c GuardConfig) error {
 	if err := c.validate(); err != nil {
 		return err
@@ -124,58 +135,99 @@ func VerifyGuard(ctx context.Context, run Runner, c GuardConfig) error {
 		if e.Chain != nil {
 			hooks[e.Chain.Name] = e.Chain.Hook == e.Chain.Name
 		}
-		if e.Rule != nil && ruleMatches(e.Rule.Expr, c) {
+		if e.Rule == nil {
+			continue
+		}
+		switch r := parseGuardRule(e.Rule.Expr); {
+		case !r.drop || r.prefix != c.Overlay:
+		case e.Rule.Chain != "input" && r.ifKey == "oifname" && r.addrKey == "daddr" && len(r.ifNames) == 1 && r.ifNames[0] == c.TunName:
 			rules[e.Rule.Chain] = true
+		case e.Rule.Chain == "input" && r.ifKey == "iifname" && len(r.ifNames) == 2 && slices.Contains(r.ifNames, c.TunName) && slices.Contains(r.ifNames, "lo"):
+			rules["input "+r.addrKey] = true
 		}
 	}
-	for _, h := range []string{"output", "forward"} {
-		if !hooks[h] || !rules[h] {
-			return fmt.Errorf("%w: 链 %s 缺少钩子或丢弃规则", ErrGuardMismatch, h)
+	for _, h := range []string{"output", "forward", "input"} {
+		if !hooks[h] {
+			return fmt.Errorf("%w: 缺少链 %s 或它的钩子", ErrGuardMismatch, h)
+		}
+	}
+	for _, r := range []string{"output", "forward", "input daddr", "input saddr"} {
+		if !rules[r] {
+			return fmt.Errorf("%w: 缺少丢弃规则 %s", ErrGuardMismatch, r)
 		}
 	}
 	return nil
 }
 
-// ruleMatches 判断一条规则是否为：oifname != tun，ip daddr 属于 overlay，最终 drop。
-func ruleMatches(expr []json.RawMessage, c GuardConfig) bool {
-	var oif, dst, drop bool
+// guardRule 是从 nft 的 JSON 里读出的一条规则的要点：接口条件（须为“不等于”）、地址条件（须为“属于某网段”）、是否丢弃。
+type guardRule struct {
+	ifKey   string // oifname / iifname
+	ifNames []string
+	addrKey string // daddr / saddr
+	prefix  netip.Prefix
+	drop    bool
+}
+
+func parseGuardRule(expr []json.RawMessage) (g guardRule) {
 	for _, raw := range expr {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(raw, &m) != nil {
 			continue
 		}
 		if _, ok := m["drop"]; ok {
-			drop = true
+			g.drop = true
 		}
 		mr, ok := m["match"]
 		if !ok {
 			continue
 		}
 		var match struct {
-			Op    string          `json:"op"`
-			Left  json.RawMessage `json:"left"`
+			Op   string `json:"op"`
+			Left struct {
+				Meta struct {
+					Key string `json:"key"`
+				} `json:"meta"`
+				Payload struct {
+					Protocol string `json:"protocol"`
+					Field    string `json:"field"`
+				} `json:"payload"`
+			} `json:"left"`
 			Right json.RawMessage `json:"right"`
 		}
 		if json.Unmarshal(mr, &match) != nil {
 			continue
 		}
-		left := string(match.Left)
 		switch {
-		case strings.Contains(left, `"oifname"`):
-			var name string
-			oif = match.Op == "!=" && json.Unmarshal(match.Right, &name) == nil && name == c.TunName
-		case strings.Contains(left, `"daddr"`) && strings.Contains(left, `"ip"`):
+		case match.Left.Meta.Key == "oifname" || match.Left.Meta.Key == "iifname":
+			if match.Op != "!=" {
+				return guardRule{}
+			}
+			var one string
+			var set struct {
+				Set []string `json:"set"`
+			}
+			switch {
+			case json.Unmarshal(match.Right, &one) == nil:
+				g.ifKey, g.ifNames = match.Left.Meta.Key, []string{one}
+			case json.Unmarshal(match.Right, &set) == nil:
+				g.ifKey, g.ifNames = match.Left.Meta.Key, set.Set
+			}
+		case match.Left.Payload.Protocol == "ip" && (match.Left.Payload.Field == "daddr" || match.Left.Payload.Field == "saddr"):
 			var r struct {
 				Prefix struct {
 					Addr string `json:"addr"`
 					Len  int    `json:"len"`
 				} `json:"prefix"`
 			}
-			dst = match.Op == "==" && json.Unmarshal(match.Right, &r) == nil &&
-				r.Prefix.Addr == c.Overlay.Addr().String() && r.Prefix.Len == c.Overlay.Bits()
+			if match.Op != "==" || json.Unmarshal(match.Right, &r) != nil {
+				return guardRule{}
+			}
+			if a, err := netip.ParseAddr(r.Prefix.Addr); err == nil {
+				g.addrKey, g.prefix = match.Left.Payload.Field, netip.PrefixFrom(a, r.Prefix.Len)
+			}
 		}
 	}
-	return oif && dst && drop
+	return g
 }
 
 // GuardFileName 是状态目录里开机加载的保护规则文件（L140）。qiaod 每次装好并核验保护之后写入；

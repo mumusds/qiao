@@ -36,6 +36,8 @@ func (f *fakeNft) run(_ context.Context, stdin string, args ...string) ([]byte, 
 	for _, h := range []string{"output", "forward"} {
 		parts = append(parts, strings.ReplaceAll(chain, "%s", h), strings.ReplaceAll(rule, "%s", h))
 	}
+	in := `{"rule":{"chain":"input","expr":[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":{"set":["lo","qiao0"]}}},{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"%s"}},"right":{"prefix":{"addr":"10.77.0.0","len":24}}}},{"counter":{}},{"drop":null}]}}`
+	parts = append(parts, strings.ReplaceAll(chain, "%s", "input"), strings.ReplaceAll(in, "%s", "daddr"), strings.ReplaceAll(in, "%s", "saddr"))
 	return []byte(`{"nftables":[` + strings.Join(parts, ",") + `]}`), nil
 }
 

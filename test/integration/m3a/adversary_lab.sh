@@ -21,6 +21,8 @@
 #   5 被攻破的成员报告假中继：攻击者用 C 的身份起隧道节点（test/tools/rogue），向网关报告“C 的中继是 B”。A↔C 直连在两端入口丢弃，
 #     A 申请访问 C 时向网关问 C 的地址与中继：名单（qiao.relay_allow，只有网关）外的 B 不用，A 的日志记下警告；A 与 C 之间
 #     只出现经网关的中继（C 按 A 报告的中继回连），没有经 B 的。A↔B 照常直连。对照：C 改报“网关与 B”，A 经网关中继连上 C
+#   6 同网段的非成员不经隧道直连：S 把 B 的组网地址路由到 B 的底层地址，直接向 B 的物理口发 TCP；再冒充 A 的组网地址发 UDP。
+#     两种都被 B 的 qiao_guard input 链丢弃，服务收不到；A 经隧道访问照常
 #
 # 用法：test/integration/m3a/adversary_lab.sh [证据输出目录]
 set -euo pipefail
@@ -376,6 +378,25 @@ newb="$(tail -n +$((R0 + 1)) "$W/rogue-relay.log" | { grep "send CreateRelayRequ
   || bad "对照：A 到 C 的路径 $pc，经网关的中继握手 $newg 次，经 B 的 $newb 次"
 kill "$RG" 2>/dev/null || true; wait "$RG" 2>/dev/null || true
 cp "$W/rogue-relay.log" "$OUT/rogue-relay.log" 2>/dev/null || true
+
+say "== 6 同网段的非成员不经隧道直连组网地址（CL-04、POL-07：握手之外没有别的入口）"
+# S 不是成员，与 B 在同一个二层网段。它把 B 的组网地址路由到 B 的底层地址，直接向 B 的物理口发包。
+# Linux 按弱主机模型收包：没有 input 方向的保护时，B 上监听组网地址的服务会应答，隧道里的放行判定根本没经过。
+in_ns "$S" ip route replace "${VIP[b]}/32" via "$BIP"
+gin() { { in_ns "$B" nft list chain inet qiao_guard input 2>/dev/null || true; } | { grep -o 'packets [0-9]*' || true; } | awk '{s+=$2} END {print s+0}'; }
+I0="$(gin)"
+r=0; in_ns "$S" python3 "$LIB/tcp.py" send "${VIP[b]}" 22 x 2 >/dev/null 2>&1 || r=$?
+I1="$(gin)"
+[ "$r" != 0 ] && [ "$I1" -gt "$I0" ] && ok "S 直接向 B 的物理口发往 ${VIP[b]}:22：连不上，B 的 qiao_guard input 链丢弃 $((I1 - I0)) 个包" || bad "S 不经隧道连上了 B 的组网地址（退出码 $r，input 链丢弃 $I0 → $I1）"
+# 来源冒充成 A 的组网地址（A 有 A→B UDP 9300 的授权）：同样在 input 丢弃，B 的接收端收不到。
+N0="$(wc -c <"$W/sink.txt")"
+in_ns "$S" ip addr add "${VIP[a]}/32" dev lo
+in_ns "$S" python3 -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind(('${VIP[a]}',0));[s.sendto(b'spoof-%d\\n'%i,('${VIP[b]}',9300)) for i in range(5)]" 2>/dev/null || true
+sleep 1
+I2="$(gin)"
+[ "$(wc -c <"$W/sink.txt")" = "$N0" ] && [ "$I2" -gt "$I1" ] && ok "S 冒充 A 的组网地址向 B 的物理口发 UDP 9300：B 的服务没有收到，input 链又丢弃 $((I2 - I1)) 个包" || bad "冒充来源的包到了 B 的服务（或 input 链没有计数：$I1 → $I2）"
+in_ns "$S" ip addr del "${VIP[a]}/32" dev lo; in_ns "$S" ip route del "${VIP[b]}/32"
+reach a "${VIP[b]}" 22 && ok "对照：A 经隧道访问 B:22 照常" || bad "A 经隧道访问 B:22 不通"
 
 say ""
 [ "$FAILS" = 0 ] && say "结果：全部通过" || say "结果：$FAILS 项未通过"

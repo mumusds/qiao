@@ -112,61 +112,85 @@ func (b *Book) AuditList(ctx context.Context, network, deviceID string, auditPub
 	var prevSeq uint64
 	var prevRaw []byte
 	prevOK := false
-	err := b.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT batch_seq, raw, acked FROM audit_batches ORDER BY batch_seq`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var seq uint64
-			var raw []byte
-			var acked int64
-			if err := rows.Scan(&seq, &raw, &acked); err != nil {
+	// 库只有一个连接，主循环的判定也要用它：这里每次只在事务里取一页原文，验签在事务之外做，
+	// 不让一次列表把连接占住几秒。
+	type batchRow struct {
+		seq   uint64
+		raw   []byte
+		acked int64
+	}
+	for {
+		var page []batchRow
+		var unsealed []core.AuditEvent
+		done := false
+		err := b.db.View(ctx, func(tx *sql.Tx) error {
+			rows, err := tx.Query(`SELECT batch_seq, raw, acked FROM audit_batches WHERE batch_seq > ? ORDER BY batch_seq LIMIT ?`, prevSeq, auditPage)
+			if err != nil {
 				return err
 			}
+			defer rows.Close()
+			for rows.Next() {
+				var r batchRow
+				if err := rows.Scan(&r.seq, &r.raw, &r.acked); err != nil {
+					return err
+				}
+				page = append(page, r)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if len(page) > 0 {
+				return nil
+			}
+			// 批次读完了：同一个事务里取还没封批的事件，其间不会有事件从这里挪进新的批次而被漏掉。
+			done = true
+			ev, err := tx.Query(`SELECT seq, at, kind, dir, request_id, revision, peer, proto, port, seconds, not_before, not_after, rule_id, policy_version
+				FROM audit_events ORDER BY seq`)
+			if err != nil {
+				return err
+			}
+			defer ev.Close()
+			for ev.Next() {
+				var e core.AuditEvent
+				if err := ev.Scan(&e.Seq, &e.At, &e.Kind, &e.Direction, &e.RequestID, &e.Revision, &e.PeerDeviceID, &e.Proto, &e.Port,
+					&e.Seconds, &e.NotBefore, &e.NotAfter, &e.RuleID, &e.PolicyVersion); err != nil {
+					return err
+				}
+				unsealed = append(unsealed, e)
+			}
+			return ev.Err()
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range page {
 			out.Batches++
 			if out.FirstBatch == 0 {
-				out.FirstBatch = seq
+				out.FirstBatch = r.seq
 			}
 			var bt core.AuditBatch
-			ok := core.Verify(raw, network, keys, &bt) == nil && bt.Validate() == nil && bt.BatchSeq == seq && bt.DeviceID == deviceID
+			ok := core.Verify(r.raw, network, keys, &bt) == nil && bt.Validate() == nil && bt.BatchSeq == r.seq && bt.DeviceID == deviceID
 			// 与上一批首尾相接。上一批本身核对不过时不再拿它比：错只算在被改动的那一批上。
-			if ok && prevOK && seq == prevSeq+1 {
+			if ok && prevOK && r.seq == prevSeq+1 {
 				sum := sha256.Sum256(prevRaw)
 				ok = bytes.Equal(bt.PrevDigest, sum[:])
 			}
-			prevSeq, prevRaw, prevOK = seq, raw, ok
+			prevSeq, prevRaw, prevOK = r.seq, r.raw, ok
 			if !ok {
-				out.Bad = append(out.Bad, seq)
+				out.Bad = append(out.Bad, r.seq)
 				continue
 			}
 			for i := range bt.Events {
-				keep(entryOf(&bt.Events[i], seq, acked != 0))
+				keep(entryOf(&bt.Events[i], r.seq, r.acked != 0))
 			}
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		ev, err := tx.Query(`SELECT seq, at, kind, dir, request_id, revision, peer, proto, port, seconds, not_before, not_after, rule_id, policy_version
-			FROM audit_events ORDER BY seq`)
-		if err != nil {
-			return err
-		}
-		defer ev.Close()
-		for ev.Next() {
-			var e core.AuditEvent
-			if err := ev.Scan(&e.Seq, &e.At, &e.Kind, &e.Direction, &e.RequestID, &e.Revision, &e.PeerDeviceID, &e.Proto, &e.Port,
-				&e.Seconds, &e.NotBefore, &e.NotAfter, &e.RuleID, &e.PolicyVersion); err != nil {
-				return err
+		if done {
+			for i := range unsealed {
+				out.Unsealed++
+				keep(entryOf(&unsealed[i], 0, false))
 			}
-			out.Unsealed++
-			keep(entryOf(&e, 0, false))
+			break
 		}
-		return ev.Err()
-	})
-	if err != nil {
-		return nil, err
 	}
 	if len(out.Entries) > limit {
 		out.Entries = out.Entries[len(out.Entries)-limit:]
@@ -174,26 +198,46 @@ func (b *Book) AuditList(ctx context.Context, network, deviceID string, auditPub
 	return out, nil
 }
 
+// auditPage 是列表与导出每个事务读的批次数。
+const auditPage = 32
+
 // AuditEach 按序把本机还留着的每一份签名批次原文交给 fn，不把整条队列读进内存（队列上限默认 256 MB）。
 // 导出前先 AuditSeal，导出才包含到此刻为止的事件。
+// fn 在事务之外调用：它可能写到一个读得很慢甚至停住的对端，库只有一个连接，不能让它占着。
 func (b *Book) AuditEach(ctx context.Context, fn func(raw []byte) error) error {
-	return b.db.View(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT raw FROM audit_batches ORDER BY batch_seq`)
+	var last uint64
+	for {
+		var seqs []uint64
+		var raws [][]byte
+		err := b.db.View(ctx, func(tx *sql.Tx) error {
+			rows, err := tx.Query(`SELECT batch_seq, raw FROM audit_batches WHERE batch_seq > ? ORDER BY batch_seq LIMIT ?`, last, auditPage)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var seq uint64
+				var raw []byte
+				if err := rows.Scan(&seq, &raw); err != nil {
+					return err
+				}
+				seqs, raws = append(seqs, seq), append(raws, raw)
+			}
+			return rows.Err()
+		})
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
+		if len(raws) == 0 {
+			return nil
+		}
+		for i, raw := range raws {
 			if err := fn(raw); err != nil {
 				return err
 			}
+			last = seqs[i]
 		}
-		return rows.Err()
-	})
+	}
 }
 
 // AuditExportFormat 是导出文件的格式名。

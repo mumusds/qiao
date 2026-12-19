@@ -2,11 +2,13 @@ package grants
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/keystore"
@@ -263,5 +265,23 @@ func TestAuditExportVerify(t *testing.T) {
 	noErr(t, b.book.AuditEach(bg, func(r []byte) error { braws = append(braws, r); return nil }))
 	if _, err := VerifyAuditExport(bytes.NewReader(kit.write(t, [][]byte{raws[0], braws[0]})), fp); err == nil || !strings.Contains(err.Error(), "第 2 份批次验签不过") {
 		t.Errorf("混入别的设备的批次：%v", err)
+	}
+}
+
+// TestAuditEachDoesNotHoldTheDB：导出逐批交出原文时不能占着库（库只有一个连接，主循环的判定也用它）。
+// fn 里再读一次库：占着连接的写法会在这里卡到超时。
+func TestAuditEachDoesNotHoldTheDB(t *testing.T) {
+	l, _, _ := auditFixture(t)
+	a := l.a
+	n := 0
+	ctx, cancel := context.WithTimeout(bg, 5*time.Second)
+	defer cancel()
+	err := a.book.AuditEach(ctx, func([]byte) error {
+		n++
+		_, err := a.book.Inbound(ctx)
+		return err
+	})
+	if err != nil || n == 0 {
+		t.Fatalf("导出中途读库：%v（批次 %d）", err, n)
 	}
 }

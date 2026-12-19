@@ -17,7 +17,8 @@ func TestRenderGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"delete table inet qiao_guard", "hook output", "hook forward", `oifname != "qiao0" ip daddr 10.77.0.0/24 counter drop`} {
+	for _, want := range []string{"delete table inet qiao_guard", "hook output", "hook forward", `oifname != "qiao0" ip daddr 10.77.0.0/24 counter drop`,
+		"hook input", `iifname != { "qiao0", "lo" } ip daddr 10.77.0.0/24 counter drop`, `iifname != { "qiao0", "lo" } ip saddr 10.77.0.0/24 counter drop`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("脚本缺少 %q:\n%s", want, s)
 		}
@@ -85,6 +86,16 @@ func TestApplyAndVerifyAgainstKernel(t *testing.T) {
 	}
 	if err := VerifyGuard(ctx, run, cfg); !errors.Is(err, ErrGuardMismatch) {
 		t.Errorf("规则被清空后读回: %v", err)
+	}
+	// input 链少了一条（只留目的那条）：读回同样必须发现。
+	if err := ApplyGuard(ctx, run, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(ctx, "flush chain inet qiao_guard input\nadd rule inet qiao_guard input iifname != { \"qiao0\", \"lo\" } ip daddr 10.77.0.0/24 counter drop\n", "-f", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyGuard(ctx, run, cfg); !errors.Is(err, ErrGuardMismatch) {
+		t.Errorf("input 链少一条规则后读回: %v", err)
 	}
 	if err := RemoveGuard(ctx, run); err != nil {
 		t.Fatal(err)
