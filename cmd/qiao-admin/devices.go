@@ -76,7 +76,7 @@ func cmdRenew(ctx context.Context, c common, fs *flag.FlagSet, args []string) er
 	due := fs.Duration("due", 0, "续所有在这段时间内到期的活跃设备，如 240h（10 天）")
 	life := fs.Duration("cert-lifetime", admin.DefaultCertLifetime, "新证书的有效期（不超过 90 天）")
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if (*dev == "") == (*due <= 0) {
 		return cli.Usagef("需要 --device 设备编号，或 --due 时长（二选一）")
 	}
@@ -143,7 +143,7 @@ func cmdRenew(ctx context.Context, c common, fs *flag.FlagSet, args []string) er
 func cmdRename(ctx context.Context, c common, fs *flag.FlagSet, args []string) error {
 	dev := fs.String("device", "", "设备编号")
 	name := fs.String("name", "", "新名称（1～32 个字符，支持中文）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if *dev == "" || *name == "" {
 		return cli.Usagef("需要 --device 与 --name")
 	}
@@ -169,7 +169,7 @@ func cmdReplace(ctx context.Context, c common, fs *flag.FlagSet, args []string) 
 	life := fs.Duration("cert-lifetime", admin.DefaultCertLifetime, "新设备证书的有效期（不超过 90 天）")
 	wait := fs.Duration("wait", 30*time.Second, "等网关释放旧名字、把新设备改成旧名字的最长时间；0 表示不改名")
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if *oldID == "" || *id == "" || *fp == "" {
 		return cli.Usagef("需要 --old 旧设备编号、--id 新申请编号与 --fingerprint（从新机屏幕带外读到的完整指纹）")
 	}

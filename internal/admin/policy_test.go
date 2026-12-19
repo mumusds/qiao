@@ -399,6 +399,12 @@ func TestSignPolicyVersioning(t *testing.T) {
 			t.Errorf("%s: 规则未变却得到版本 %d（%v）", name, ver, err)
 		}
 	}
+	// 重复而 max 不同：不悄悄丢掉后一条，报错。
+	dup := r1
+	dup.Max = "1h"
+	if _, _, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{r1, r2, dup}}); !errors.Is(err, admin.ErrPolicy) {
+		t.Errorf("重复而 max 不同: %v", err)
+	}
 
 	// 规则集变了：版本加一，父摘要指向上一版原文。
 	raw2, v2, err := f.adm.SignPolicy(ctx, &admin.PolicyFile{Rules: []admin.PolicyRule{r1}})

@@ -496,7 +496,7 @@ func (r *Report) checkProof(st *ipc.Status, now time.Time) {
 	case st.Control == ipc.ControlOffline:
 		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效（提交序号 %d）；控制面离线，无法续取：%s", st.ProofSequence, ipc.SafeDeadline(st, now)), "")
 	default:
-		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效，还剩 %s（提交序号 %d）；到期前由同步自动续取", left.Round(time.Second), st.ProofSequence), "")
+		r.add("state-proof", Pass, fmt.Sprintf("中央状态证明有效，还剩 %s（提交序号 %d）；到期前由同步自动续取", control.DurationText(left), st.ProofSequence), "")
 	}
 }
 

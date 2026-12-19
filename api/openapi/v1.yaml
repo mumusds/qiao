@@ -661,6 +661,7 @@ components:
         bindings: {type: array, items: {type: string, format: byte}}
         certs: {type: array, items: {type: string}}
         names: {type: array, items: {type: string, format: byte}}
+        audit_heads: {type: [array, "null"], items: {type: string, format: byte}, description: 每条审计链最新一批的原文（设备日志密钥签署）；网关导出时为 null}
     AdminEnvelope:
       type: object
       required: [auth, payload]

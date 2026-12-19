@@ -195,6 +195,9 @@ func (w *Web) Validate() error {
 	if (w.TLSCert == "") != (w.TLSKey == "") {
 		return errors.New("conf: web.tls_cert 与 web.tls_key 须同时给出")
 	}
+	if w.CodeAttempts < 0 {
+		return errors.New("conf: web.code_attempts 不能为负")
+	}
 	for name, v := range map[string]string{"code_ttl": w.CodeTTL, "resend_after": w.ResendAfter, "session_idle": w.SessionIdle, "session_max": w.SessionMax, "min_response": w.MinResponse} {
 		if v == "" {
 			continue

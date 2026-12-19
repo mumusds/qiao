@@ -120,7 +120,7 @@ func cmdDrafts(ctx context.Context, c common, fs *flag.FlagSet, sub string, args
 	asJSON := fs.Bool("json", false, "输出 JSON")
 	yes := fs.Bool("yes", false, "sign：不再询问（非交互时必须给出）")
 	reason := fs.String("reason", "", "reject：拒绝的原因")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	return withGateway(ctx, c, func(a *admin.Admin, gw *control.Client) error {
 		curVer, cur, err := currentLines(ctx, a)
 		if err != nil {

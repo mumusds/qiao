@@ -5,6 +5,7 @@
 /qiaoctl
 /qiao-admin
 /qiao-install
+/relkit
 /dist/
 *.test
 *.out

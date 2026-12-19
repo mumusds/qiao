@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,11 +37,11 @@ func backupSkip(name string) bool {
 }
 
 func cmdBackup(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" backup", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "backup", "")
 	out := fs.String("out", "", "写入加密备份的新文件（仅属主可读）")
 	secretFile := fs.String("secret-file", "", "备份秘密文件；不给时用解锁秘密")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if *out == "" {
 		return cli.Usagef("需要 --out")
 	}
@@ -93,6 +92,7 @@ func cmdBackup(dir string, args []string) error {
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
+		os.Remove(*out)
 		return err
 	}
 	if err := f.Close(); err != nil {
@@ -187,16 +187,20 @@ func verifyBackup(ctx context.Context, path string, secret []byte, seq uint64) e
 }
 
 func cmdRestore(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" restore", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "restore", "")
 	from := fs.String("from", "", "加密备份文件")
 	secretFile := fs.String("secret-file", "", "制作备份时用的秘密文件")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（备份默认用它加密；也用来核对隧道密钥能否打开）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if *from == "" {
 		return cli.Usagef("需要 --from")
 	}
-	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 {
+	switch ents, err := os.ReadDir(dir); {
+	case err == nil && len(ents) > 0:
 		return fmt.Errorf("%s 不是空目录：恢复只写进干净的目录，不覆盖现有的网关", dir)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		// 例如 --dir 误填成一个已有的普通文件：后面会先删掉 dir 再把恢复出的目录改名过去，不能放行。
+		return fmt.Errorf("%s 不是可用的目录：%w", dir, err)
 	}
 	secret, err := cli.BackupSecret(dir, *secretFile, *unlockFile, true)
 	if err != nil {
@@ -319,10 +323,10 @@ func cmdRestore(dir string, args []string) error {
 
 // cmdCheckpointCheck 用独立检查点核对网关库（T10、AUD-03）。不一致时以非零退出。
 func cmdCheckpointCheck(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" checkpoint-check", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "checkpoint-check", "")
 	file := fs.String("file", "", "检查点文件（状态签名器写在 --checkpoint-dir 里）")
 	asJSON := fs.Bool("json", false, "输出 JSON")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if *file == "" {
 		return cli.Usagef("需要 --file")
 	}
@@ -399,7 +403,7 @@ func printCheckpoint(r *gwsync.CheckpointReport) {
 		if !ok {
 			bad++
 		}
-		fmt.Printf("%s 审计链  %s  队列 %s  %s\n", mark(ok), c.DeviceID, c.QueueID, text)
+		fmt.Printf("%s 审计链  %s  队列 %s  %s\n", mark(ok), cli.CleanLine(c.DeviceID), cli.CleanLine(c.QueueID), text)
 	}
 	if !stateOK {
 		bad++

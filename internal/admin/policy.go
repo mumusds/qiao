@@ -170,7 +170,7 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 		}
 		return "", fmt.Errorf("%w: %q 对应多台设备，请改用设备编号", ErrPolicy, s)
 	}
-	seen := map[string]bool{}
+	seen := map[string]string{}
 	var rules []core.Rule
 	for i, r := range f.Rules {
 		src, err := resolve(r.Src)
@@ -186,10 +186,14 @@ func (a *Admin) SignPolicy(ctx context.Context, f *PolicyFile) (raw []byte, vers
 			return nil, 0, fmt.Errorf("%w: 第 %d 条的设备、协议或端口不合规（proto 为 any 时 port 须写 \"*\"）", ErrPolicy, i+1)
 		}
 		id := ruleID(src, dst, r.Proto, port)
-		if seen[id] {
+		if prev, dup := seen[id]; dup {
+			// 完全相同的重复行照旧合并；只有 max 不同时报错：悄悄丢掉后一条的话，操作者会以为它生效了。
+			if prev != r.Max {
+				return nil, 0, fmt.Errorf("%w: 第 %d 条与前面的规则重复（来源、目的、协议、端口都相同）而 max 不同", ErrPolicy, i+1)
+			}
 			continue
 		}
-		seen[id] = true
+		seen[id] = r.Max
 		maxSec, ok := map[string]uint64{"": 0, "permanent": 0}[r.Max]
 		if !ok {
 			// 中央上限只会把批准截短，所以除常用的 1h、8h、24h 外也接受任意不短于一秒的时长（如 30m、90s）。

@@ -66,14 +66,14 @@ func (e *webEnv) auth() (*auth.Service, error) {
 }
 
 func webSet(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" web-set", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "web-set", "")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	listen := fs.String("listen", "", "网站监听地址，如 10.0.0.5:9443（管理入口，不与设备控制端口合用）")
 	publicURL := fs.String("public-url", "", "浏览器访问网站用的地址，如 https://admin.corp.example:9443")
 	site := fs.String("site-name", "", "邮件与页面上显示的站点名")
 	cert := fs.String("tls-cert", "", "网站证书文件（PEM）；不给则沿用控制服务的自签证书")
 	key := fs.String("tls-key", "", "网站私钥文件（PEM）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	ctx := context.Background()
 	e, err := openWeb(ctx, dir, *unlockFile, true)
 	if err != nil {
@@ -118,7 +118,7 @@ func webSet(dir string, args []string) error {
 }
 
 func smtpSet(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" smtp-set", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "smtp-set", "")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	addr := fs.String("addr", "", "内网 SMTP 服务器 host:port")
 	mode := fs.String("tls", mail.TLSStartTLS, "starttls / implicit / none（none 只用于本机测试，且不能带凭据）")
@@ -128,7 +128,7 @@ func smtpSet(dir string, args []string) error {
 	ca := fs.String("ca-file", "", "校验服务器证书用的 CA（PEM）；空则用系统信任库")
 	name := fs.String("server-name", "", "证书上的名字；空则取 addr 的主机部分")
 	timeout := fs.String("timeout", "", "一次投递的时限，如 15s（1s～5m）；不给则沿用现有配置，没有则取默认 15s")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	ctx := context.Background()
 	e, err := openWeb(ctx, dir, *unlockFile, true)
 	if err != nil {
@@ -164,11 +164,11 @@ func smtpSet(dir string, args []string) error {
 }
 
 func smtpTest(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" smtp-test", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "smtp-test", "")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	to := fs.String("to", "", "收测试邮件的邮箱")
 	confirm := fs.Bool("confirm", false, "只做确认：从标准输入读收到的验证码")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	ctx := context.Background()
 	e, err := openWeb(ctx, dir, *unlockFile, false)
 	if err != nil {
@@ -206,9 +206,9 @@ func smtpTest(dir string, args []string) error {
 }
 
 func mailStatus(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" mail-status", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "mail-status", "")
 	asJSON := fs.Bool("json", false, "输出 JSON")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	ctx := context.Background()
 	cfg, _, db, err := open(ctx, dir)
 	if err != nil {
@@ -258,14 +258,14 @@ func account(dir string, args []string) error {
 	case !slices.Contains(accountCmds, sub):
 		return cli.Usagef("未知的 account 子命令 %q。%s", sub, accountUsage)
 	}
-	fs := flag.NewFlagSet(program+" account "+args[0], flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "account "+args[0], "")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	email := fs.String("email", "", "账号邮箱")
 	credFile := fs.String("credential-file", "", "recover：独立恢复凭据文件（仅属主可读）")
 	newEmail := fs.String("new-email", "", "recover：同时把登录邮箱改为这个地址（原地址已收不到信时）")
 	role := fs.String("role", "", "角色：admin（管理员）/ operator（受限操作者）/ auditor（只读审计员）")
 	asJSON := fs.Bool("json", false, "输出 JSON")
-	fs.Parse(args[1:])
+	cli.ParseFlags(fs, args[1:], 0)
 	ctx := context.Background()
 	e, err := openWeb(ctx, dir, *unlockFile, true)
 	if err != nil {
@@ -369,10 +369,10 @@ func account(dir string, args []string) error {
 }
 
 func recoveryCredential(dir string, args []string) error {
-	fs := flag.NewFlagSet(program+" recovery-credential", flag.ExitOnError)
+	fs := cli.NewFlagSet(program, "recovery-credential", "")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件")
 	out := fs.String("out", "", "写入恢复凭据的新文件（仅属主可读）")
-	fs.Parse(args)
+	cli.ParseFlags(fs, args, 0)
 	if *out == "" {
 		return cli.Usagef("需要 --out：恢复凭据只写进文件，不打印到终端或日志")
 	}

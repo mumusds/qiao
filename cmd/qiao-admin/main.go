@@ -84,7 +84,11 @@ func main() {
 	}
 	ctx := context.Background()
 	cmd, args := os.Args[1], os.Args[2:]
-	fs := flag.NewFlagSet(program+" "+cmd, flag.ExitOnError)
+	if cli.IsHelp(cmd) { // 显式求助：写到标准输出，退出码 0
+		fmt.Print(usage)
+		return
+	}
+	fs := cli.NewFlagSet(program, cmd, "")
 	c := commonFlags(fs)
 	var err error
 	switch cmd {
@@ -97,25 +101,25 @@ func main() {
 		defPol := fs.String("default-policy", "open", "从未签过策略时的默认规则：open（设备之间都可以申请，由目的设备所有者决定）或 closed（没有规则，全部拒绝）")
 		next := fs.Bool("next-generation", false, "为 --from 里的网络建立下一个信任世代（信任根泄露或不可信时；见 docs/dev/13）")
 		from := fs.String("from", "", "--next-generation：旧世代的管理端目录（只读，不改动）")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		if *next {
 			err = cmdInitNext(ctx, c, *from)
 		} else {
 			err = cmdInit(ctx, c, *overlay, *defPol)
 		}
 	case "pending":
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdPending(ctx, c)
 	case "approve":
 		id := fs.String("id", "", "入网申请编号")
 		fp := fs.String("fingerprint", "", "设备屏幕上显示的完整指纹")
 		life := fs.Duration("cert-lifetime", admin.DefaultCertLifetime, "设备证书的有效期（不超过 90 天）")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdApprove(ctx, c, *id, *fp, *life)
 	case "reject":
 		id := fs.String("id", "", "入网申请编号")
 		reason := fs.String("reason", "", "原因（会显示给申请设备）")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		if *id == "" {
 			err = cli.Usagef("需要 --id 入网申请编号")
 			break
@@ -129,7 +133,7 @@ func main() {
 		})
 	case "devices":
 		history := fs.String("history", "", "设备编号：列出它的续证与改名历史")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdDevices(ctx, c, *history)
 	case "renew":
 		err = cmdRenew(ctx, c, fs, args)
@@ -139,34 +143,34 @@ func main() {
 		err = cmdReplace(ctx, c, fs, args)
 	case "revoke":
 		dev := fs.String("device", "", "设备编号")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdRevoke(ctx, c, *dev)
 	case "backup":
 		out := fs.String("out", "", "写入加密备份的新文件（仅属主可读）")
 		secretFile := fs.String("secret-file", "", "备份秘密文件；不给时用 --unlock-file 的解锁秘密")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdBackup(ctx, c, *out, *secretFile)
 	case "restore":
 		from := fs.String("from", "", "加密备份文件；--dir 须是空目录")
 		secretFile := fs.String("secret-file", "", "制作备份时用的秘密文件；不给时用 --unlock-file")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdRestore(ctx, c, *from, *secretFile)
 	case "reconcile":
 		var files evidenceFlag
 		fs.Var(&files, "evidence", "证据文件：独立检查点、qiaoctl export-state 的导出；可重复")
 		margin := fs.Uint64("margin", admin.DefaultReconcileMargin, "新的一版在证据最高版本之上跳过的余量")
 		noGateway := fs.Bool("no-gateway", false, "不向网关取证据（网关也丢了时）")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdReconcile(ctx, c, files, *margin, *noGateway)
 	case "redeliver":
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdRedeliver(ctx, c)
 	case "gateway-cert":
 		pub := fs.String("pub", "", "网关安装时导出的隧道公钥文件")
 		out := fs.String("out", "", "写入证书的文件")
 		replace := fs.Bool("replace", false, "网关已登记另一把公钥时仍然更换")
 		yes := fs.Bool("yes", false, "--replace：不再询问（非交互时必须给出）")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		err = cmdGatewayCert(ctx, c, *pub, *out, *replace, *yes)
 	case "policy":
 		if len(args) > 0 && (args[0] == "drafts" || args[0] == "show" || args[0] == "sign" || args[0] == "reject") {
@@ -174,7 +178,7 @@ func main() {
 			break
 		}
 		file := fs.String("file", "", "规则文件（JSON）")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		if *file == "" {
 			err = withAdmin(ctx, c, func(a *admin.Admin) error { return showPolicy(ctx, a) })
 			break
@@ -206,7 +210,7 @@ func main() {
 		cpDir := fs.String("checkpoint-dir", "", "独立检查点与最新提交记录（latest.json）的存放目录，宜在另一块盘或另一台设备上；默认是管理端目录下的 checkpoints")
 		cpEvery := fs.Duration("checkpoint-every", checkpoint.DefaultEvery, "写检查点的周期（AUD-03：每日至少一次）；0 表示不写")
 		cpKeep := fs.Int("checkpoint-keep", checkpoint.DefaultKeep, "检查点保留份数")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		if *cpDir == "" {
 			*cpDir = filepath.Join(*c.dir, "checkpoints")
 		}
@@ -663,6 +667,8 @@ func cmdSigner(ctx context.Context, c common, life, every, pollEvery time.Durati
 			}
 			sched.failed(time.Now())
 			if errors.Is(err, admin.ErrNoState) {
+				// 还没有权威状态（新部署、尚未首次推送）：登记簿变化之前不必每个重试周期再签一轮、再告警一次。
+				sched.lastOK = time.Now()
 				sched.lastKey = key
 			}
 			return nil

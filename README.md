@@ -33,7 +33,7 @@
 RELEASE_VERSION=v1.0.0-rc.10 make release
 ```
 
-然后在离线的可信管理端上生成发布根（只做一次）、给 `dist/` 签名、打出要经独立途径交给安装者的指纹。三条命令都要给解锁秘密（`--unlock-file <文件>` 或 `--unlock-local`），发布者目录默认 `/var/lib/qiao/release`，可用 `--dir` 改：
+然后在离线的可信管理端上生成发布根（只做一次）、给 `dist/` 签名、打出要经独立途径交给安装者的指纹。前两条命令要给解锁秘密（`--unlock-file <文件>` 或 `--unlock-local`），发布者目录默认 `/var/lib/qiao/release`，可用 `--dir` 改：
 
 ```bash
 qiao-admin release init --unlock-file <文件>

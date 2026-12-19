@@ -222,6 +222,7 @@ components:
       properties:
         request_id: {type: string}
         revision: {type: integer}
+        seq: {type: integer, format: int64, description: 本行已采用的对端决定或回执的序号；更旧的不再采用}
         digest: {type: string, description: "卡片摘要：SHA-256(\"qiao-card-v1\" 0 申请原文摘要 0 对端此刻显示名)，十六进制。对端改名后随之变化，旧的 expect 不再匹配（UX-01、ADR 0019）"}
         note: {type: string, description: "申请说明（UX-02）：来源端写的一句话；入口行取自已验签的申请原文。只在卡片上显示，不参与判定，不上传网关"}
         direction: {type: string, enum: [in, out]}

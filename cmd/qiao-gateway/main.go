@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -91,7 +90,7 @@ func main() {
 		fmt.Print(usage)
 		return
 	}
-	fs := flag.NewFlagSet(program+" "+cmd, flag.ExitOnError)
+	fs := cli.NewFlagSet(program, cmd, "")
 	dir := fs.String("dir", cli.DefaultGatewayDir, "网关状态目录")
 	var err error
 	switch cmd {
@@ -100,11 +99,11 @@ func main() {
 	case "serve":
 		unlockFile := fs.String("unlock-file", "", "解锁秘密文件（网关隧道密钥）")
 		installRoot := fs.String("install-root", "/", "安装根：维护页从这里读安装器保存的发布信任；实验网指向暂存目录")
-		fs.Parse(os.Args[2:])
+		cli.ParseFlags(fs, os.Args[2:], 0)
 		err = serve(*dir, *unlockFile, *installRoot)
 	case "policy-status":
 		asJSON := fs.Bool("json", false, "输出 JSON")
-		fs.Parse(os.Args[2:])
+		cli.ParseFlags(fs, os.Args[2:], 0)
 		if err := policyStatus(*dir, *asJSON); err != nil {
 			cli.Die(program, cli.ExitFailed, err)
 		}
@@ -129,7 +128,7 @@ func main() {
 	case "invite":
 		ttl := fs.Duration("ttl", enroll.DefaultInviteTTL, "有效期，最长 7 天")
 		out := fs.String("out", "", "写入邀请码的新文件")
-		fs.Parse(os.Args[2:])
+		cli.ParseFlags(fs, os.Args[2:], 0)
 		err = invite(*dir, *ttl, *out)
 	default:
 		cli.UnknownCommand(program, cmd)
@@ -410,7 +409,7 @@ func policyStatus(dir string, asJSON bool) error {
 	for _, r := range rows {
 		fmt.Printf("%s\t发布 %d\t送达 %d\t确认 %d\t%s", r.DeviceID, r.Published, r.Delivered, r.AckVersion, text[r.State])
 		if r.State == "failed" {
-			fmt.Printf("：%s", r.AckReason)
+			fmt.Printf("：%s", cli.CleanLine(r.AckReason)) // 设备签名对象里的文字：过滤终端控制字符
 		}
 		// 撤销名单（T07）：设备签名确认已按当前版本执行，否则标“未确认”。
 		rev := "已确认"

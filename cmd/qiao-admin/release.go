@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -58,7 +57,11 @@ func runRelease(args []string, now func() time.Time) error {
 		os.Exit(cli.ExitUsage)
 	}
 	sub, args := args[0], args[1:]
-	fs := flag.NewFlagSet(program+" release "+sub, flag.ExitOnError)
+	if cli.IsHelp(sub) {
+		fmt.Print(releaseUsage)
+		return nil
+	}
+	fs := cli.NewFlagSet(program, "release "+sub, "")
 	dir := fs.String("dir", cli.DefaultReleaseDir, "发布者目录")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（仅属主可读）")
 	unlockLocal := fs.Bool("unlock-local", false, "把随机解锁秘密存在发布者目录内（保护弱）")
@@ -76,7 +79,7 @@ func runRelease(args []string, now func() time.Time) error {
 		relN := fs.Int("release-keys", 1, "发布密钥的把数")
 		relT := fs.Int("release-threshold", 1, "签清单至少要几把发布密钥")
 		life := fs.Duration("expires", defaultRootLife, "发布根的有效期")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		s, err := secret()
 		if err != nil {
 			return err
@@ -90,22 +93,22 @@ func runRelease(args []string, now func() time.Time) error {
 	case "sign":
 		minSecure := fs.String("min-secure", "", "最低安全版本；不给时沿用上一份清单的，第一份取本次版本")
 		life := fs.Duration("expires", defaultManifestLife, "清单的有效期")
-		fs.Parse(args)
-		if fs.NArg() != 1 {
-			return errors.New("须给出发行构建的输出目录，例如 qiao-admin release sign dist")
+		pos := cli.ParseFlags(fs, args, 1)
+		if len(pos) != 1 {
+			return cli.Usagef("须给出发行构建的输出目录，例如 qiao-admin release sign dist")
 		}
 		s, err := secret()
 		if err != nil {
 			return err
 		}
-		m, err := releaseSign(*dir, fs.Arg(0), s, *minSecure, now(), *life)
+		m, err := releaseSign(*dir, pos[0], s, *minSecure, now(), *life)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("已签发行清单：版本 %s，序号 %d，最低安全版本 %s，%d 个文件，到期 %s。\n",
 			m.Version, m.Sequence, m.MinSecure, len(m.Files), m.Expires.Format(time.RFC3339))
 		fmt.Printf("独立核对（不用本产品的程序）：\n  sha256sum %s/roots/1.json   # 与发布根指纹比对\n  ssh-keygen -Y verify -f %s/allowed_signers -I qiao-release -n %s -s %s/release.json.sig < %s/release.json\n",
-			fs.Arg(0), fs.Arg(0), release.Namespace, fs.Arg(0), fs.Arg(0))
+			pos[0], pos[0], release.Namespace, pos[0], pos[0])
 		return nil
 	case "rotate-root":
 		rootN := fs.Int("root-keys", 1, "新根密钥的把数")
@@ -114,7 +117,7 @@ func runRelease(args []string, now func() time.Time) error {
 		relN := fs.Int("release-keys", 1, "新发布密钥的把数（与 --new-release 一起用）")
 		relT := fs.Int("release-threshold", 1, "签清单至少要几把发布密钥（与 --new-release 一起用）")
 		life := fs.Duration("expires", defaultRootLife, "新发布根的有效期")
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		s, err := secret()
 		if err != nil {
 			return err
@@ -126,7 +129,7 @@ func runRelease(args []string, now func() time.Time) error {
 		fmt.Printf("已写出第 %d 版发布根：%s\n以后签的发行目录会带上它；已装的主机按新旧两版根密钥的共同签名接受它。\n", v, release.RootPath(*dir, v))
 		return nil
 	case "fingerprint":
-		fs.Parse(args)
+		cli.ParseFlags(fs, args, 0)
 		raw, err := os.ReadFile(release.RootPath(*dir, 1))
 		if err != nil {
 			return err

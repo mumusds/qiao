@@ -209,12 +209,12 @@ func newGatewayFlags() *gatewayFlags {
 func installGateway(args []string) (int, error) {
 	g := newGatewayFlags()
 	cli.ParseFlags(g.fs, args, 0)
-	g.dir = filepath.Clean(g.dir)
 	if g.config != "" {
 		if err := applyConfig(g.fs, g.config); err != nil {
 			return cli.ExitUsage, fmt.Errorf("--config：%w", err)
 		}
 	}
+	g.dir = filepath.Clean(g.dir) // 在参数文件之后：其中的 dir 带尾部斜杠时也要与默认目录比得上
 	var w *wizard
 	if onlyLocation(g.fs) && cli.IsTTY(os.Stdin) && cli.IsTTY(os.Stdout) {
 		w = newWizard(g.dir, "gateway")
@@ -571,12 +571,12 @@ func newClientFlags() *clientFlags {
 func installClient(args []string) (int, error) {
 	c := newClientFlags()
 	cli.ParseFlags(c.fs, args, 0)
-	c.dir = filepath.Clean(c.dir)
 	if c.config != "" {
 		if err := applyConfig(c.fs, c.config); err != nil {
 			return cli.ExitUsage, fmt.Errorf("--config：%w", err)
 		}
 	}
+	c.dir = filepath.Clean(c.dir) // 在参数文件之后，理由同网关
 	var w *wizard
 	if onlyLocation(c.fs) && cli.IsTTY(os.Stdin) && cli.IsTTY(os.Stdout) {
 		w = newWizard(c.dir, "client")
