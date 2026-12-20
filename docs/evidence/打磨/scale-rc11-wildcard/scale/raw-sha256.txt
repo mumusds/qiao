@@ -1,0 +1,3 @@
+# 未入库的原始样本（各端进程资源采样、每次巡检的 JSON），留在开发容器的临时目录；这里只记摘要
+896f98535039ac0f3b54a611f8acfb7a5ef0d334a92358fa3889c241bb18da47  procstat.csv
+f04f4e4c94279214e44bea0c3564fd8e0501a15fb0db3c20d513db6ba578030e  survey-flows.jsonl
