@@ -1,0 +1,6 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+install	test/integration/m1a/install_lab.sh	0	2026-12-21T20:45:32Z	2026-12-21T20:46:22Z	50	当前源码编译（3acf897da54c）
+tray	test/integration/m1d/tray_lab.sh	0	2026-12-21T20:46:22Z	2026-12-21T20:47:00Z	38	当前源码编译（3acf897da54c）
+firstuse	test/integration/m2a/firstuse_lab.sh	0	2026-12-21T20:47:00Z	2026-12-21T20:47:39Z	39	当前源码编译（3acf897da54c）
+renew	test/integration/m2a/renew_lab.sh	0	2026-12-21T20:47:39Z	2026-12-21T20:51:34Z	235	当前源码编译（3acf897da54c）
+upgrade	test/integration/m3a/upgrade_lab.sh	0	2026-12-21T20:51:34Z	2026-12-21T20:56:23Z	289	当前源码编译（3acf897da54c）

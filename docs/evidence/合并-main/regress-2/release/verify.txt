@@ -1,0 +1,23 @@
+发行：v1.0.0-rc.1（序号 1，提交 3acf897da54c7b966aca924ba35d94cb7920c8b4）
+签名：发布根第 1 版的发布密钥，1 把里至少 1 把
+清单到期：2027-12-21T20:20:08Z；最低安全版本：v1.0.0-rc.1
+发布根指纹（本机保存）：
+  SHA256:f835fb0ed6c40c7d70c3754aa4e9731aea151f0897c4200917d3a2df696a8022
+文件：
+  ✓ BUILD-INFO.json
+  ✓ SHA256SUMS
+  ✓ qiao-admin_v1.0.0-rc.1_linux-amd64.spdx.json  qiao-admin linux-amd64
+  ✓ qiao-admin_v1.0.0-rc.1_linux-amd64.tar.gz  qiao-admin linux-amd64
+  ✓ qiao-admin_v1.0.0-rc.1_linux-arm64.spdx.json  qiao-admin linux-arm64
+  ✓ qiao-admin_v1.0.0-rc.1_linux-arm64.tar.gz  qiao-admin linux-arm64
+  ✓ qiao-client_v1.0.0-rc.1_linux-amd64.spdx.json  qiao-client linux-amd64
+  ✓ qiao-client_v1.0.0-rc.1_linux-amd64.tar.gz  qiao-client linux-amd64
+  ✓ qiao-client_v1.0.0-rc.1_linux-arm64.spdx.json  qiao-client linux-arm64
+  ✓ qiao-client_v1.0.0-rc.1_linux-arm64.tar.gz  qiao-client linux-arm64
+  ✓ qiao-deps_v1.0.0-rc.1.tar.gz
+  ✓ qiao-gateway_v1.0.0-rc.1_linux-amd64.spdx.json  qiao-gateway linux-amd64
+  ✓ qiao-gateway_v1.0.0-rc.1_linux-amd64.tar.gz  qiao-gateway linux-amd64
+  ✓ qiao-gateway_v1.0.0-rc.1_linux-arm64.spdx.json  qiao-gateway linux-arm64
+  ✓ qiao-gateway_v1.0.0-rc.1_linux-arm64.tar.gz  qiao-gateway linux-arm64
+清单之外的文件（安装时不读）：build
+→ 核对通过。安装：qiao-install install /var/tmp/qiao-regress.1F3BiG/release/tmp.SKA85RRAwe/d1 --component 组件（qiao-gateway、qiao-client、qiao-admin）

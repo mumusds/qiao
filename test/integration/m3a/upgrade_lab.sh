@@ -7,7 +7,7 @@
 # （Restart=、LoadCredential、开机顺序、enable 的效果）归真机验证。
 #
 # 核对：
-#   0 构建旧版本 v0.9.0（第 4C 批之后的提交，配同一打包脚本）与候选版 v1.0.0-rc.1；发布者签三份清单：
+#   0 构建旧版本 v0.9.0（认识“只增不改”迁移的最早提交，见下面 OLD_COMMIT 处的说明；配同一打包脚本）与候选版 v1.0.0-rc.1；发布者签三份清单：
 #     序号 1 = v0.9.0，序号 2 = rc.1，序号 3 = v0.9.0（合法回退）。升级用的 qiao-install 从核对过的候选版包里取出
 #   1 用 v0.9.0 搭网：四台主机从包安装；A、B 入网，A→B tcp/22、B→A tcp/7000、A→B tcp/7001 授权；B 上真实 sshd，
 #     A→B 的 SSH 长会话
@@ -24,7 +24,7 @@
 #   3 版本上报与开机保护：网站设备页显示两台设备的版本；A 写出 guard.nft，nft -c 核对通过；升级新增的
 #     qiao-guard.service 设为开机启动；qiaod 停着时保护表仍在；清掉规则表（模拟重启）后单元装回保护，qiaod 还没起
 #   4 低于本机高水位（序号 1）拒绝，不停服务
-#   5 合法回退：B 回到 v0.9.0（序号 3），设备页对 B 改为“程序版本未上报”，A→B 照常；
+#   5 合法回退：B 回到 v0.9.0（序号 3），设备页对 B 改为旧版本（旧程序不报版本时为“程序版本未上报”），A→B 照常；
 #     G 回到 v0.9.0：旧网关拒绝新库，健康检查不过 → 自动回到 rc.1，rc.1 在当前库上正常，不换回快照，本机高水位不前进
 #   6 备份读回核验与维护页：版本、发布根指纹与已装清单序号、最近一次备份核验通过
 #   7 退网（先撤销，再删密钥，CL-06）：A 在线退网，只等 5 秒 → 停了 qiaod、保护仍在、密钥与状态保留，退出码 3；
@@ -49,14 +49,17 @@ source test/integration/lib/web.sh
 
 OLD_V=v0.9.0
 NEW_V=v1.0.0-rc.1
-OLD_COMMIT="${OLD_COMMIT:-43bac46160c2b2e92070c8e9b9cf1f863c9233be}"
+# 旧版本取“认识只增不改迁移”的最早一个提交（ADR 0028“限度”，store.Migration.Additive）：候选版的 grants.db 是第 7 版
+# （入口行的批准方式，只增不改），更早的程序（例如 43bac46）一律拒绝比自己新的库，回退时只能换回快照，
+# 第 2 步“旧 qiaod 在当前状态上正常、本地拒绝仍在”就验不了。
+OLD_COMMIT="${OLD_COMMIT:-56888ead250985c07297d5ab900abc4c61cb53da}"
 source test/integration/m3a/hosts.sh
 schema() { python3 -c 'import sqlite3,sys;print(sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True).execute("select max(version) from schema_migrations").fetchone()[0])' "$1"; }
 cnt() { grep -oF -- "$1" "$W/page.html" | wc -l; }                          # 刚取的页面里某段文字出现几次
 VERSTR="程序 <span class=\"mono nowrap\">$NEW_V</span>"
 
 say "== 0 构建与签名"
-if [ -n "${OLD_DIST:-}" ]; then reuse "$OLD_DIST" "$W/dist-old"; note "旧版本用给出的构建输出"; else build "$OLD_V" "$OLD_COMMIT" "$W/dist-old" old; note "旧版本 $OLD_V 构建自 ${OLD_COMMIT:0:12}（配当前的打包脚本，客户端包不含 qiao-guard.service）"; fi
+if [ -n "${OLD_DIST:-}" ]; then reuse "$OLD_DIST" "$W/dist-old"; note "旧版本用给出的构建输出"; else build "$OLD_V" "$OLD_COMMIT" "$W/dist-old" old; note "旧版本 $OLD_V 构建自 ${OLD_COMMIT:0:12}（配当前的打包脚本）"; fi
 if [ -n "${NEW_DIST:-}" ]; then reuse "$NEW_DIST" "$W/dist-new"; note "候选版用给出的构建输出"; else build "$NEW_V" "$(git rev-parse HEAD)" "$W/dist-new"; note "候选版 $NEW_V 构建自 HEAD $(git rev-parse --short=12 HEAD)"; fi
 for d in old new; do
   v="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$W/dist-$d/BUILD-INFO.json")"
@@ -248,9 +251,11 @@ r="$(up b "$W/d3")"; cp "$W/last.out" "$OUT/upgrade-client-rollback.txt"
 [ "$r" = 0 ] && grep -q "注意：这是回退（$NEW_V → $OLD_V）" "$W/last.out" && [ "$(cur b)" = "releases/$OLD_V" ] && [ "$(hw b)" = 3 ] \
   && ok "B 按序号 3 的清单回到 $OLD_V（发布者为旧载荷签的更高序号清单；本机高水位前进到 3）" || bad "B 回退：退出码 $r：$(tail -3 "$W/last.out")"
 readlink "/proc/$(pidof_unit b qiaod.service)/exe" | grep -q "releases/$OLD_V/" && ok "B 上在运行的 qiaod 是 $OLD_V 的程序" || bad "B 上运行的程序：$(readlink "/proc/$(pidof_unit b qiaod.service)/exe")"
-for _ in $(seq 30); do page adm /devices >"$W/page.html"; grep -q "程序版本未上报" "$W/page.html" && break; sleep 0.5; done
-[ "$(cnt "程序版本未上报")" = 1 ] && [ "$(cnt "$VERSTR")" = 1 ] \
-  && ok "设备页：B 改为“程序版本未上报”（旧程序不报版本，不再显示之前报的），A 仍是 $NEW_V" || bad "设备页的版本没有更新"
+OLDSTR="程序 <span class=\"mono nowrap\">$OLD_V</span>"
+for _ in $(seq 30); do page adm /devices >"$W/page.html"; [ "$(( $(cnt "程序版本未上报") + $(cnt "$OLDSTR") ))" = 1 ] && break; sleep 0.5; done
+if [ "$(cnt "$OLDSTR")" = 1 ] && [ "$(cnt "$VERSTR")" = 1 ]; then ok "设备页：B 改为 $OLD_V（旧程序上报的），不再显示之前报的 $NEW_V；A 仍是 $NEW_V"
+elif [ "$(cnt "程序版本未上报")" = 1 ] && [ "$(cnt "$VERSTR")" = 1 ]; then ok "设备页：B 改为“程序版本未上报”（旧程序不报版本，不再显示之前报的），A 仍是 $NEW_V"
+else bad "设备页的版本没有更新"; fi
 wait_proof b || bad "B 回退后没有拿到证明"
 [ "$("${SSH[@]}" 'echo qiao-ssh-ok' 2>&1)" = qiao-ssh-ok ] && ok "新旧版本混跑：A（$NEW_V）→ B（$OLD_V）新建 SSH 成功" || bad "回退后 A→B SSH 失败"
 r="$(up g "$W/d3" --health-timeout 20s)"; cp "$W/last.out" "$OUT/upgrade-gateway-rollback-refused.txt"

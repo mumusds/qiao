@@ -362,7 +362,7 @@ INV="$(cat "$W/cw.invite")"
 printf 'unlock-cw-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/cw.unlock"; chmod 600 "$W/cw.unlock"
 cw=(ip netns exec "$C" "$BIN/qiao-install" client --dir "$W/cw")
 steps c1 "引导文件路径" "$W/g/bootstrap.json" "信任根指纹" "$FP" "邀请码文件" "" "邀请码（输入时不显示）" "$INV" "设备名称" "向导机" \
-  "选择 [1]" "1" "解锁秘密文件路径" "$W/cw.unlock" "选择 [1]" "2" "加进操作组的本机账户" "" "确认执行" "yes"
+  "选择 [1]" "1" "解锁秘密文件路径" "$W/cw.unlock" "选择 [1]" "2" "加进操作组的本机账户" "" "启用凭动态码批准" "" "确认执行" "yes"
 r="$(drive c1 "${cw[@]}")"
 [ "$r" = 3 ] && grep -q "邀请码是在终端上输入的" "$OUT/wizard-c1.txt" && [ -e "$W/cw/install-progress.json" ] \
   && ok "端点向导：提交入网申请（退出码 3），进度留着等批准后再运行" || bad "端点向导提交（退出码 $r）：$(tail -3 "$OUT/wizard-c1.txt")"

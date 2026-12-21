@@ -73,7 +73,7 @@ steps() { local f="$W/$1.script"; shift; : >"$f"; while [ $# -gt 0 ]; do printf 
 drive() { local n="$1"; shift; python3 "$LIB/ptydrive.py" "$W/$n.script" "$OUT/firstuse-wizard-$n.txt" -- "$@"; }
 step 预备 "c：管理员生成邀请" in_ns "$G" "$BIN/qiao-gateway" invite --dir "$W/g" --out "$W/c.invite" || bad "生成邀请"
 steps c1 "引导文件路径" "$W/g/bootstrap.json" "信任根指纹" "$FP" "邀请码文件" "" "邀请码（输入时不显示）" "$(cat "$W/c.invite")" "设备名称" "" \
-  "选择 [1]" "1" "解锁秘密文件路径" "$W/unlock" "选择 [1]" "" "加进操作组的本机账户" "" "确认执行" "yes"
+  "选择 [1]" "1" "解锁秘密文件路径" "$W/unlock" "选择 [1]" "" "加进操作组的本机账户" "" "启用凭动态码批准" "" "确认执行" "yes"
 r=0; step 操作 "c：运行向导（只给 --dir）逐项回答、确认后提交入网申请" drive c1 ip netns exec "$C" "$BIN/qiao-install" client --dir "$W/c" || r=$?
 Q="$(cut -f2 "$W/c1.script" | grep -c .)"; D="$(cut -f2 "$W/c1.script" | grep -c '^$')"
 [ $r = 3 ] && grep -q "本机指纹" "$OUT/firstuse-wizard-c1.txt" && ok "c：向导提交申请（退出码 3）：共回答 $(( Q + D )) 次，其中 $D 次直接回车接受默认值" || bad "c 向导提交：$r $(tail -3 "$OUT/firstuse-wizard-c1.txt")"

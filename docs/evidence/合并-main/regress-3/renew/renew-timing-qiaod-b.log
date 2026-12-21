@@ -1,0 +1,8 @@
+time=2026-12-21T20:48:51.283Z level=INFO msg=已领到续证后的新证书，等对端得知新指纹后换上 binding_version=2 cert=edeacc532e2c72e8069c3a4976eb6c4a1026c99abc7b96ff6344f25991d4354d
+time=2026-12-21T20:48:54.065Z level=INFO msg=隧道证书已换成续证后的新证书 binding_version=2 cert=edeacc532e2c72e8069c3a4976eb6c4a1026c99abc7b96ff6344f25991d4354d not_after=2026-12-21T21:17:51Z
+time=2026-12-21T20:49:48.271Z level=WARN msg=拆除证书不符的会话 peer=10.77.0.2 why=unregistered
+time=2026-12-21T20:50:18.281Z level=INFO msg=已领到续证后的新证书，等对端得知新指纹后换上 binding_version=3 cert=f4de551b88bad4fdb54f7e5872580c924e47d50cc9d220abe24ec3c232d892cd
+time=2026-12-21T20:50:25.355Z level=INFO msg=隧道证书已换成续证后的新证书 binding_version=3 cert=f4de551b88bad4fdb54f7e5872580c924e47d50cc9d220abe24ec3c232d892cd not_after=2026-12-21T21:19:18Z
+time=2026-12-21T20:50:33.276Z level=WARN msg=拆除证书不符的会话 peer=10.77.0.2 why=unregistered
+time=2026-12-21T20:51:06.276Z level=WARN msg=拆除证书不符的会话 peer=10.77.0.2 why=unregistered
+time=2026-12-21T20:51:06.278Z level=WARN msg=拆除证书不符的会话 peer=10.77.0.2 why=unregistered

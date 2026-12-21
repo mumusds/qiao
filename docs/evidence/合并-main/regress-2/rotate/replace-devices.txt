@@ -1,0 +1,4 @@
+dev-ae2ad498e24eaa0521ff0120	10.77.0.2	revoked	node-a	SHA256:bea1-b1ee-8a39-6bc7-42e1-8cca-817c-764b-0259-8cc5-d53f-7b09-a6a0-cc80-c3f6-c028	2027-01-20 19:18
+dev-d7c47aaa07294e5607872e10	10.77.0.3	active	node-b	SHA256:2ea9-20d6-b21f-4808-bcfd-2d83-f670-c51d-3c10-dcfc-67d2-f185-772a-1aeb-68d0-571f	2027-01-20 19:18
+dev-74e29f64a3930f0ecf9c6d59	10.77.0.4	active	node-c	SHA256:5c7a-3197-c94e-0a17-ef12-3101-1c43-7eb8-ce19-3ddc-246f-a006-bbef-35f4-b190-d34a	2027-01-20 19:18
+dev-58ace4a1ec50257fd6bbc55d	10.77.0.5	active	node-a	SHA256:fce7-33fe-c41f-a5ab-50cb-c03c-099c-f51c-f84d-0a20-f0d7-12b8-611f-acee-cf55-757d	2027-01-20 19:18	替换自 node-a（dev-ae2ad498e24eaa0521ff0120）

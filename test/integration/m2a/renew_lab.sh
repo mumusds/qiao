@@ -374,6 +374,10 @@ note "S 上的节点出示旧证书，10 秒里每 0.1 秒向 B 的 tcp/9200 新
 OKLATE="$(awk -v t="$(( TC0 + 2000 ))" '$1 > t && $2 == "ok" { n++ } END { print n + 0 }' "$W/cw-rogue.log")"
 if [ "$EVOPEN" -gt 0 ] && [ "$OKLATE" = 0 ]; then
   ok "重叠窗口（${OVERLAP} 秒）之外的旧证书：B 记下身份不符并扣住，头两个路径检查周期之后连接一次也没有成功（头 2 秒内成功 ${OKR} 次：第一次核对之前的窗口，ADR 0011 局限）"
+elif [ "$OKR" = 0 ] && grep -q "Handshake timed out" "$W/rogue2.log" && ! grep -q "Handshake message received" "$W/rogue2.log"; then
+  # 主线的隧道（握手阻断名单，internal/tunnel 的 noteBadCert 与撤销名单）：这张证书的握手 B 根本不应答，建不起会话，
+  # 所以没有会话可拆、也不新记身份不符事件；比“先建起再扣住”更早，头 2 秒的窗口也没有。
+  ok "重叠窗口（${OVERLAP} 秒）之外的旧证书：B 不应答它的握手（握手阻断名单），10 秒里连接一次也没有成功，连头 2 秒也没有；没有建起会话，所以不新记身份不符事件"
 else
   bad "旧证书仍被交付或情形没有造出来：2 秒之后成功 ${OKLATE} 次（共 ${OKR} 次），B 的未恢复事件 ${EVOPEN} 条；$(tail -2 "$W/rogue2.log" | tr '\n' ' ' | trunc 200)"
 fi

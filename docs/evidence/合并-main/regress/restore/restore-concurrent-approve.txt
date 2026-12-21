@@ -1,0 +1,2 @@
+qiao-admin：网关上没有编号为 enr-84b4bd5100ef8f9eb427aa52 的待批申请
+{"device_id":"dev-1d0003bb4d0757e261875a61","enrollment_id":"enr-84b4bd5100ef8f9eb427aa52"}

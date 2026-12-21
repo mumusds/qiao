@@ -1,0 +1,154 @@
+time=2026-12-21T20:06:44.683Z level=INFO msg=端点已就绪 device=dev-b07c9c96e25505379ea9999a name=node-a addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-21T20:06:45.693Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-21T20:06:46.014Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-21T20:06:46.501Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:06:46.501Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:06:47.229Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:47.348Z level=INFO msg=规则已更新 peers=2 in=0 out=1
+time=2026-12-21T20:06:47.349Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-555d85eef5dcfbb60d7b6520 kind=生效回执
+time=2026-12-21T20:06:47.387Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:47.496Z level=INFO msg=规则已更新 peers=2 in=0 out=2
+time=2026-12-21T20:06:47.496Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-555d85eef5dcfbb60d7b6520 kind=生效回执
+time=2026-12-21T20:06:47.671Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:47.797Z level=INFO msg=规则已更新 peers=2 in=0 out=3
+time=2026-12-21T20:06:47.797Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-5029bf77ecfd7a6a37b86969 kind=生效回执
+time=2026-12-21T20:06:47.827Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:47.937Z level=INFO msg=规则已更新 peers=2 in=0 out=4
+time=2026-12-21T20:06:47.938Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-5029bf77ecfd7a6a37b86969 kind=生效回执
+time=2026-12-21T20:06:47.979Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:48.097Z level=INFO msg=规则已更新 peers=2 in=0 out=5
+time=2026-12-21T20:06:48.097Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-5029bf77ecfd7a6a37b86969 kind=生效回执
+time=2026-12-21T20:06:48.250Z level=INFO msg=规则已更新 peers=2 in=1 out=5
+time=2026-12-21T20:06:48.252Z level=INFO msg=入站授权已生效并签发回执 request=req-ca318f3559efa2890ea97779 peer=dev-555d85eef5dcfbb60d7b6520 proto=tcp port=7203
+time=2026-12-21T20:06:48.252Z level=INFO msg=本机操作 uid=0 kind=approve request=req-ca318f3559efa2890ea97779 ok=true
+time=2026-12-21T20:06:48.293Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:48.434Z level=INFO msg=规则已更新 peers=2 in=1 out=6
+time=2026-12-21T20:06:48.434Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-555d85eef5dcfbb60d7b6520 kind=生效回执
+time=2026-12-21T20:06:48.472Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-21T20:06:48.609Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:06:48.609Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-5029bf77ecfd7a6a37b86969 kind=生效回执
+time=2026-12-21T20:07:50.184Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=237396522 remoteIndex=779372388 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:07:53.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=2628266070 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=2628266070 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:07:54.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:07:54.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:08:00.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=265982737 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=265982737 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:08:07.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3216408038 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3216408038 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:08:09.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:08:09.694Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:08:09.696Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:08:11.908Z level=INFO msg=规则已更新 peers=2 in=1 out=4
+time=2026-12-21T20:08:14.248Z level=ERROR msg="Failed to write outgoing packet" suppressed=2 vpnAddrs=[10.77.0.3] localIndex=2115335946 remoteIndex=3673023015 certName=dev-555d85eef5dcfbb60d7b6520 error="sendto: operation not permitted" udpAddr=192.0.2.20:4242
+time=2026-12-21T20:08:15.683Z level=ERROR msg="Failed to write outgoing packet" suppressed=2 vpnAddrs=[10.77.0.4] localIndex=1184684685 remoteIndex=2978528347 certName=dev-5029bf77ecfd7a6a37b86969 error="sendto: operation not permitted" udpAddr=192.0.2.30:4242
+time=2026-12-21T20:08:18.692Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3095508104 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3095508104 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:08:19.548Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:08:20.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:08:25.299Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=177326566 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=177326566 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:08:32.694Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:08:32.697Z level=INFO msg=规则已更新 peers=2 in=1 out=2
+time=2026-12-21T20:08:33.921Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-21T20:08:33.922Z level=ERROR msg="Failed to write outgoing packet" suppressed=1 vpnAddrs=[10.77.0.1] localIndex=3956786471 remoteIndex=1465417355 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:08:35.483Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=3956786471 remoteIndex=1465417355 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:08:40.183Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.3] localIndex=3392366541 remoteIndex=3535221801 certName=dev-555d85eef5dcfbb60d7b6520 error="sendto: operation not permitted" udpAddr=192.0.2.20:4242
+time=2026-12-21T20:08:42.483Z level=ERROR msg="Failed to write outgoing packet" suppressed=2 vpnAddrs=[10.77.0.1] localIndex=3956786471 remoteIndex=1465417355 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:08:44.683Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=645750275 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=645750275 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:08:44.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:08:51.692Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=2865318145 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=2865318145 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:08:58.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:08:58.695Z level=INFO msg=规则已更新 peers=2 in=1 out=2
+time=2026-12-21T20:09:02.183Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=3310305065 remoteIndex=2252509651 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:09:04.583Z level=ERROR msg="Failed to write outgoing packet" suppressed=1 vpnAddrs=[10.77.0.1] localIndex=3310305065 remoteIndex=2252509651 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:09:06.184Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.3] localIndex=160361250 remoteIndex=1341402555 certName=dev-555d85eef5dcfbb60d7b6520 error="sendto: operation not permitted" udpAddr=192.0.2.20:4242
+time=2026-12-21T20:09:06.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=4240215271 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=4240215271 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:09:09.531Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:09:13.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=585523434 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=585523434 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:09:20.692Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3519494367 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3519494367 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:09:25.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:09:25.694Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:09:25.696Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:09:25.750Z level=INFO msg=规则已更新 peers=2 in=1 out=5
+time=2026-12-21T20:09:32.183Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.3] localIndex=1016023556 remoteIndex=4028704539 certName=dev-555d85eef5dcfbb60d7b6520 error="sendto: operation not permitted" udpAddr=192.0.2.20:4242
+time=2026-12-21T20:09:35.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3886112885 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3886112885 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:09:35.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:09:35.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:09:42.807Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=1690964277 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=1690964277 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:09:47.681Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:09:47.682Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:09:47.684Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:09:47.752Z level=INFO msg=规则已更新 peers=2 in=1 out=2
+time=2026-12-21T20:09:54.184Z level=ERROR msg="Failed to write outgoing packet" suppressed=2 vpnAddrs=[10.77.0.1] localIndex=1690964277 remoteIndex=1938907605 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:09:57.692Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=431355382 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=431355382 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:09:57.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:09:57.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:10:04.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=1809407472 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=1809407472 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:11.692Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=2882011286 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=2882011286 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:15.692Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:10:15.694Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:10:15.696Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:10:15.853Z level=INFO msg=规则已更新 peers=2 in=1 out=5
+time=2026-12-21T20:10:21.684Z level=ERROR msg="Failed to write outgoing packet" suppressed=2 vpnAddrs=[10.77.0.3] localIndex=2418442735 remoteIndex=416690174 certName=dev-555d85eef5dcfbb60d7b6520 error="sendto: operation not permitted" udpAddr=192.0.2.20:4242
+time=2026-12-21T20:10:25.688Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=33799167 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=33799167 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:25.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:10:25.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:10:32.384Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=1280982129 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=1280982129 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:39.268Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=564299359 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=564299359 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:44.692Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:10:44.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:10:44.695Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:10:46.692Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=707287144 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=707287144 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:47.684Z level=ERROR msg="Failed to write outgoing packet" suppressed=2 vpnAddrs=[10.77.0.3] localIndex=29038617 remoteIndex=1674002850 certName=dev-555d85eef5dcfbb60d7b6520 error="sendto: operation not permitted" udpAddr=192.0.2.20:4242
+time=2026-12-21T20:10:51.684Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.4] localIndex=117245764 remoteIndex=3673304982 certName=dev-5029bf77ecfd7a6a37b86969 error="sendto: operation not permitted" udpAddr=192.0.2.30:4242
+time=2026-12-21T20:10:51.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:10:53.483Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3090386697 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3090386697 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:10:55.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:11:00.284Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=2000318500 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=2000318500 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:11:06.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=225727313 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=225727313 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:11:14.692Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:11:15.883Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-21T20:11:17.884Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=1503963217 remoteIndex=2905381061 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:11:19.683Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=1503963217 remoteIndex=2905381061 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:11:20.684Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=1503963217 remoteIndex=2905381061 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:11:24.677Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=2534658784 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=2534658784 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:11:24.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:11:31.294Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3567200262 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3567200262 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:11:38.425Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=2842224811 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=2842224811 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:11:41.526Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:11:41.527Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:11:41.529Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:11:44.683Z level=ERROR msg="Failed to write outgoing packet" suppressed=1 vpnAddrs=[10.77.0.1] localIndex=2842224811 remoteIndex=515157595 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:11:46.596Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-21T20:11:48.183Z level=ERROR msg="Failed to write outgoing packet" vpnAddrs=[10.77.0.1] localIndex=2842224811 remoteIndex=515157595 certName=gateway error="sendto: operation not permitted" udpAddr=192.0.2.1:4242
+time=2026-12-21T20:11:51.693Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=3894935121 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=3894935121 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:11:51.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=none
+time=2026-12-21T20:11:51.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:11:58.603Z level=ERROR msg="Failed to send handshake message" vpnAddrs=[10.77.0.1] localIndex=4171708030 remoteIndex=0 udpAddr=192.0.2.1:4242 initiatorIndex=4171708030 handshake="map[stage:1 style:ix_psk0]" error="sendto: operation not permitted"
+time=2026-12-21T20:12:02.931Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=direct
+time=2026-12-21T20:12:02.932Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:12:02.933Z level=INFO msg=规则已更新 peers=2 in=1 out=0
+time=2026-12-21T20:12:05.029Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:14:14.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:14:15.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=relay
+time=2026-12-21T20:14:15.695Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-21T20:14:16.114Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:14:58.475Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=relay to=direct
+time=2026-12-21T20:15:06.693Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-21T20:15:06.697Z level=ERROR msg=组网网段冲突：冲突范围内的对端暂停组网通信，冲突消失后自动恢复 conflict="组网网段 10.77.0.0/24 与接口 qc0 上的接口地址 10.77.0.4/30 重叠"
+time=2026-12-21T20:15:06.701Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:15:14.693Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-21T20:15:14.696Z level=INFO msg=组网网段冲突已消失，恢复组网通信
+time=2026-12-21T20:15:14.699Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:15:31.693Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-21T20:15:40.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=direct to=relay
+time=2026-12-21T20:16:15.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=relay to=none
+time=2026-12-21T20:16:15.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=direct to=none
+time=2026-12-21T20:16:21.693Z level=INFO msg=数据路径变化 peer=dev-5029bf77ecfd7a6a37b86969 from=none to=direct
+time=2026-12-21T20:16:21.695Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-21T20:16:21.703Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:16:22.214Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=relay
+time=2026-12-21T20:16:22.216Z level=INFO msg=规则已更新 peers=2 in=1 out=4
+time=2026-12-21T20:16:22.222Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:16:50.693Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
+time=2026-12-21T20:18:27.149Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-21T20:18:27.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=relay to=none
+time=2026-12-21T20:18:28.693Z level=INFO msg=数据路径变化 peer=dev-555d85eef5dcfbb60d7b6520 from=none to=relay
+time=2026-12-21T20:18:39.319Z level=INFO msg=规则已更新 peers=2 in=1 out=7
+time=2026-12-21T20:18:54.693Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突与出站保护
