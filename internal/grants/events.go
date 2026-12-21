@@ -26,6 +26,10 @@ const (
 	// 已知设备的会话出示的证书与登记的不符，会话已拆除（OPS-04“身份/指纹异常”）。按设备与原因合并，
 	// 该设备以登记的证书重新连上时标记已恢复。
 	EvIdentityMismatch = "identity_mismatch"
+	// 凭动态码批准（勘误 D4）：目的端记“已凭动态码允许”与“动态码途径已锁定”，来源端记“没有凭动态码通过”。
+	EvOTPApproved = "otp_approved"
+	EvOTPLocked   = "otp_locked"
+	EvOTPRefused  = "otp_refused"
 )
 
 // Event 是一条本机事件。

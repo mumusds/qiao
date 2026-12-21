@@ -274,6 +274,13 @@ class ModelTest(unittest.TestCase):
     def test_request_note(self):
         # 申请说明（UX-02）：可选，去首尾空白，至多 200 字；只出现在卡片上，并写明是谁写的。
         self.assertNotIn("note", model.request_op("dev-a", "tcp", "22", "8h", note="   "))
+        # 对方的动态码（勘误 D4）：六位数字，只随发出的具体端口申请。
+        self.assertEqual(model.request_op("dev-a", "tcp", "22", "8h", otp=" 012345 ")["otp"], "012345")
+        self.assertNotIn("otp", model.request_op("dev-a", "tcp", "22", "8h", otp=""))
+        for kw in ({"otp": "12345"}, {"otp": "1234567"}, {"otp": "12a456"}, {"otp": "１２３４５６"},
+                   {"otp": "123456", "draft": True}, {"otp": "123456", "all_ports": True}):
+            with self.assertRaises(ValueError):
+                model.request_op("dev-a", "tcp", "22", "8h", **kw)
         self.assertEqual(model.request_op("dev-a", "tcp", "22", "8h", note=" 部署新版本 ")["note"], "部署新版本")
         with self.assertRaises(ValueError):
             model.request_op("dev-a", "tcp", "22", "8h", note="字" * 201)

@@ -839,7 +839,21 @@ func (w *wizard) client(c *clientFlags) error {
 		set(fs, "operator", op)
 	}
 
+	// 5. 凭动态码批准（勘误 D4）：还没启用时问一次。
+	otp := "no"
+	if _, oerr := os.Stat(filepath.Join(c.dir, keystore.OTPFileName)); errors.Is(oerr, os.ErrNotExist) {
+		if otp, err = w.get("otp", "凭动态码批准", w.yesNo("启用凭动态码批准？（用手机认证器录入本机的种子；以后从你别的设备申请访问本机的具体端口时，输入六位动态码即可，不必到本机点接受）", false)); err != nil {
+			return err
+		}
+		if otp == "yes" {
+			set(fs, "otp", "true")
+		}
+	}
+
 	impact := []string{fmt.Sprintf("状态目录 %s（0700）：本机密钥（用解锁秘密加密）、引导信息、身份与授权库；已有的密钥与身份不变", c.dir)}
+	if otp == "yes" {
+		impact = append(impact, "入网完成后生成本机的动态码种子（加密存在状态目录内），并在终端显示一次二维码与种子")
+	}
 	if fresh {
 		impact = append(impact, fmt.Sprintf("向网关 %s 提交入网申请；管理员批准后再运行一次领取身份", boot.GatewayURL))
 	}

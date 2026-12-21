@@ -133,6 +133,12 @@ const (
 	KindRequest  = 1
 	KindDecision = 2
 	KindReceipt  = 3
+	// KindRequestOTP 是“申请 + 动态码”（勘误 D4、ADR 0029）：6 个数字后面接签名申请原文。动态码不在签名对象里，
+	// 也不进待发队列；不认识这个种类的旧版本会要求重送，重送时就是一份普通申请。
+	KindRequestOTP = 4
+	// KindOTPRefused 只出现在对 KindRequestOTP 的应答里（没有对象）：申请已收下，但没有凭动态码批准，仍等人处理。
+	// 不说明原因。
+	KindOTPRefused = 5
 )
 
 // 默认值（UX-06）。
@@ -232,8 +238,10 @@ type Row struct {
 	Applied   bool   `json:"applied"`   // 入口：批准已在本机数据面生效并签了回执
 	// NoticeAt 是入口行最近一份拒绝或撤回通知被对端收下的时刻（0 = 还没送达；POL-04 规格 L277 的通知进度）。
 	NoticeAt int64 `json:"notice_at,omitempty"`
-	Created  int64 `json:"created"`
-	Updated  int64 `json:"updated"`
+	// Via 是入口行这次批准的方式：ViaOperator（本机操作者）或 ViaOTP（凭动态码，勘误 D4）。未批准时为空。
+	Via     string `json:"via,omitempty"`
+	Created int64  `json:"created"`
+	Updated int64  `json:"updated"`
 	// Digest 是本行所依据的签名申请原文的 SHA-256（十六进制）。本机批准时须回传它与修订号，
 	// 保证批准的就是操作者看到的那一份（OPS-02）。草稿没有原文，为空。
 	Digest string `json:"digest,omitempty"`
@@ -267,6 +275,8 @@ type Book struct {
 	// cuts 记录“本机判定已按更早的截止、但缩短还没写进库”的入口申请（见 Shorten）。与 held 一样只在内存，
 	// 写成或遇到终态错误后撤掉；在此之前 JudgeIn 与 Evaluate 取库里截止与它两者中较早的。
 	cuts map[string]cut
+	// otp 是凭动态码批准的种子与参数（见 otp.go）；没有种子即未启用。
+	otp otpState
 }
 
 // cut 是一次还没写进库的缩短：操作者所见的修订号与新截止（Unix 秒）。
@@ -368,7 +378,7 @@ func scanRow(sc interface{ Scan(...any) error }, r *Row, applied *int) error {
 	dst := []any{&r.RequestID, &r.Revision, &r.Peer, &r.Proto, &r.Port, &r.Seconds, &r.RuleID, &r.GrantGen, &r.State, &r.Seq,
 		&r.NotBefore, &r.NotAfter, &r.Expires, &r.Created, &r.Updated, &r.requestRaw, &r.noticeRaw, &r.hidden, &r.Note}
 	if applied != nil {
-		dst = append(dst, applied, &r.NoticeAt)
+		dst = append(dst, applied, &r.NoticeAt, &r.Via)
 	}
 	if err := sc.Scan(dst...); err != nil {
 		return err
@@ -385,7 +395,7 @@ func getRow(tx *sql.Tx, table, id string) (*Row, error) {
 	var err error
 	if table == "inbound" {
 		var ap int
-		err = scanRow(tx.QueryRow(`SELECT `+rowCols+`, applied, notice_at FROM inbound WHERE request_id = ?`, id), r, &ap)
+		err = scanRow(tx.QueryRow(`SELECT `+rowCols+`, applied, notice_at, via FROM inbound WHERE request_id = ?`, id), r, &ap)
 		r.Applied = ap != 0
 	} else {
 		err = scanRow(tx.QueryRow(`SELECT `+rowCols+` FROM outbound WHERE request_id = ?`, id), r, nil)
@@ -399,7 +409,7 @@ func getRow(tx *sql.Tx, table, id string) (*Row, error) {
 func listRows(tx *sql.Tx, table string) ([]Row, error) {
 	q := `SELECT ` + rowCols
 	if table == "inbound" {
-		q += `, applied, notice_at`
+		q += `, applied, notice_at, via`
 	}
 	rows, err := tx.Query(q + ` FROM ` + table + ` ORDER BY created, request_id`)
 	if err != nil {
@@ -786,47 +796,53 @@ func (b *Book) approve(ctx context.Context, w *World, id string, seconds uint64)
 		if err != nil {
 			return err
 		}
-		if r.State == StApproved {
-			return nil // 重复批准不重置起点与截止
-		}
-		if r.State != StPending {
-			return ErrState // 拒绝、撤回、取消、过期之后，须由源端提交新的修订
-		}
-		if now.Unix() >= r.Expires {
-			return ErrStale // 申请已过待处理截止：不批准；Sweep 会把它标为过期
-		}
-		if err := b.auditRoom(tx); err != nil {
-			return err
-		}
-		if ok, why := judgeCentral(w, r.Peer, w.Self.DeviceID, r, now); !ok {
-			return fmt.Errorf("%w：%s", ErrState, why)
-		}
-		rule := w.rule(r.Peer, w.Self.DeviceID, r.Proto, r.Port)
-		life := minDuration(r.Seconds, seconds, rule.MaxSeconds)
-		notAfter := int64(0)
-		if life != 0 {
-			notAfter = now.Unix() + int64(life)
-		}
-		seq, err := b.nextSeq(tx)
-		if err != nil {
-			return err
-		}
-		d := core.Decision{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision,
-			SrcDeviceID: r.Peer, DstDeviceID: w.Self.DeviceID, Proto: r.Proto, Port: r.Port, Action: core.ActionApprove, Seq: seq,
-			NotBefore: now.Unix(), NotAfter: notAfter, RuleID: r.RuleID, GrantGeneration: r.GrantGen,
-			PolicyVersion: w.policyVersion(), IssuedAt: now.Unix()}
-		raw, err := core.Sign(b.signer, d)
-		if err != nil {
-			return err
-		}
-		// 批准决定先落盘（applied=0，等同“待放行”）；回执在生效之后才签。
-		if _, err = tx.Exec(`UPDATE inbound SET state=?, seq=?, not_before=?, not_after=?, applied=0, notice_raw=?, updated=? WHERE request_id=?`,
-			StApproved, seq, d.NotBefore, d.NotAfter, raw, now.Unix(), id); err != nil {
-			return err
-		}
-		r.NotBefore, r.NotAfter = d.NotBefore, d.NotAfter
-		return note(tx, core.AuditGrantApproved, "in", r, now.Unix(), w.policyVersion())
+		return b.approveTx(tx, w, r, seconds, ViaOperator, now)
 	})
+}
+
+// approveTx 在调用方的事务里批准入口行 r。via 记下这次批准是谁做的（操作者，或凭动态码，见 otp.go）。
+func (b *Book) approveTx(tx *sql.Tx, w *World, r *Row, seconds uint64, via string, now time.Time) error {
+	id := r.RequestID
+	if r.State == StApproved {
+		return nil // 重复批准不重置起点与截止
+	}
+	if r.State != StPending {
+		return ErrState // 拒绝、撤回、取消、过期之后，须由源端提交新的修订
+	}
+	if now.Unix() >= r.Expires {
+		return ErrStale // 申请已过待处理截止：不批准；Sweep 会把它标为过期
+	}
+	if err := b.auditRoom(tx); err != nil {
+		return err
+	}
+	if ok, why := judgeCentral(w, r.Peer, w.Self.DeviceID, r, now); !ok {
+		return fmt.Errorf("%w：%s", ErrState, why)
+	}
+	rule := w.rule(r.Peer, w.Self.DeviceID, r.Proto, r.Port)
+	life := minDuration(r.Seconds, seconds, rule.MaxSeconds)
+	notAfter := int64(0)
+	if life != 0 {
+		notAfter = now.Unix() + int64(life)
+	}
+	seq, err := b.nextSeq(tx)
+	if err != nil {
+		return err
+	}
+	d := core.Decision{NetworkID: w.NetworkID, Generation: w.Generation, RequestID: id, Revision: r.Revision,
+		SrcDeviceID: r.Peer, DstDeviceID: w.Self.DeviceID, Proto: r.Proto, Port: r.Port, Action: core.ActionApprove, Seq: seq,
+		NotBefore: now.Unix(), NotAfter: notAfter, RuleID: r.RuleID, GrantGeneration: r.GrantGen,
+		PolicyVersion: w.policyVersion(), IssuedAt: now.Unix()}
+	raw, err := core.Sign(b.signer, d)
+	if err != nil {
+		return err
+	}
+	// 批准决定先落盘（applied=0，等同“待放行”）；回执在生效之后才签。
+	if _, err = tx.Exec(`UPDATE inbound SET state=?, seq=?, not_before=?, not_after=?, applied=0, notice_raw=?, via=?, updated=? WHERE request_id=?`,
+		StApproved, seq, d.NotBefore, d.NotAfter, raw, via, now.Unix(), id); err != nil {
+		return err
+	}
+	r.NotBefore, r.NotAfter = d.NotBefore, d.NotAfter
+	return note(tx, core.AuditGrantApproved, "in", r, now.Unix(), w.policyVersion())
 }
 
 // minDuration 取若干时长中最短的；0 表示不限。全为 0 时返回 0（永久）。
@@ -1264,7 +1280,7 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 			return err
 		}
 		_, err = tx.Exec(`UPDATE inbound SET revision=?, proto=?, port=?, seconds=?, rule_id=?, grant_gen=?, state=?, not_before=0, not_after=0,
-			expires=?, applied=0, request_raw=?, notice_raw=NULL, note=?, updated=? WHERE request_id=?`,
+			expires=?, applied=0, request_raw=?, notice_raw=NULL, note=?, via='', updated=? WHERE request_id=?`,
 			req.Revision, req.Proto, req.Port, req.Seconds, req.RuleID, req.GrantGeneration, state, req.ExpiresAt, raw, req.Note, now.Unix(), req.RequestID)
 		return err
 	})

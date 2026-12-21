@@ -18,6 +18,7 @@ import (
 	"github.com/mumusds/qiao/internal/hostnet"
 	"github.com/mumusds/qiao/internal/identity"
 	"github.com/mumusds/qiao/internal/ipc"
+	"github.com/mumusds/qiao/internal/totp"
 	"github.com/mumusds/qiao/internal/tunnel"
 	"github.com/mumusds/qiao/internal/version"
 )
@@ -116,6 +117,9 @@ func (d *daemon) buildStatus(ctx context.Context) (*ipc.Status, error) {
 			row.Digest = cardDigest(r, row.PeerName)
 			row.CapSeconds, row.HasRule = w.Cap(src, dst, r.Proto, r.Port)
 			row.Stage, row.StageText = ipc.Classify(inbound, r, row.Effective, queued[r.RequestID])
+			if inbound && r.State == grants.StApproved && r.Via == grants.ViaOTP {
+				row.StageText += " · 凭动态码批准" // 不是本机的人点的（勘误 D4）：让操作者一眼看得出，可随时撤回
+			}
 			if d.book.IsHeld(!inbound, r.RequestID) {
 				row.Stage, row.StageText = ipc.StageApplyFailed, "本机已阻断 · 未写入本机库（未完成）"
 			} else if until, ok := d.book.Cut(r.RequestID); ok && inbound && r.State == grants.StApproved {
@@ -350,6 +354,26 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		}
 		note = n
 	}
+	// 目的设备的动态码（勘误 D4）：只在提交时有意义。记在内存里，随这份申请送出一次（见 kickSend）。
+	if op.OTP != "" {
+		if op.Kind != ipc.OpRequest && op.Kind != ipc.OpSubmit && op.Kind != ipc.OpEdit {
+			return "", ipc.Errf(ipc.CodeBadRequest, "动态码只能随申请的提交给出")
+		}
+		if len(op.OTP) != totp.Digits || strings.Trim(op.OTP, "0123456789") != "" {
+			return "", ipc.Errf(ipc.CodeBadRequest, "动态码须为 %d 位数字", totp.Digits)
+		}
+		if op.Proto == core.ProtoAny {
+			return "", ipc.Errf(ipc.CodeBadRequest, "全部端口不能凭动态码批准，须由对方的人查看后批准（ADR 0016）；请去掉动态码或改为具体端口")
+		}
+	}
+	withOTP := func(id string) {
+		if op.OTP == "" {
+			return
+		}
+		if r, err := d.book.OutRow(ctx, id); err == nil && r.State == grants.StRequested {
+			d.otpOnce[id] = otpOnce{code: op.OTP, rev: r.Revision, at: time.Now()}
+		}
+	}
 	switch op.Kind {
 	case ipc.OpDraft, ipc.OpRequest:
 		peer, err := d.resolvePeer(op.Peer)
@@ -377,6 +401,7 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		if err := d.book.Submit(ctx, w, id); err != nil {
 			return "", fmt.Errorf("草稿 %s 已建立但未能提交：%w", id, err)
 		}
+		withOTP(id)
 		return id, nil
 	case ipc.OpEdit:
 		if err := portOK(); err != nil {
@@ -400,13 +425,18 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 		}
 		if err == nil && sent {
 			// 已发出过的申请改动后立即作为新修订重新提交：目的端据此作废旧范围上的批准，不留下没人用的入站口子。
-			err = d.book.Submit(ctx, w, op.ID)
+			if err = d.book.Submit(ctx, w, op.ID); err == nil {
+				withOTP(op.ID)
+			}
 		}
 		delete(d.checks, op.ID)
 		d.recompute(ctx)
 		return op.ID, err
 	case ipc.OpSubmit:
 		err := d.book.Submit(ctx, w, op.ID)
+		if err == nil {
+			withOTP(op.ID)
+		}
 		d.recompute(ctx)
 		return op.ID, err
 	case ipc.OpCancel:

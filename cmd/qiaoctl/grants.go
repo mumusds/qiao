@@ -20,6 +20,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
+	"github.com/mumusds/qiao/internal/keystore"
 )
 
 // 授权相关的命令不持有密钥，也不直接读写状态目录：全部经 qiaod 的本机受限接口（Unix 套接字）。
@@ -395,9 +396,9 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 	proto := fs.String("proto", "tcp", "tcp 或 udp")
 	portArg := fs.String("port", "", "端口；\"*\" 表示全部端口")
 	nonInteractive := fs.Bool("non-interactive", false, "不提问；批准须同时给 --expect")
-	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile, note *string
+	var to, subm, edit, cancel, direction, peer, filter, expect, fromFile, note, otpFile *string
 	var limit *int
-	var draft, yes, del, follow *bool
+	var draft, yes, del, follow, otp *bool
 	switch cmd {
 	case "request", "out":
 		to = fs.String("to", "", "目的设备的编号、组网地址或名称")
@@ -407,6 +408,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		cancel = fs.String("cancel", "", "取消这条申请")
 		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
 		note = fs.String("note", "", "申请说明：写给对方的一句话，至多 200 个字符（可选；--edit 时给空串表示删除）")
+		otp = fs.Bool("otp", false, "附上目的设备的六位动态码（在终端上隐藏输入）：对方已启用凭动态码批准时不必等人点接受；只限具体端口")
+		otpFile = fs.String("otp-file", "", "同 --otp，但从一个仅属主可读的文件读动态码（脚本用）")
 	case "inbox", "in":
 		filter = fs.String("filter", "all", "all、pending、allowed 或 ended")
 	case "approve":
@@ -479,11 +482,50 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 		}
 		return nil
 	}
+	// withOTP 给一次提交附上目的设备的动态码（勘误 D4），提交后等几秒看对方是否已凭它批准。
+	// 动态码不从命令行参数读（OPS-01）：终端上隐藏输入，或从仅属主可读的文件读。
+	withOTP := func(op ipc.Op) error {
+		if (otp == nil || !*otp) && (otpFile == nil || *otpFile == "") {
+			return do(op)
+		}
+		if op.Kind == ipc.OpDraft {
+			return usageErr("草稿不发出，不能带动态码；提交时再给")
+		}
+		var code []byte
+		var err error
+		if *otpFile != "" {
+			code, err = keystore.ReadSecretFile(*otpFile)
+		} else {
+			code, err = cli.ReadHidden("目的设备的六位动态码（输入时不显示）：")
+		}
+		if err != nil {
+			return err
+		}
+		op.OTP = strings.TrimSpace(string(code))
+		res, err := c.Do(ctx, op)
+		if err := done(res, err); err != nil {
+			return err
+		}
+		for i := 0; i < 12; i++ {
+			time.Sleep(500 * time.Millisecond)
+			st, err := c.Status(ctx)
+			if err != nil {
+				return err
+			}
+			if r := findRow(st.Outbound, res.RequestID); r != nil && r.State == grants.StAllowed {
+				if !*asJSON {
+					fmt.Println("对方已凭动态码批准，现在可以访问。用完后可取消：qiaoctl request --cancel " + res.RequestID)
+				}
+				return nil
+			}
+		}
+		return ipc.Errf(ipc.CodeFailed, "申请已发出，但没有凭动态码通过（码不对或已过期、对方没有启用、暂时送不到，或对方已暂时锁定动态码）。申请仍在等对方处理；要再试，先取消这条再带新的动态码申请")
+	}
 	switch cmd {
 	case "request", "out":
 		switch {
 		case *subm != "":
-			return do(ipc.Op{Kind: ipc.OpSubmit, ID: *subm})
+			return withOTP(ipc.Op{Kind: ipc.OpSubmit, ID: *subm})
 		case *cancel != "":
 			return do(ipc.Op{Kind: ipc.OpCancel, ID: *cancel})
 		case *edit != "":
@@ -496,7 +538,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 					op.Note = note // 给了才改；没给保留原来的说明
 				}
 			})
-			return do(op)
+			return withOTP(op)
 		case *to != "":
 			if err := scopeArgs(); err != nil {
 				return err
@@ -509,7 +551,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			if *note != "" {
 				op.Note = note
 			}
-			return do(op)
+			return withOTP(op)
 		}
 		st, err := c.Status(ctx)
 		if err != nil {

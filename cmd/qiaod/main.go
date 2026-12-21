@@ -58,6 +58,8 @@ type options struct {
 	promoteCool, promoteMax      time.Duration
 	retryMax                     time.Duration
 	tunBuf                       int
+	otp                          grants.OTPConfig
+	otpMax                       time.Duration
 }
 
 func main() {
@@ -93,6 +95,12 @@ func main() {
 	fs.DurationVar(&o.promoteMax, "promote-interval-max", tunnel.DefaultPromoteIntervalMax, "冷却之后探测直连的间隔上限：从 5 秒（不超过上限）起每次翻倍（NET-01、规格“限制探测频率”）")
 	fs.DurationVar(&o.retryMax, "retry-interval-max", 8*time.Second, "到对端没有可用数据路径时自动重试的间隔上限：从 --probe-interval 起每次翻倍（规格 L328 退避重试；受 NFR-04 网络恢复后 10 秒内重连约束）")
 	fs.IntVar(&o.tunBuf, "tunnel-buffer", tunnel.DefaultSocketBuffer, "隧道 UDP 套接字的收、发缓冲各多少字节，接住突发（NFR-05）；0 = 用系统默认")
+	fs.IntVar(&o.otp.Skew, "otp-skew", grants.DefaultOTPSkew, "凭动态码批准（勘误 D4）：允许的相邻时间步数，0 或 1")
+	fs.IntVar(&o.otp.PeerFails, "otp-peer-fails", grants.DefaultOTPPeerFails, "凭动态码批准：同一对端连续输错这么多次即锁定它的动态码途径（人工批准不受影响）")
+	fs.DurationVar(&o.otp.PeerLock, "otp-peer-lock", grants.DefaultOTPPeerLock, "凭动态码批准：对端被锁定多久")
+	fs.IntVar(&o.otp.TotalFails, "otp-total-fails", grants.DefaultOTPTotalFails, "凭动态码批准：所有对端在一个窗口内输错的总次数到这个数，整机的动态码途径锁定到窗口结束")
+	fs.DurationVar(&o.otp.TotalWindow, "otp-total-window", grants.DefaultOTPTotalWindow, "凭动态码批准：整机失败计数的窗口")
+	fs.DurationVar(&o.otpMax, "otp-max-duration", 0, "凭动态码批准的访问最长多久；0 = 不另设上限，保持到任一方断开（仍受申请时长与中央上限约束）")
 	fs.Parse(os.Args[1:])
 	o.socket = ipc.SocketFor(o.dir, cli.DefaultClientDir, o.socket)
 	if o.staleAfter <= 0 {
@@ -113,6 +121,10 @@ func main() {
 	if o.requestTTL < grants.MinPendingTTL || o.requestTTL > grants.MaxPendingTTL {
 		cli.Die(program, cli.ExitUsage, fmt.Errorf("--request-ttl 须在 %s～%s 之间（现为 %s）", grants.MinPendingTTL, grants.MaxPendingTTL, o.requestTTL))
 	}
+	if o.otp.Skew < 0 || o.otp.Skew > 1 || o.otp.PeerFails < 1 || o.otp.TotalFails < 1 || o.otp.PeerLock < time.Minute || o.otp.TotalWindow < time.Minute || o.otpMax < 0 {
+		cli.Die(program, cli.ExitUsage, errors.New("--otp-skew 须为 0 或 1；--otp-peer-fails、--otp-total-fails 须不小于 1；--otp-peer-lock、--otp-total-window 须不少于 1 分钟；--otp-max-duration 不能为负"))
+	}
+	o.otp.SkewSet, o.otp.MaxSeconds = true, uint64(o.otpMax/time.Second)
 	if err := run(o); err != nil {
 		cli.Die(program, cli.ExitFailed, err)
 	}
@@ -160,6 +172,15 @@ func run(o options) error {
 	auditKey, err := keystore.Load(filepath.Join(o.dir, "audit.key"), secret, core.PurposeDeviceAudit)
 	if err != nil {
 		return err
+	}
+	// 凭动态码批准的种子（勘误 D4）：文件不存在即未启用。读不出来时不启用（默认拒绝），服务照常启动。
+	var otpSeed []byte
+	otpPath := filepath.Join(o.dir, keystore.OTPFileName)
+	if _, serr := os.Lstat(otpPath); serr == nil {
+		if otpSeed, err = keystore.LoadSecret(otpPath, secret, keystore.PurposeEndpointOTP); err != nil {
+			log.Error("动态码种子读不出来，凭动态码批准不启用；人工批准不受影响", "error", err)
+			otpSeed = nil
+		}
 	}
 	debug.FreeOSMemory() // 解锁时口令派生用掉的内存立即归还系统，不留到下一次垃圾回收
 	gw, err := control.NewClient(boot.GatewayURL, boot.GatewayPin)
@@ -213,6 +234,11 @@ func run(o options) error {
 	book.SetAuditLimit(o.auditMax)
 	book.SetPendingLimit(o.maxPending)
 	book.SetPendingTTL(o.requestTTL)
+	book.SetOTP(otpSeed, o.otp)
+	clear(otpSeed) // Book 里已有自己的一份
+	if book.OTPEnabled() {
+		log.Info("已启用凭动态码批准访问申请（只限具体端口；人工批准照常可用）")
+	}
 	bootID := make([]byte, 8)
 	if _, err := rand.Read(bootID); err != nil {
 		return err
@@ -223,7 +249,7 @@ func run(o options) error {
 	}
 	d := &daemon{o: o, log: log, en: en, auth: authKey, audit: auditKey, bootID: hex.EncodeToString(bootID), gw: gw, tn: tn, book: book, self: ip,
 		st:    &ipc.Status{Gateway: "unreachable", Peers: []ipc.Peer{}},
-		since: map[string]ipc.Peer{}, retry: map[string]*retryState{}, links: map[string]string{}, checks: map[string]ipc.Service{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, idBad: map[string]time.Time{}, calls: make(chan func()),
+		since: map[string]ipc.Peer{}, retry: map[string]*retryState{}, links: map[string]string{}, checks: map[string]ipc.Service{}, otpOnce: map[string]otpOnce{}, names: map[string]string{}, alerts: map[string]bool{}, alertSeen: map[string]bool{}, idBad: map[string]time.Time{}, calls: make(chan func()),
 		peerCert: map[string]certSeen{}, overlap: map[string]certSeen{}, overlay: overlay, netKey: netsKey(nets), localNets: preflight.LocalNets,
 		msgs: make(chan peerMsg), synced: make(chan error, 1), sent: make(chan []sendResult, 1), poke: make(chan struct{}, 1)}
 	// 本机受限接口：Unix 套接字，按内核凭据鉴权（CL-03、OPS-02）。不监听任何网络端口。

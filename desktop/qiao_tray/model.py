@@ -59,6 +59,9 @@ EVENT_TEXT = {
     "audit": "审计日志",
     "conflict": "网段冲突",
     "identity_mismatch": "身份不符",
+    "otp_approved": "凭动态码允许",
+    "otp_locked": "动态码已锁定",
+    "otp_refused": "动态码未通过",
 }
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
@@ -599,7 +602,10 @@ def simple_op(kind, row):
     return op
 
 
-def request_op(peer, proto, port, key, draft=False, all_ports=False, note=""):
+OTP_DIGITS = 6
+
+
+def request_op(peer, proto, port, key, draft=False, all_ports=False, note="", otp=""):
     if all_ports:
         proto, port = PROTO_ANY, 0
     else:
@@ -622,6 +628,16 @@ def request_op(peer, proto, port, key, draft=False, all_ports=False, note=""):
         raise ValueError("说明最多 %d 个字" % NOTE_MAX)
     if note:
         op["note"] = note
+    # 目的设备的动态码（勘误 D4）：只随发出的申请送一次；全部端口须由对方的人查看后批准（ADR 0016）。
+    otp = (otp or "").strip()
+    if otp:
+        if draft:
+            raise ValueError("草稿不发出，不能带动态码；发出时再填")
+        if all_ports:
+            raise ValueError("全部端口不能凭动态码批准，须由对方查看后批准；请去掉动态码或填具体端口")
+        if len(otp) != OTP_DIGITS or not (otp.isascii() and otp.isdigit()):
+            raise ValueError("动态码须为 %d 位数字" % OTP_DIGITS)
+        op["otp"] = otp
     return op
 
 

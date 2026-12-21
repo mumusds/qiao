@@ -38,6 +38,8 @@ const usage = `用法：qiaoctl <命令> [--dir 目录] [--socket 路径] [--jso
              [--note 说明] 写给对方的一句话（至多 200 个字符），显示在对方的批准卡片上
              --port "*" 申请对方的全部 TCP 与 UDP 端口（须加引号；中央规则可以不允许）
              --submit 编号 提交草稿；--edit 编号 [--port --proto --for] 修改；--cancel 编号 取消
+             --otp 附上目的设备的六位动态码（隐藏输入；--otp-file 从受限文件读）：对方启用了凭动态码批准时
+             不必等人点接受，只限具体端口。主动断开用 --cancel，对方随即去掉这条规则
   approve  批准一条入站申请：--id 编号 [--for 1h|8h|24h|permanent]
              交互时先显示卡片并要求输入 yes；非交互须给 --expect 修订号:摘要
              --from-file 文件 从权限受限的文件导入事先批准的精确范围
