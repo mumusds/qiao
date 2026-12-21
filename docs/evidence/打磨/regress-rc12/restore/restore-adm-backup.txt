@@ -1,0 +1,6 @@
+加密备份已写入 /var/tmp/qiao-regress.hPUW2T/restore/tmp.jWPlyMNFTb/adm.bak
+  时间      2026-12-21 18:03:32
+  网络      net-b3428c930e5739f6（第 1 代）
+  状态序号  1
+  文件      default-policy freshness.key gateway.json issuer.key policy.key trust.json admin.db
+三份角色密钥在备份里仍是封存的；恢复需要同一份秘密，请与备份分开保存。

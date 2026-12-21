@@ -1000,7 +1000,7 @@ rc.9 上两遍整套回归都是 32 个脚本全部通过。rc.7、rc.8 的三�
 
 ## 18. 发布前五项（2026-12-21）
 
-负责人要求把第 16.3 节里的 5 项在发布前修掉（提交 8b1dfd8）。**rc.11 不含这五项，这之后没有出新候选包。**
+负责人要求把第 16.3 节里的 5 项在发布前修掉（提交 8b1dfd8）。**rc.11 不含这五项；之后出了 rc.12，见第 19 节。**
 
 ### 改了什么（已从源码核实；每项都有单元测试）
 
@@ -1032,3 +1032,54 @@ rc.9 上两遍整套回归都是 32 个脚本全部通过。rc.7、rc.8 的三�
 
 - 第 5 项：实验网的假 `systemctl` 不认 `User=`，签名服务以 `qiao-signer` 账户启动、读写 `/var/lib/qiao/admin`、与 root 跑 `qiao-admin` 交替使用，都没有在真实 systemd 上验过。已装过旧单元的主机升级前要先建账户并交目录，否则服务起不来。
 - 其余真机项同第 17 节。
+
+---
+
+## 19. 候选包 rc.12 与全量回归（netns，2026-12-21）
+
+负责人要求出 rc.12 并跑回归。全部是开发容器里的实验网结果，没有真机结果。
+
+### 候选包
+
+`test/integration/lib/candidate.sh <目录> v1.0.0-rc.12`：从干净克隆构建，用实验生成的发布根签名。
+
+| | |
+|---|---|
+| 版本 | v1.0.0-rc.12 |
+| 提交 | b6b8aaaf7bcd |
+| release.json SHA-256 | 5d4eac323985c52dd97115658376502f2dc9721c57e4a5f0a40c737cd2f8354b |
+| 发布根指纹（实验生成，不是负责人的发布根） | SHA256:5bc816979e4ea462862e4a66f0e3894a4917c70a4676abbad5855426a42a93fc |
+
+候选包与发布根私钥在容器的临时目录里，没有入库，会话结束后不保留。rc.12 相对 rc.11 只多第 18 节的发布前五项。
+
+### 发版前检查（已运行）
+
+- `make all`、`make race`、`make upstream-check`、`make docs-check` 通过。
+- staticcheck 121 行全部在 `third_party/nebula`（[static/staticcheck-rc12.txt](static/staticcheck-rc12.txt)）；govulncheck 没有发现漏洞（[static/govulncheck-rc12.txt](static/govulncheck-rc12.txt)）；ruff 去掉行列号后与 rc.11 相同（[static/ruff-rc12.txt](static/ruff-rc12.txt)）。
+- `make upstream-test` **没有重跑**：rc.11 之后没有改 `third_party/nebula`。udp 两项仍待有 IPv6 的机器。
+
+### 全量回归（已运行，netns）
+
+`QIAO_DIST=<候选包>/dist QIAO_RELEASE_FP=<指纹> test/integration/regress.sh docs/evidence/打磨/regress-rc12`，2026-12-21T17:40:09Z 至 19:23:27Z，回归期间没有并行跑别的检查。
+
+**结果：规模实验之外的 32 个脚本全部通过**（[regress-rc12/regress.tsv](regress-rc12/regress.tsv)）。只跑了一遍。
+
+- failover 第 8 步探测轮次 29.6、34.7、44.9、65.0、85.2 秒。
+- paths：20550 毫秒切回直连；仅靠中继的路径中断后 3339 毫秒显示“无可用路径”。
+- 在线撤销传播（propagate，100 个样本）：从发出撤销命令算 P50 719、P95 867、最大 897 毫秒；限值是 P95 ≤5 秒。
+- 入库的回归输出里没有搜到兜底重建的日志；端点日志大多在各脚本的临时目录里、脚本结束即删，所以这不等于“触发 0 次”。
+- 运行记录 `20261221-netns-01`：37 份，34 份通过，T07、X05、T15 三份“证据不足”（T15 是因为没有跑 scale）。
+- 网站截图 64 张没有入库，路径、字节数、SHA-256 在 [regress-rc12/未入库文件.txt](regress-rc12/未入库文件.txt)；托盘截图入库。
+- 入库前查过：证据里没有私钥、解锁秘密。
+
+### 没有运行
+
+- 规模实验（具名、通配）在 rc.12 上**未执行**；24 小时持续运行**未执行**，留待内网真机。
+- 第二遍整套回归；`make release` / `make rebuild-check`。
+- 第 18 节“没有覆盖”的四种情形仍只有单元测试。
+
+### 尚待验证
+
+- 全部真机项未执行，含第 18 节的签名服务专用账户。
+- udp 两项上游测试待有 IPv6 的机器。
+- 第 16.3 节余下的 7 项。
