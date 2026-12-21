@@ -66,8 +66,9 @@ EVENT_TEXT = {
 
 # 一次性记录：发生过就记一条，没有“恢复”一说；不计入事件页签上的未处理条数。
 RECORDS = ("ipc_denied", "otp_approved", "otp_locked", "otp_refused")
-# 凭动态码批准相关、要让本机的人知道的事（勘误 D4）：不是人点的批准、动态码途径被锁定。各弹一次气泡。
-OTP_NOTIFY = ("otp_approved", "otp_locked")
+# 凭动态码批准相关、要让本机的人知道的事（勘误 D4）：不是人点的批准、动态码途径被锁定（目的端），
+# 以及自己带码发出的申请没有通过（来源端：申请窗早已关掉，不提醒就只能去翻事件页）。各弹一次气泡。
+OTP_NOTIFY = ("otp_approved", "otp_locked", "otp_refused")
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
 ALLOWED = ("allowed", "suspended", "wait_notify")
@@ -906,7 +907,9 @@ def notification(event, status, locked):
     if kind not in ("request_new",) + ONGOING + OTP_NOTIFY or event.get("resolved"):
         return None
     if locked:
-        return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}
+        # 动态码的几种只是记录，没有要处理的事：锁屏时同样不带内容，只是不说“待处理”。
+        title = "有新的组网事件" if kind in OTP_NOTIFY else "有待处理的组网事件"
+        return {"title": title, "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}
     if kind == "request_new":
         row = None
         for r in (status or {}).get("inbound") or []:

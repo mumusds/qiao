@@ -474,7 +474,7 @@ class ModelTest(unittest.TestCase):
 
     def test_otp_events(self):
         # 凭动态码批准相关的事件（勘误 D4）是一次性记录：不计入页签的未处理条数；
-        # “凭动态码允许”“动态码已锁定”各弹一次气泡让本机的人知道，锁屏时不带内容；“未通过”是自己刚操作的，不弹。
+        # 三种各弹一次气泡，锁屏时不带内容。
         evs = [{"id": i + 1, "kind": k, "subject": "req-1", "detail": "开发笔记本 凭动态码获准访问 tcp/22"}
                for i, k in enumerate(("otp_approved", "otp_locked", "otp_refused"))]
         self.assertEqual(model.open_count(evs, self.st), 0)
@@ -485,8 +485,8 @@ class ModelTest(unittest.TestCase):
         self.assertEqual((n["title"], n["action"], n["urgent"]), ("凭动态码允许", ("open", ""), False))
         self.assertIn("tcp/22", n["body"])
         self.assertEqual(model.notification(evs[1], self.st, False)["title"], "动态码已锁定")
-        self.assertEqual(model.notification(evs[0], self.st, True), {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False})
-        self.assertIsNone(model.notification(evs[2], self.st, False))
+        self.assertEqual(model.notification(evs[0], self.st, True), {"title": "有新的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False})
+        self.assertEqual(model.notification(evs[2], self.st, False)["title"], "动态码未通过")
         # 带码发出的申请：提示条不说“等对方同意”。
         self.assertIn("已附动态码", model.done_text({"kind": "request", "otp": "123456"}))
         self.assertEqual(model.done_text({"kind": "request"}), model.DONE_TEXT["request"])
