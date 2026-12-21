@@ -1,0 +1,2 @@
+短名	脚本	退出码	开始（UTC）	结束（UTC）	耗时（秒）	程序
+scale	test/integration/m3a/scale_lab.sh	0	2026-12-21T21:09:57Z	2026-12-21T22:52:33Z	6156	候选包 v1.0.0-rc.12（b6b8aaaf7bcd），发布根 SHA256:5bc816979e4ea462862e4a66f0e3894a4917c70a4676abbad5855426a42a93fc
