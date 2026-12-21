@@ -61,7 +61,8 @@ const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gat
              --ui auto|cli|tray 选择操作界面：auto（默认）在有 GTK 4 的桌面上装托盘，否则只用命令行
              --operator 账户 把这个本机账户加进操作组（可批准、撤回）；组不存在时先建
              --otp 入网完成后启用凭动态码批准访问申请，并在终端显示一次二维码与种子（见 otp；无桌面的主机同样适用）
-             --otp-seed-out 文件 同 --otp，但把种子写进仅属主可读的新文件而不显示（无人值守安装）
+             --otp-qr-out 文件.png 同 --otp，但把二维码写成仅属主可读的图片而不显示（无人值守安装）
+             --otp-seed-out 文件 同上，写出的是 otpauth 地址（手填种子用）；两个可以都给
   ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
   otp      凭动态码批准访问申请（勘误 D4）：enroll 生成本机种子并显示一次二维码，disable 停用，status 查看
 
@@ -486,7 +487,7 @@ type clientFlags struct {
 	fs                                  *flag.FlagSet
 	dir, bootPath, trustFP, inviteFile  string
 	name, unlockFile, tun, ui, operator string
-	otpSeedOut                          string
+	otpSeedOut, otpQROut                string
 	readGroup, opGroup, config          string
 	unlockLocal, abandon, rejoin, otp   bool
 	invite                              string // 向导里隐藏输入的邀请码，只在内存里
@@ -511,6 +512,7 @@ func newClientFlags() *clientFlags {
 	fs.StringVar(&c.opGroup, "operator-group", ipc.DefaultOperatorGroup, "本机接口的操作组，须与 qiaod --operator-group 一致")
 	fs.BoolVar(&c.otp, "otp", false, "入网完成后启用凭动态码批准访问申请：生成本机种子并在终端显示一次二维码（勘误 D4；以后可用 qiao-install otp 启用、换绑、停用）")
 	fs.StringVar(&c.otpSeedOut, "otp-seed-out", "", "同 --otp，但不在终端显示：把 otpauth 地址写进这个新文件（仅属主可读；无人值守安装用，录入认证器后请删除）")
+	fs.StringVar(&c.otpQROut, "otp-qr-out", "", "同 --otp，但不在终端显示：把二维码写成这个新的 PNG 图片（仅属主可读；无人值守安装用，扫码后请删除）")
 	fs.StringVar(&c.config, "config", "", "参数文件（YAML 或 JSON）：每行“选项名: 值”，与命令行选项一一对应；与命令行同时给出且不同时报错")
 	return c
 }
@@ -635,10 +637,10 @@ func runClient(c *clientFlags) (int, error) {
 			}
 		}
 		// 凭动态码批准放在最后：它失败（例如不在终端上，种子没法显示）不影响入网与界面，之后可单独启用。
-		if c.otp || c.otpSeedOut != "" {
+		if c.otp || c.otpSeedOut != "" || c.otpQROut != "" {
 			if _, err := os.Lstat(filepath.Join(c.dir, keystore.OTPFileName)); err == nil {
 				fmt.Println("凭动态码批准：已启用（换绑用 qiao-install otp enroll --replace）。")
-			} else if code, err := enrollOTP(c.dir, c.unlockFile, c.otpSeedOut, false); err != nil {
+			} else if code, err := enrollOTP(c.dir, c.unlockFile, otpOut{seed: c.otpSeedOut, qr: c.otpQROut}, false); err != nil {
 				return code, fmt.Errorf("本机已入网，其余步骤都已完成，只是没能启用凭动态码批准（稍后运行 qiao-install otp enroll）：%w", err)
 			}
 		}

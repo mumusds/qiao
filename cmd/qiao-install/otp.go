@@ -22,12 +22,14 @@ import (
 // 本文件是“凭动态码批准访问申请”在本机的启用、换绑与停用（勘误 D4、ADR 0029）。
 //
 // 种子每台设备各自一份，用解锁秘密加密存在状态目录里（internal/keystore）。它只在生成时显示一次：
-// 终端上显示二维码与手填用的种子，或用 --seed-out 写进一个仅属主可读的新文件。之后本机不再给出。
+// 终端上显示二维码与手填用的种子，或用 --seed-out（otpauth 地址）、--qr-out（二维码图片）写进仅属主可读的新文件。
+// 之后本机不再给出。
 // qiaod 启动时读它，所以启用、换绑、停用之后都要重启 qiaod。
 
 const otpUsage = `用法：qiao-install otp <enroll|disable|status> [选项]
 
   enroll   生成本机的动态码种子并显示一次（二维码与手填种子），供手机认证器录入。
+             不在终端上（无人值守）时用 --qr-out 文件.png 写出二维码图片，或 --seed-out 文件 写出 otpauth 地址。
              之后别的设备向本机申请访问具体端口时，附上认证器此刻的六位码即可由本机直接批准；
              全部端口的申请、输错被锁定期间，仍由本机的人查看后批准。已启用时须加 --replace（旧种子立即作废）
   disable  停用：擦除种子。已经凭动态码批准的访问不受影响，要断开请逐条撤回
@@ -46,6 +48,7 @@ func installOTP(args []string) (int, error) {
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（仅属主可读；与 qiaod 用的是同一个）")
 	replace := fs.Bool("replace", false, "enroll：已启用时换一份新种子，旧种子立即作废")
 	seedOut := fs.String("seed-out", "", "enroll：不在终端显示，把 otpauth 地址写进这个新文件（仅属主可读；录入认证器后请删除）")
+	qrOut := fs.String("qr-out", "", "enroll：不在终端显示，把二维码写成这个新的 PNG 图片（仅属主可读；拷到有屏幕的机器上扫码后请删除）")
 	fs.Parse(args[1:])
 	path := filepath.Join(*dir, keystore.OTPFileName)
 	switch args[0] {
@@ -67,22 +70,87 @@ func installOTP(args []string) (int, error) {
 		fmt.Println("已停用凭动态码批准，种子已擦除。重启 qiaod 之后生效；已批准的访问不受影响，要断开请逐条撤回。")
 		return cli.ExitOK, nil
 	case "enroll":
-		return enrollOTP(*dir, *unlockFile, *seedOut, *replace)
+		return enrollOTP(*dir, *unlockFile, otpOut{seed: *seedOut, qr: *qrOut}, *replace)
 	}
 	fmt.Fprint(os.Stderr, otpUsage)
 	return cli.ExitUsage, nil
 }
 
+// otpOut 是种子不在终端显示时的去处：otpauth 地址的文本文件、二维码的 PNG 图片，可以都给。都为空则在终端显示。
+type otpOut struct{ seed, qr string }
+
+func (o otpOut) file() bool { return o.seed != "" || o.qr != "" }
+
+// remove 删掉已经写出的文件（启用没有完成时）。
+func (o otpOut) remove() {
+	for _, p := range []string{o.seed, o.qr} {
+		if p != "" {
+			os.Remove(p)
+		}
+	}
+}
+
+// writeNew 把含种子的内容写进一个还不存在的文件：仅属主可读，写完刷盘；写不成不留文件。
+func writeNew(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("须是一个还不存在的文件：%w", err)
+	}
+	_, werr := f.Write(data)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = syncDir(filepath.Dir(path))
+	}
+	if werr != nil {
+		os.Remove(path)
+	}
+	return werr
+}
+
+// syncDir 把目录项的改动（新建、改名）刷到盘上。
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// inside 报告 p 是否落在目录 dir 里面（按整理后的绝对路径比较）。
+func inside(dir, p string) bool {
+	d, err1 := filepath.Abs(dir)
+	a, err2 := filepath.Abs(p)
+	if err1 != nil || err2 != nil {
+		return true // 判断不了就当作在里面：拒绝
+	}
+	rel, err := filepath.Rel(d, a)
+	return err != nil || rel == "." || !(rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
 // enrollOTP 生成种子、加密落盘并显示一次。
-func enrollOTP(dir, unlockFile, seedOut string, replace bool) (int, error) {
+func enrollOTP(dir, unlockFile string, out otpOut, replace bool) (int, error) {
 	path := filepath.Join(dir, keystore.OTPFileName)
 	_, err := os.Lstat(path)
 	exists := err == nil
 	if exists && !replace {
 		return cli.ExitConflict, errors.New("凭动态码批准已经启用。要换一份新种子（旧的立即作废）请加 --replace")
 	}
-	if seedOut == "" && !cli.IsTTY(os.Stdout) {
-		return cli.ExitUsage, errors.New("种子只显示一次，须在终端上运行；无人值守时把它写进一个仅属主可读的新文件：qiao-install otp enroll --seed-out 文件（安装时：client --otp-seed-out 文件）")
+	if !out.file() && !cli.IsTTY(os.Stdout) {
+		return cli.ExitUsage, errors.New("种子只显示一次，须在终端上运行；无人值守时写进仅属主可读的新文件：qiao-install otp enroll --qr-out 文件.png（二维码图片）或 --seed-out 文件（otpauth 地址）；安装时是 client --otp-qr-out、--otp-seed-out")
+	}
+	if out.seed != "" && out.seed == out.qr {
+		return cli.ExitUsage, errors.New("--seed-out 与 --qr-out 不能是同一个文件")
+	}
+	for _, p := range []string{out.seed, out.qr} {
+		if p != "" && inside(dir, p) {
+			return cli.ExitUsage, fmt.Errorf("含种子的输出文件不能放在状态目录 %s 里面（那里的种子是加密保存的）：%s", dir, p)
+		}
 	}
 	en, err := endpoint.LoadEnrolled(dir, time.Now())
 	if err != nil {
@@ -106,45 +174,59 @@ func enrollOTP(dir, unlockFile, seedOut string, replace bool) (int, error) {
 	}
 	uri := totp.URI("qiao", en.State.Name, seed)
 	// 先把要给人的那一份准备好，再落盘：写不出去就不启用。
-	if seedOut != "" {
-		f, err := os.OpenFile(seedOut, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return cli.ExitFailed, fmt.Errorf("--seed-out 须是一个还不存在的文件：%w", err)
-		}
-		_, werr := io.WriteString(f, uri+"\n")
-		if werr == nil {
-			werr = f.Sync()
-		}
-		if cerr := f.Close(); werr == nil {
-			werr = cerr
-		}
-		if werr != nil {
-			os.Remove(seedOut)
-			return cli.ExitFailed, werr
+	if out.seed != "" {
+		if err := writeNew(out.seed, []byte(uri+"\n")); err != nil {
+			return cli.ExitFailed, fmt.Errorf("--seed-out：%w", err)
 		}
 	}
-	// 换绑时新种子先完整写到旁边，再擦旧的、改名顶上：写新文件失败（磁盘满等）时旧种子原样还在。
-	next := path + ".new"
+	if out.qr != "" {
+		code, err := qr.Encode(uri, qr.M)
+		if err == nil {
+			code.Scale = 8 // 每个模块 8 像素：手机对着普通屏幕扫得出
+			err = writeNew(out.qr, code.PNG())
+		}
+		if err != nil {
+			if out.seed != "" {
+				os.Remove(out.seed)
+			}
+			return cli.ExitFailed, fmt.Errorf("--qr-out：%w", err)
+		}
+	}
+	// 换绑时新种子先完整写到旁边，再原子地改名顶上：任何时刻 otp.key 要么是完整的旧种子，要么是完整的新种子。
+	// 旧文件先另起一个名字留住，顶替之后再擦（改名只是摘掉旧文件，不会覆写它的内容）。
+	next, old := path+".new", path+".old"
 	_ = keystore.Erase(next) // 上次中断留下的
+	_ = keystore.Erase(old)
 	err = keystore.Save(next, blob)
 	if err == nil && exists {
-		err = keystore.Erase(path)
+		err = os.Link(path, old)
 	}
 	if err == nil {
 		err = os.Rename(next, path)
 	}
 	if err != nil {
 		_ = keystore.Erase(next)
-		if seedOut != "" {
-			os.Remove(seedOut)
-		}
-		if _, serr := os.Lstat(path); exists && serr != nil {
-			return cli.ExitFailed, fmt.Errorf("换绑没有完成，而且旧种子已经擦除：凭动态码批准现在是停用状态，请重新运行 enroll：%w", err)
-		}
+		_ = os.Remove(old) // 只是旧文件的另一个名字，旧文件本身不动
+		out.remove()
 		return cli.ExitFailed, fmt.Errorf("没有改动（原来的状态不变）：%w", err)
 	}
-	if seedOut != "" {
-		fmt.Printf("已启用凭动态码批准。otpauth 地址已写进 %s（含种子：录入认证器后请删除这个文件）。\n", seedOut)
+	if err := syncDir(dir); err != nil {
+		return cli.ExitFailed, fmt.Errorf("新种子已写入，但没能确认落盘（断电后可能丢失；届时重新运行 enroll --replace）：%w", err)
+	}
+	if exists {
+		if err := keystore.Erase(old); err != nil {
+			fmt.Fprintf(os.Stderr, "注意：新种子已生效，但旧种子的文件没能擦除，请手工删除 %s：%v\n", old, err)
+		}
+	}
+	if out.file() {
+		fmt.Println("已启用凭动态码批准。种子没有在这里显示，写在下面的文件里（仅属主可读）：")
+		if out.qr != "" {
+			fmt.Printf("  二维码图片：%s（拷到有屏幕的机器上打开，用手机认证器扫描）\n", out.qr)
+		}
+		if out.seed != "" {
+			fmt.Printf("  otpauth 地址：%s（手填种子用）\n", out.seed)
+		}
+		fmt.Println("这些文件里就是种子：录入认证器后请删除；转交时走你们转交其他秘密的途径，不要经聊天工具、工单或邮件。")
 	} else {
 		fmt.Printf("已启用凭动态码批准。用手机认证器扫描下面的二维码，或手工添加（名称 %s，基于时间，SHA-1，6 位，30 秒）。\n", en.State.Name)
 		fmt.Println("下面的内容只显示这一次，本机之后不再给出；不要截图外传。")

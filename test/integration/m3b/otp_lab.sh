@@ -35,6 +35,30 @@ for l in open(sys.argv[1]):
 }
 lastid() { cat "$W/last.id"; }
 events() { ctl "$1" events --json | python3 -c 'import json,sys;print(sum(1 for e in json.load(sys.stdin) if e["kind"]==sys.argv[1]))' "$2"; }
+# evfor 节点 种类 申请编号 → 这份申请名下这种事件的条数
+evfor() { ctl "$1" events --json | python3 -c 'import json,sys;print(sum(1 for e in json.load(sys.stdin) if e["kind"]==sys.argv[1] and e.get("subject")==sys.argv[2]))' "$2" "$3"; }
+# fails 节点 → 本机库里各对端“连续输错”计数之和（直接读库：只读打开）
+fails() { python3 -c 'import sqlite3,sys
+c=sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+print(sum(int(v) for (v,) in c.execute("SELECT v FROM meta WHERE k LIKE ?", ("otp_fail:%",))))' "$W/$1/grants.db"; }
+# leakcheck 说明：用过的码与全部种子（SEEDS）不在日志、状态、事件与本机库里。
+leakcheck() {
+  dump_status
+  mapfile -t USED < <(sort -u "$W/used.codes")
+  ctl a events --json >"$W/a/events-dump.json"; ctl b events --json >"$W/b/events-dump.json"; ctl c events --json >"$W/c/events-dump.json"
+  local leak=0 f c n sd
+  for f in "$W"/*.qiaod.log "$W"/gw.log "$W"/signer.log "$W"/{a,b,c}/status-dump.json "$W"/{a,b,c}/events-dump.json; do
+    [ -e "$f" ] || continue
+    for sd in "${SEEDS[@]}"; do grep -q "$sd" "$f" && { leak=1; note "种子出现在 $f"; }; done
+    for c in "${USED[@]}"; do grep -Eq "(^|[^0-9])$c([^0-9]|$)" "$f" && { leak=1; note "动态码出现在 $f"; }; done
+  done
+  for n in a b c; do
+    strings -n 6 "$W/$n/grants.db" >"$W/$n.db.strings"
+    for sd in "${SEEDS[@]}"; do grep -q "$sd" "$W/$n.db.strings" && { leak=1; note "种子出现在 $n 的本机库"; }; done
+    for c in "${USED[@]}"; do grep -Eq "^$c$" "$W/$n.db.strings" && { leak=1; note "动态码出现在 $n 的本机库"; }; done
+  done
+  [ $leak = 0 ] && ok "$1：用过的 ${#USED[@]} 个码与 ${#SEEDS[@]} 份种子都没有出现在 qiaod、网关、签名器的日志，本机接口的状态与事件，以及三台设备的本机库里" || bad "$1：发现泄漏"
+}
 
 say "== 0 搭建：建网、网关、三台设备、状态签名器（$QIAO_BUILT）"
 lab_setup
@@ -103,7 +127,7 @@ fresh
 r="$(req a "${VIP[b]}" 9001 "$(wrong)")"; ID="$(lastid)"
 [ "$r" != 0 ] && grep -q "没有凭动态码通过" "$W/last.err" && ok "错码：qiaoctl 退出码 $r，并说明申请仍在等对方处理" || bad "错码的结果不符（退出码 $r）"
 [ "$(row b in "$ID" state)" = pending ] && ok "B 上这条申请是待处理" || bad "B 的状态是 $(row b in "$ID" state)"
-[ "$(events a otp_refused)" -ge 1 ] && ok "A 记了“没有凭动态码通过”的本机事件" || bad "A 没有事件"
+[ "$(evfor a otp_refused "$ID")" = 1 ] && ok "A 为这份申请记了一条“没有凭动态码通过”的本机事件" || bad "A 没有事件"
 approve b "$ID" >/dev/null && wait_row a out "$ID" effective true 10 && [ "$(row b in "$ID" via)" = operator ] && ok "人工批准照常可用，批准方式记为 operator" || bad "人工批准不成"
 
 say "== 5 同一时间步的码不能再用"
@@ -134,21 +158,8 @@ fresh
 approve b "$IDL" >/dev/null && wait_row c out "$IDL" effective true 10 && ok "锁定期间人工批准 C 的申请照常可用" || bad "锁定影响了人工批准"
 
 say "== 7 码与种子不落盘、不进日志"
-dump_status
-mapfile -t USED < <(sort -u "$W/used.codes")
-ctl a events --json >"$W/a/events-dump.json"; ctl b events --json >"$W/b/events-dump.json"
-leak=0
-for f in "$W"/*.qiaod.log "$W"/gw.log "$W"/signer.log "$W"/{a,b,c}/status-dump.json "$W"/{a,b}/events-dump.json; do
-  [ -e "$f" ] || continue
-  grep -q "$SEED" "$f" && { leak=1; note "种子出现在 $f"; }
-  for c in "${USED[@]}"; do grep -Eq "(^|[^0-9])$c([^0-9]|$)" "$f" && { leak=1; note "动态码出现在 $f"; }; done
-done
-for n in a b c; do
-  strings -n 6 "$W/$n/grants.db" >"$W/$n.db.strings"
-  grep -q "$SEED" "$W/$n.db.strings" && { leak=1; note "种子出现在 $n 的本机库"; }
-  for c in "${USED[@]}"; do grep -Eq "^$c$" "$W/$n.db.strings" && { leak=1; note "动态码出现在 $n 的本机库"; }; done
-done
-[ $leak = 0 ] && ok "用过的 ${#USED[@]} 个码与种子都没有出现在 qiaod、网关、签名器的日志，本机接口的状态与事件，以及三台设备的本机库里" || bad "发现泄漏"
+SEEDS=("$SEED")
+leakcheck "到这一步"
 
 say "== 7b 对端暂时连不上：码留在内存里随重送再带，过期前送到仍然有效"
 approve b "$ID0" >/dev/null 2>&1 || true   # 腾出待处理名额，与本步无关
@@ -163,17 +174,22 @@ ctl a request --cancel "$IDR" >/dev/null
 stop_qiaod b
 fresh
 t0=$(ms); r="$(req a "${VIP[b]}" 9000 "$(code)")"; IDX="$(lastid)"; dt=$(( $(ms) - t0 ))
-[ "$r" != 0 ] && [ $dt -ge 55000 ] && [ $dt -le 75000 ] && ok "B 一直不在：码在内存里留 60 秒后丢掉，qiaoctl 约 $(( dt / 1000 )) 秒后报告没有通过" || bad "B 不在时的结果不符（退出码 $r，$dt 毫秒）"
-[ "$(events a otp_refused)" -ge 2 ] && ok "A 为这次没送到的码记了“没有凭动态码通过”" || bad "A 没有记事件"
+# 时间窗卡在 qiaod 的 60 秒附近，排除 qiaoctl 自己 70 秒的等待上限：过了那个上限才返回说明 qiaod 没有丢码。
+[ "$r" != 0 ] && [ $dt -ge 57000 ] && [ $dt -le 66000 ] && ok "B 一直不在：码在内存里留 60 秒后丢掉，qiaoctl 约 $(( dt / 1000 )) 秒后报告没有通过" || bad "B 不在时的结果不符（退出码 $r，$dt 毫秒）"
+[ "$(evfor a otp_refused "$IDX")" = 1 ] && ok "A 为这次没送到的码记了一条“没有凭动态码通过”" || bad "A 为这份申请记了 $(evfor a otp_refused "$IDX") 条事件"
+F0="$(fails b)"
 start_qiaod b
-wait_row b in "$IDX" state pending 20 && ok "B 回来后收到的是不带码的普通申请：待处理" || bad "B 的状态是 $(row b in "$IDX" state)"
+wait_row b in "$IDX" state pending 20 && sleep 2 && [ "$(fails b)" = "$F0" ] && ok "B 回来后收到的是不带码的普通申请：待处理，B 没有为它记一次输错" || bad "B 的状态是 $(row b in "$IDX" state)，输错计数 $F0 → $(fails b)"
 wait_path c "${VIP[b]}" direct 20 >/dev/null || true
 
 say "== 7c 换绑：旧种子作废，新种子生效"
-[ "$(rc "${BI[@]}" enroll --replace --dir "$W/b" --unlock-file "$W/unlock" --seed-out "$W/b.otpauth")" != 0 ] && [ -s "$W/b/otp.key" ] && ok "换绑失败（--seed-out 的文件已存在）时原来的种子文件不动" || bad "换绑失败后种子文件不对"
-cp "$W/b.otpauth" "$W/b.old.otpauth"; rm -f "$W/b.otpauth"
+cp "$W/b/otp.key" "$W/b.key.before"; cp "$W/b.otpauth" "$W/b.old.otpauth"
+[ "$(rc "${BI[@]}" enroll --replace --dir "$W/b" --unlock-file "$W/unlock" --seed-out "$W/b.otpauth")" != 0 ] && cmp -s "$W/b/otp.key" "$W/b.key.before" && cmp -s "$W/b.otpauth" "$W/b.old.otpauth" && [ ! -e "$W/b/otp.key.new" ] && [ ! -e "$W/b/otp.key.old" ] && ok "换绑失败（--seed-out 的文件已存在）时原来的种子文件不动" || bad "换绑失败后种子文件不对"
+[ "$(rc "${BI[@]}" enroll --replace --dir "$W/b" --unlock-file "$W/unlock" --seed-out "$W/b/x.otpauth")" != 0 ] && [ ! -e "$W/b/x.otpauth" ] && cmp -s "$W/b/otp.key" "$W/b.key.before" && ok "含种子的输出文件不能放进状态目录" || bad "输出文件写进了状态目录"
+rm -f "$W/b.otpauth" "$W/b.key.before"
 "${BI[@]}" enroll --replace --dir "$W/b" --unlock-file "$W/unlock" --seed-out "$W/b.otpauth" >/dev/null
-[ "$(stat -c %a "$W/b/otp.key")" = 600 ] && [ ! -e "$W/b/otp.key.new" ] && ! cmp -s "$W/b.otpauth" "$W/b.old.otpauth" && ok "换绑后种子文件权限 0600，没有留下临时文件，新旧种子不同" || bad "换绑后的文件不对"
+SEEDS+=("$(sed -n 's/.*secret=\([A-Z2-7]*\).*/\1/p' "$W/b.otpauth")")
+[ "$(stat -c %a "$W/b/otp.key")" = 600 ] && [ ! -e "$W/b/otp.key.new" ] && [ ! -e "$W/b/otp.key.old" ] && ! cmp -s "$W/b.otpauth" "$W/b.old.otpauth" && ok "换绑后种子文件权限 0600，没有留下临时文件，新旧种子不同" || bad "换绑后的文件不对"
 stop_qiaod b; start_qiaod b
 wait_path c "${VIP[b]}" direct 20 >/dev/null || true
 ctl a request --cancel "$IDX" >/dev/null   # 上一步留下的待处理申请，腾出同一端口
@@ -198,19 +214,44 @@ r="$(req c "${VIP[b]}" 9002 "$(code)")"
 say "== 9 无人值守安装：client --otp-seed-out（无桌面、不在终端上）"
 CI=(in_ns "${NSOF[c]}" "$BIN/qiao-install" client --dir "$W/c" $(unlock_of c))
 r="$(rc "${CI[@]}" --otp)"
-[ "$r" != 0 ] && [ ! -e "$W/c/otp.key" ] && grep -q -- "--otp-seed-out" "$W/last.out" && ok "不在终端上只给 --otp：入网不受影响，没有生成种子，并指出 --otp-seed-out" || bad "非终端 --otp 的结果不符（退出码 $r）"
+[ "$r" != 0 ] && [ ! -e "$W/c/otp.key" ] && grep -q -- "--otp-seed-out" "$W/last.out" && grep -q -- "--otp-qr-out" "$W/last.out" && [ "$(ctl c status --json | jget device_id)" = "${DEV[c]}" ] && ok "不在终端上只给 --otp：入网不受影响，没有生成种子，并指出 --otp-qr-out、--otp-seed-out" || bad "非终端 --otp 的结果不符（退出码 $r）"
 r="$(rc "${CI[@]}" --otp-seed-out "$W/c.otpauth")"
 CSEED="$(sed -n 's/.*secret=\([A-Z2-7]*\).*/\1/p' "$W/c.otpauth" 2>/dev/null)"
 [ "$r" = 0 ] && [ "$(stat -c %a "$W/c.otpauth")" = 600 ] && [ "$(stat -c %a "$W/c/otp.key")" = 600 ] && [ -n "$CSEED" ] && ! grep -q "$CSEED" "$W/last.out" && ok "client --otp-seed-out：种子写进仅属主可读的文件，输出里没有种子" || bad "client --otp-seed-out 的结果不符（退出码 $r）"
-cp "$W/c.otpauth" "$W/c.otpauth.keep"
+SEEDS+=("$CSEED"); cp "$W/c/otp.key" "$W/c.key.before"
 r="$(rc "${CI[@]}" --otp-seed-out "$W/c2.otpauth")"
-[ "$r" = 0 ] && [ ! -e "$W/c2.otpauth" ] && ok "已启用时再次安装不换种子、不写新文件" || bad "重复安装动了种子（退出码 $r）"
+[ "$r" = 0 ] && [ ! -e "$W/c2.otpauth" ] && cmp -s "$W/c/otp.key" "$W/c.key.before" && ok "已启用时再次安装不换种子、不写新文件" || bad "重复安装动了种子（退出码 $r）"
 stop_qiaod c; start_qiaod c
 wait_path a "${VIP[c]}" direct 20 >/dev/null || true
 fresh
 r="$(req a "${VIP[c]}" 9000 "$("$BIN/totpgen" <"$W/c.otpauth")")"
 [ "$r" = 0 ] && [ "$(row c in "$(lastid)" via)" = otp ] && ok "重启 qiaod 后，A 凭这份种子算出的码访问 C：批准" || { bad "C 没有凭动态码批准（退出码 $r）"; cat "$W/last.err" | tee -a "$LOG"; }
-rm -f "$W/c.otpauth" "$W/c.otpauth.keep"
+rm -f "$W/c.otpauth" "$W/c.key.before"
+# 二维码图片：有些认证器不能手填种子。换绑并只写出图片，用独立的解码器（opencv）读回，再凭它算码。
+if python3 -c 'import cv2' 2>/dev/null; then
+  [ "$(rc "${CI[@]}" --otp-qr-out "$W/c.png")" = 0 ] && [ ! -e "$W/c.png" ] && ok "已启用时 client --otp-qr-out 不换种子、不写图片" || bad "重复安装写了图片"
+  CO=(in_ns "${NSOF[c]}" "$BIN/qiao-install" otp enroll --replace --dir "$W/c" $(unlock_of c))
+  r="$(rc "${CO[@]}" --qr-out "$W/c.png")"
+  python3 -c 'import cv2,sys
+t,_,_=cv2.QRCodeDetector().detectAndDecode(cv2.imread(sys.argv[1]))
+print(t)' "$W/c.png" >"$W/c.otpauth" 2>/dev/null || true
+  CSEED="$(sed -n 's/.*secret=\([A-Z2-7]*\).*/\1/p' "$W/c.otpauth")"
+  SEEDS+=("$CSEED"); cp "$W/c.png" "$W/c.png.before"
+  [ "$r" = 0 ] && [ "$(stat -c %a "$W/c.png")" = 600 ] && [ -n "$CSEED" ] && ! grep -q "$CSEED" "$W/last.out" && ok "otp enroll --qr-out：写出仅属主可读的二维码图片，解码器读得出 otpauth 地址，输出里没有种子" || bad "--qr-out 的结果不符（退出码 $r）"
+  [ "$(rc "${CO[@]}" --qr-out "$W/c.png")" != 0 ] && cmp -s "$W/c.png" "$W/c.png.before" && ok "图片文件已存在时拒绝，原图不动" || bad "覆盖了已有的图片"
+  ctl a request --cancel "$(lastid)" >/dev/null
+  stop_qiaod c; start_qiaod c
+  wait_path a "${VIP[c]}" direct 20 >/dev/null || true
+  fresh
+  r="$(req a "${VIP[c]}" 9000 "$("$BIN/totpgen" <"$W/c.otpauth")")"
+  [ "$r" = 0 ] && [ "$(row c in "$(lastid)" via)" = otp ] && ok "凭图片里解出的种子算出的码访问 C：批准" || { bad "凭图片里的种子没有批准（退出码 $r）"; cat "$W/last.err" | tee -a "$LOG"; }
+  rm -f "$W/c.png" "$W/c.png.before" "$W/c.otpauth"
+else
+  say "  跳过  二维码图片一步没有执行：这台机器没有 opencv 解码器（python3 -c 'import cv2'）。这一步不算通过"
+fi
+
+say "== 10 全部步骤之后再查一遍：码与种子不落盘、不进日志"
+leakcheck "全部步骤之后"
 
 say ""
 say "结果：$FAILS 项未通过"

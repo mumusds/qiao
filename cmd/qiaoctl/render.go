@@ -372,7 +372,7 @@ func eventTTY(w io.Writer, s cli.Style, e grants.Event, now time.Time) {
 	}
 	kind := cli.Pad(eventKindText[e.Kind], 12)
 	switch {
-	case e.Resolved != 0:
+	case e.Resolved != 0 || e.Kind == grants.EvOTPApproved: // “凭动态码允许”是一条记录，不是待办：与托盘一样用次要色
 		kind = s.Dim(kind)
 	case e.Kind == grants.EvApplyFailed || e.Kind == grants.EvProof || e.Kind == grants.EvIPCDenied || e.Kind == grants.EvHalt || e.Kind == grants.EvConflict ||
 		e.Kind == grants.EvIdentityMismatch:

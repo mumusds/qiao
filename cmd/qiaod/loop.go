@@ -529,7 +529,7 @@ func (d *daemon) kickSend(ctx context.Context) {
 	}
 	// 随申请送的动态码：在主循环里取一份交给发送协程。对端收下之后才从 otpOnce 里丢掉（见 onSent）；
 	// 申请已被新修订取代（改动、取消、按新规则重签）的，码不再适用，直接丢掉。
-	codes := map[int64]string{}
+	codes := map[int64]otpOnce{}
 	for _, list := range byPeer {
 		for _, o := range list {
 			c, ok := d.otpOnce[o.RequestID]
@@ -540,7 +540,7 @@ func (d *daemon) kickSend(ctx context.Context) {
 				delete(d.otpOnce, o.RequestID)
 				continue
 			}
-			codes[o.ID] = c.code
+			codes[o.ID] = c
 		}
 	}
 	d.sendBusy = true
@@ -560,9 +560,15 @@ func (d *daemon) kickSend(ctx context.Context) {
 				for _, o := range list {
 					r := sendResult{o: o}
 					c, err := hostnet.DialTCPOnDevice(run, d.o.tun, d.self, to, 2*time.Second)
-					r.otp, r.dialed = codes[o.ID], err == nil
+					// 拨号可能等很久（对端刚回来时在重传里连上）：连上的那一刻码已过保留期的，不再带——
+					// 主循环那边已经丢掉它并记过事件，这时再送只会让对端白记一次输错。按普通申请送。
+					code := codes[o.ID].code
+					if code != "" && time.Since(codes[o.ID].at) > otpKeep {
+						code = ""
+					}
+					r.otp, r.dialed = code, err == nil
 					if err == nil {
-						if code := codes[o.ID]; code != "" {
+						if code != "" {
 							r.status, r.reply, r.replyKind, err = peerctl.Send(c, grants.KindRequestOTP, append([]byte(code), o.Raw...))
 						} else {
 							r.status, r.reply, r.replyKind, err = peerctl.Send(c, o.Kind, o.Raw)
