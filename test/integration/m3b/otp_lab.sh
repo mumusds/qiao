@@ -3,7 +3,7 @@
 #
 # 覆盖：B 启用后 A 带正确的码申请即生效并拿到回执；A 主动取消后 B 去掉规则；错码留待人工批准；
 # 同一时间步的码不能再用；连续输错锁定该对端、不影响别的对端与人工批准、重启不解除；停用后码被忽略；
-# 码与种子不出现在日志、事件、状态与本机库里。认证器 App 用 test/tools/totpgen 模拟。
+# 换绑；无人值守安装（client --otp-seed-out）。码与种子不出现在日志、事件、状态与本机库里。认证器 App 用 test/tools/totpgen 模拟。
 #
 # 用法：test/integration/m3b/otp_lab.sh [证据输出目录]
 set -euo pipefail
@@ -50,7 +50,8 @@ cat >"$W/policy.json" <<JSON
  {"src":"${DEV[c]}","dst":"${DEV[b]}","proto":"tcp","port":9000},
  {"src":"${DEV[c]}","dst":"${DEV[b]}","proto":"tcp","port":9001},
  {"src":"${DEV[c]}","dst":"${DEV[b]}","proto":"tcp","port":9002},
- {"src":"${DEV[c]}","dst":"${DEV[b]}","proto":"tcp","port":9003}
+ {"src":"${DEV[c]}","dst":"${DEV[b]}","proto":"tcp","port":9003},
+ {"src":"${DEV[a]}","dst":"${DEV[c]}","proto":"tcp","port":9000}
 ]}
 JSON
 publish_wait "$W/policy.json" a b c >/dev/null || bad "策略没有按新版送达A、B、C"
@@ -193,6 +194,23 @@ wait_path c "${VIP[b]}" direct 20 >/dev/null || true
 fresh
 r="$(req c "${VIP[b]}" 9002 "$(code)")"
 [ "$r" != 0 ] && [ "$(row b in "$(lastid)" state)" = pending ] && ok "停用并重启后，带原种子的码申请只是待处理" || bad "停用后仍然批准"
+
+say "== 9 无人值守安装：client --otp-seed-out（无桌面、不在终端上）"
+CI=(in_ns "${NSOF[c]}" "$BIN/qiao-install" client --dir "$W/c" $(unlock_of c))
+r="$(rc "${CI[@]}" --otp)"
+[ "$r" != 0 ] && [ ! -e "$W/c/otp.key" ] && grep -q -- "--otp-seed-out" "$W/last.out" && ok "不在终端上只给 --otp：入网不受影响，没有生成种子，并指出 --otp-seed-out" || bad "非终端 --otp 的结果不符（退出码 $r）"
+r="$(rc "${CI[@]}" --otp-seed-out "$W/c.otpauth")"
+CSEED="$(sed -n 's/.*secret=\([A-Z2-7]*\).*/\1/p' "$W/c.otpauth" 2>/dev/null)"
+[ "$r" = 0 ] && [ "$(stat -c %a "$W/c.otpauth")" = 600 ] && [ "$(stat -c %a "$W/c/otp.key")" = 600 ] && [ -n "$CSEED" ] && ! grep -q "$CSEED" "$W/last.out" && ok "client --otp-seed-out：种子写进仅属主可读的文件，输出里没有种子" || bad "client --otp-seed-out 的结果不符（退出码 $r）"
+cp "$W/c.otpauth" "$W/c.otpauth.keep"
+r="$(rc "${CI[@]}" --otp-seed-out "$W/c2.otpauth")"
+[ "$r" = 0 ] && [ ! -e "$W/c2.otpauth" ] && ok "已启用时再次安装不换种子、不写新文件" || bad "重复安装动了种子（退出码 $r）"
+stop_qiaod c; start_qiaod c
+wait_path a "${VIP[c]}" direct 20 >/dev/null || true
+fresh
+r="$(req a "${VIP[c]}" 9000 "$("$BIN/totpgen" <"$W/c.otpauth")")"
+[ "$r" = 0 ] && [ "$(row c in "$(lastid)" via)" = otp ] && ok "重启 qiaod 后，A 凭这份种子算出的码访问 C：批准" || { bad "C 没有凭动态码批准（退出码 $r）"; cat "$W/last.err" | tee -a "$LOG"; }
+rm -f "$W/c.otpauth" "$W/c.otpauth.keep"
 
 say ""
 say "结果：$FAILS 项未通过"

@@ -249,8 +249,11 @@ func TestEventTTYAndNextStep(t *testing.T) {
 	now := time.Unix(1000, 0)
 	eventTTY(&buf, cli.Style{On: true}, grants.Event{Kind: grants.EvRequestNew, Subject: "req-1", Detail: "开发笔记本 申请 tcp/22", Created: 990}, now)
 	eventTTY(&buf, cli.Style{On: true}, grants.Event{Kind: grants.EvPathDown, Subject: "dev-c", Detail: "持续不通", Created: 900, Count: 3, Resolved: 950}, now)
+	for _, k := range []string{grants.EvOTPApproved, grants.EvOTPLocked, grants.EvOTPRefused} {
+		eventTTY(&buf, cli.Style{On: true}, grants.Event{Kind: k, Subject: "req-2", Detail: "x", Created: 990}, now)
+	}
 	out := strip(buf.String())
-	for _, want := range []string{"今天", "新的访问申请", "qiaoctl approve --id req-1", "持续断线", "×3", "已恢复于"} {
+	for _, want := range []string{"今天", "新的访问申请", "qiaoctl approve --id req-1", "持续断线", "×3", "已恢复于", "凭动态码允许", "动态码已锁定", "动态码未通过"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺少 %q：\n%s", want, out)
 		}

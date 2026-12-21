@@ -64,6 +64,11 @@ EVENT_TEXT = {
     "otp_refused": "动态码未通过",
 }
 
+# 一次性记录：发生过就记一条，没有“恢复”一说；不计入事件页签上的未处理条数。
+RECORDS = ("ipc_denied", "otp_approved", "otp_locked", "otp_refused")
+# 凭动态码批准相关、要让本机的人知道的事（勘误 D4）：不是人点的批准、动态码途径被锁定。各弹一次气泡。
+OTP_NOTIFY = ("otp_approved", "otp_locked")
+
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
 ALLOWED = ("allowed", "suspended", "wait_notify")
 FILTERS = [("all", "全部"), ("pending", "待处理"), ("allowed", "已允许"), ("ended", "已结束")]
@@ -342,7 +347,10 @@ DONE_TEXT = {
 
 def done_text(op):
     """一次操作成功后在窗口里说的一句话。"""
-    return DONE_TEXT.get((op or {}).get("kind"), "已完成。")
+    op = op or {}
+    if op.get("otp") and op.get("kind") in ("request", "submit"):
+        return "申请已发出，已附动态码：通过后这一行直接变为已允许；没通过则照常等对方处理，见事件页。"
+    return DONE_TEXT.get(op.get("kind"), "已完成。")
 
 
 def check_text(result):
@@ -467,7 +475,7 @@ def inbox(events, status=None, now=None):
         kind = e.get("kind", "")
         resolved = bool(e.get("resolved"))
         tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad",
-                                       "storage": "bad", "conflict": "bad", "identity_mismatch": "bad"}.get(kind, "warn")
+                                       "storage": "bad", "conflict": "bad", "identity_mismatch": "bad", "otp_approved": "off"}.get(kind, "warn")
         detail = e.get("detail", "")
         subject = e.get("subject", "")
         open_id = ""
@@ -491,7 +499,7 @@ def inbox(events, status=None, now=None):
 
 def open_count(events, status=None):
     """收件箱里还没恢复、没处理的条数，显示在页签上。"""
-    return sum(1 for x in inbox(events, status) if not x["resolved"] and x["kind"] != "ipc_denied")
+    return sum(1 for x in inbox(events, status) if not x["resolved"] and x["kind"] not in RECORDS)
 
 
 def card(status, row, now=None):
@@ -779,7 +787,7 @@ def notification(event, status, locked):
     屏幕锁定时（或判断不了是否锁定时）只说“有待处理的组网事件”，不带对方、端口，也不带操作（OPS-04、T21）。
     """
     kind = event.get("kind")
-    if kind not in ("request_new",) + ONGOING or event.get("resolved"):
+    if kind not in ("request_new",) + ONGOING + OTP_NOTIFY or event.get("resolved"):
         return None
     if locked:
         return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}

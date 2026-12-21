@@ -524,7 +524,12 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			r := findRow(st.Outbound, res.RequestID)
 			if r != nil && r.State == grants.StAllowed {
 				if !*asJSON {
-					fmt.Println("对方已凭动态码批准，现在可以访问。用完后可取消：qiaoctl request --cancel " + res.RequestID)
+					fmt.Println("对方已凭动态码批准，现在可以访问。")
+					next := "用完后取消，对方随即去掉这条规则：qiaoctl request --cancel " + res.RequestID
+					if sty := cli.StyleFor(os.Stdout); sty.On {
+						next = sty.Dim("→ " + next)
+					}
+					fmt.Println(next)
 				}
 				return nil
 			}

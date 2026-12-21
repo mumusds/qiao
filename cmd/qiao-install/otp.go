@@ -82,7 +82,7 @@ func enrollOTP(dir, unlockFile, seedOut string, replace bool) (int, error) {
 		return cli.ExitConflict, errors.New("凭动态码批准已经启用。要换一份新种子（旧的立即作废）请加 --replace")
 	}
 	if seedOut == "" && !cli.IsTTY(os.Stdout) {
-		return cli.ExitUsage, errors.New("种子只显示一次，须在终端上运行；无人值守时用 --seed-out 写进一个仅属主可读的新文件")
+		return cli.ExitUsage, errors.New("种子只显示一次，须在终端上运行；无人值守时把它写进一个仅属主可读的新文件：qiao-install otp enroll --seed-out 文件（安装时：client --otp-seed-out 文件）")
 	}
 	en, err := endpoint.LoadEnrolled(dir, time.Now())
 	if err != nil {
