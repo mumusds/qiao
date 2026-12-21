@@ -97,7 +97,8 @@ func main() {
 	fs.IntVar(&o.tunBuf, "tunnel-buffer", tunnel.DefaultSocketBuffer, "隧道 UDP 套接字的收、发缓冲各多少字节，接住突发（NFR-05）；0 = 用系统默认")
 	fs.IntVar(&o.otp.Skew, "otp-skew", grants.DefaultOTPSkew, "凭动态码批准（勘误 D4）：允许的相邻时间步数，0 或 1")
 	fs.IntVar(&o.otp.PeerFails, "otp-peer-fails", grants.DefaultOTPPeerFails, "凭动态码批准：同一对端连续输错这么多次即锁定它的动态码途径（人工批准不受影响）")
-	fs.DurationVar(&o.otp.PeerLock, "otp-peer-lock", grants.DefaultOTPPeerLock, "凭动态码批准：对端被锁定多久")
+	fs.DurationVar(&o.otp.PeerLock, "otp-peer-lock", grants.DefaultOTPPeerLock, "凭动态码批准：对端第一次被锁定多久；它凭动态码成功之前每再被锁定一次，时长翻倍")
+	fs.DurationVar(&o.otp.PeerLockMax, "otp-peer-lock-max", grants.DefaultOTPPeerLockMax, "凭动态码批准：对端锁定时长翻倍的上限")
 	fs.IntVar(&o.otp.TotalFails, "otp-total-fails", grants.DefaultOTPTotalFails, "凭动态码批准：所有对端在一个窗口内输错的总次数到这个数，整机的动态码途径锁定到窗口结束")
 	fs.DurationVar(&o.otp.TotalWindow, "otp-total-window", grants.DefaultOTPTotalWindow, "凭动态码批准：整机失败计数的窗口")
 	fs.DurationVar(&o.otpMax, "otp-max-duration", 0, "凭动态码批准的访问最长多久；0 = 不另设上限，保持到任一方断开（仍受申请时长与中央上限约束）")
@@ -121,8 +122,8 @@ func main() {
 	if o.requestTTL < grants.MinPendingTTL || o.requestTTL > grants.MaxPendingTTL {
 		cli.Die(program, cli.ExitUsage, fmt.Errorf("--request-ttl 须在 %s～%s 之间（现为 %s）", grants.MinPendingTTL, grants.MaxPendingTTL, o.requestTTL))
 	}
-	if o.otp.Skew < 0 || o.otp.Skew > 1 || o.otp.PeerFails < 1 || o.otp.TotalFails < 1 || o.otp.PeerLock < time.Minute || o.otp.TotalWindow < time.Minute || o.otpMax < 0 {
-		cli.Die(program, cli.ExitUsage, errors.New("--otp-skew 须为 0 或 1；--otp-peer-fails、--otp-total-fails 须不小于 1；--otp-peer-lock、--otp-total-window 须不少于 1 分钟；--otp-max-duration 不能为负"))
+	if o.otp.Skew < 0 || o.otp.Skew > 1 || o.otp.PeerFails < 1 || o.otp.TotalFails < 1 || o.otp.PeerLock < time.Minute || o.otp.PeerLockMax < o.otp.PeerLock || o.otp.TotalWindow < time.Minute || o.otpMax < 0 {
+		cli.Die(program, cli.ExitUsage, errors.New("--otp-skew 须为 0 或 1；--otp-peer-fails、--otp-total-fails 须不小于 1；--otp-peer-lock、--otp-total-window 须不少于 1 分钟；--otp-peer-lock-max 不能小于 --otp-peer-lock；--otp-max-duration 不能为负"))
 	}
 	o.otp.SkewSet, o.otp.MaxSeconds = true, uint64(o.otpMax/time.Second)
 	if err := run(o); err != nil {

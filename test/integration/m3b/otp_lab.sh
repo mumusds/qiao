@@ -149,6 +149,41 @@ for n in a b c; do
 done
 [ $leak = 0 ] && ok "用过的 ${#USED[@]} 个码与种子都没有出现在 qiaod、网关、签名器的日志，本机接口的状态与事件，以及三台设备的本机库里" || bad "发现泄漏"
 
+say "== 7b 对端暂时连不上：码留在内存里随重送再带，过期前送到仍然有效"
+approve b "$ID0" >/dev/null 2>&1 || true   # 腾出待处理名额，与本步无关
+stop_qiaod b
+fresh
+CODE="$(code)"
+( req a "${VIP[b]}" 9000 "$CODE" >"$W/r7b" ) & RP=$!
+sleep 6; start_qiaod b
+wait $RP; r="$(cat "$W/r7b")"; IDR="$(lastid)"
+[ "$r" = 0 ] && [ "$(row b in "$IDR" via)" = otp ] && ok "B 停了 6 秒后回来：A 的申请带着同一个码重送，B 凭它批准" || { bad "B 回来后没有凭动态码批准（退出码 $r）"; cat "$W/last.err" | tee -a "$LOG"; }
+ctl a request --cancel "$IDR" >/dev/null
+stop_qiaod b
+fresh
+t0=$(ms); r="$(req a "${VIP[b]}" 9000 "$(code)")"; IDX="$(lastid)"; dt=$(( $(ms) - t0 ))
+[ "$r" != 0 ] && [ $dt -ge 55000 ] && [ $dt -le 75000 ] && ok "B 一直不在：码在内存里留 60 秒后丢掉，qiaoctl 约 $(( dt / 1000 )) 秒后报告没有通过" || bad "B 不在时的结果不符（退出码 $r，$dt 毫秒）"
+[ "$(events a otp_refused)" -ge 2 ] && ok "A 为这次没送到的码记了“没有凭动态码通过”" || bad "A 没有记事件"
+start_qiaod b
+wait_row b in "$IDX" state pending 20 && ok "B 回来后收到的是不带码的普通申请：待处理" || bad "B 的状态是 $(row b in "$IDX" state)"
+wait_path c "${VIP[b]}" direct 20 >/dev/null || true
+
+say "== 7c 换绑：旧种子作废，新种子生效"
+[ "$(rc "${BI[@]}" enroll --replace --dir "$W/b" --unlock-file "$W/unlock" --seed-out "$W/b.otpauth")" != 0 ] && [ -s "$W/b/otp.key" ] && ok "换绑失败（--seed-out 的文件已存在）时原来的种子文件不动" || bad "换绑失败后种子文件不对"
+cp "$W/b.otpauth" "$W/b.old.otpauth"; rm -f "$W/b.otpauth"
+"${BI[@]}" enroll --replace --dir "$W/b" --unlock-file "$W/unlock" --seed-out "$W/b.otpauth" >/dev/null
+[ "$(stat -c %a "$W/b/otp.key")" = 600 ] && [ ! -e "$W/b/otp.key.new" ] && ! cmp -s "$W/b.otpauth" "$W/b.old.otpauth" && ok "换绑后种子文件权限 0600，没有留下临时文件，新旧种子不同" || bad "换绑后的文件不对"
+stop_qiaod b; start_qiaod b
+wait_path c "${VIP[b]}" direct 20 >/dev/null || true
+ctl a request --cancel "$IDX" >/dev/null   # 上一步留下的待处理申请，腾出同一端口
+fresh
+r="$(req a "${VIP[b]}" 9000 "$("$BIN/totpgen" <"$W/b.old.otpauth")")"; IDO="$(lastid)"
+[ "$r" = 1 ] && [ "$(row b in "$IDO" state)" = pending ] && ok "旧种子算出的码不再批准：申请到了 B，只是待处理" || bad "旧种子的结果不符（退出码 $r）"
+ctl a request --cancel "$IDO" >/dev/null
+fresh
+r="$(req a "${VIP[b]}" 9000 "$(code)")"
+[ "$r" = 0 ] && [ "$(row b in "$(lastid)" via)" = otp ] && ok "新种子算出的码批准" || { bad "新种子的码没有批准（退出码 $r）"; cat "$W/last.err" | tee -a "$LOG"; }
+
 say "== 8 停用"
 "${BI[@]}" disable --dir "$W/b" >/dev/null
 [ ! -e "$W/b/otp.key" ] && ok "disable 擦除了种子文件" || bad "种子文件还在"

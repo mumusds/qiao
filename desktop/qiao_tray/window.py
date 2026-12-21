@@ -799,6 +799,7 @@ class RequestWindow(Gtk.Window):
         on = self._all.get_active()
         self._proto.set_sensitive(not on)
         self._port.set_sensitive(not on)
+        self._otp.set_sensitive(not on)  # 全部端口须由对方查看后批准，动态码不适用
         self._all_note.set_label("对方同意后，本机能访问它的全部 TCP 与 UDP 端口。只需要个别服务时，请填具体端口。" if on else "")
         self._err.set_label("")
 
@@ -808,7 +809,7 @@ class RequestWindow(Gtk.Window):
             op = model.request_op(self._peers[i]["device_id"] if i < len(self._peers) else "", ["tcp", "udp"][self._proto.get_selected()],
                                   self._port.get_text().strip(), model.DURATIONS[self._dur.get_selected()][0], draft,
                                   all_ports=self._all.get_active(), note=self._note.get_text(),
-                                  otp="" if draft else self._otp.get_text())
+                                  otp="" if draft or self._all.get_active() else self._otp.get_text())
         except ValueError as e:
             self._err.set_label(str(e))
             return

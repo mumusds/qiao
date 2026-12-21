@@ -366,6 +366,19 @@ func (d *daemon) doOp(ctx context.Context, op ipc.Op) (string, error) {
 			return "", ipc.Errf(ipc.CodeBadRequest, "全部端口不能凭动态码批准，须由对方的人查看后批准（ADR 0016）；请去掉动态码或改为具体端口")
 		}
 	}
+	// 提交、改动已有记录时带码：先看这条记录本身（op 里可能没有协议端口）。
+	if op.OTP != "" && (op.Kind == ipc.OpSubmit || op.Kind == ipc.OpEdit) {
+		r, err := d.book.OutRow(ctx, op.ID)
+		if err != nil {
+			return "", err
+		}
+		if op.Kind == ipc.OpSubmit && r.Proto == core.ProtoAny {
+			return "", ipc.Errf(ipc.CodeBadRequest, "全部端口不能凭动态码批准，须由对方的人查看后批准（ADR 0016）；请去掉动态码")
+		}
+		if op.Kind == ipc.OpEdit && r.Revision == 0 {
+			return "", ipc.Errf(ipc.CodeBadRequest, "这条还是草稿，改动后不会发出：动态码在提交时再给")
+		}
+	}
 	withOTP := func(id string) {
 		if op.OTP == "" {
 			return

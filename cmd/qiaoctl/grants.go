@@ -502,24 +502,42 @@ func grantCmd(cmd string, fs *flag.FlagSet, cl func() *ipc.Client, asJSON *bool)
 			return err
 		}
 		op.OTP = strings.TrimSpace(string(code))
+		// 记下此刻的事件序号：之后出现的“没有凭动态码通过”才是这一次的。
+		var seq int64
+		if evs, err := c.Events(ctx, 0, 0); err == nil {
+			for _, e := range evs {
+				seq = max(seq, e.Seq)
+			}
+		}
 		res, err := c.Do(ctx, op)
 		if err := done(res, err); err != nil {
 			return err
 		}
-		for i := 0; i < 12; i++ {
-			time.Sleep(500 * time.Millisecond)
+		// 等结果：对方批准（来源端验到生效回执）、对方没有凭码批准，或码过期前一直没送到（qiaod 留它 60 秒）。
+		refused := false
+		for deadline := time.Now().Add(70 * time.Second); !refused && time.Now().Before(deadline); {
+			time.Sleep(300 * time.Millisecond)
 			st, err := c.Status(ctx)
 			if err != nil {
 				return err
 			}
-			if r := findRow(st.Outbound, res.RequestID); r != nil && r.State == grants.StAllowed {
+			r := findRow(st.Outbound, res.RequestID)
+			if r != nil && r.State == grants.StAllowed {
 				if !*asJSON {
 					fmt.Println("对方已凭动态码批准，现在可以访问。用完后可取消：qiaoctl request --cancel " + res.RequestID)
 				}
 				return nil
 			}
+			if r == nil || r.State != grants.StRequested {
+				break // 已被拒绝、取消或改动：不再等
+			}
+			if evs, err := c.Events(ctx, seq, 0); err == nil {
+				for _, e := range evs {
+					refused = refused || (e.Kind == grants.EvOTPRefused && e.Subject == res.RequestID)
+				}
+			}
 		}
-		return ipc.Errf(ipc.CodeFailed, "申请已发出，但没有凭动态码通过（码不对或已过期、对方没有启用、暂时送不到，或对方已暂时锁定动态码）。申请仍在等对方处理；要再试，先取消这条再带新的动态码申请")
+		return ipc.Errf(ipc.CodeFailed, "申请已发出，但没有凭动态码通过。可能的原因：码不对或已过期；这个码刚用过（同一个码只能用一次，等认证器换下一个）；对方没有启用；一直没送到；对方已暂时锁定动态码。申请仍在等对方处理；要再试，先取消这条（qiaoctl request --cancel %s）再带新的动态码申请", res.RequestID)
 	}
 	switch cmd {
 	case "request", "out":

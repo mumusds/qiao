@@ -100,6 +100,20 @@ func TestOTPNotApproved(t *testing.T) {
 		t.Fatalf("人工批准：%+v", r)
 	}
 
+	// 空码表示调用方这次不验码（业务暂停期间）：不批准，也不算输错——连着来多少次都不会锁定。
+	l.b.book.SetOTP(otpSeed, OTPConfig{PeerFails: 2})
+	_, rawE := l.submit(l.c, l.b, "tcp", 22)
+	for i := 0; i < 5; i++ {
+		if res := l.otp(l.c, l.b, rawE, ""); res.Approved || res.Locked != 0 {
+			t.Fatalf("空码：%+v", res)
+		}
+	}
+	if !l.otp(l.c, l.b, rawE, l.code()).Approved {
+		t.Fatal("空码不应计数：之后正确的码应当可用")
+	}
+	l.clk.Advance(time.Minute)
+	l.b.book.SetOTP(otpSeed, OTPConfig{PeerFails: 100})
+
 	// 全部端口须有人看着卡片批准（ADR 0016）。
 	l.b.w.Policy.Rules = append(l.b.w.Policy.Rules, core.Rule{RuleID: "r-any", GrantGeneration: 1, SrcDeviceID: "dev-c", DstDeviceID: "dev-b", Proto: core.ProtoAny})
 	l.c.w.Policy.Rules = l.b.w.Policy.Rules
@@ -203,6 +217,44 @@ func TestOTPPeerLock(t *testing.T) {
 	}
 }
 
+// 同一对端每再被锁定一次，时长翻倍到上限；成功一次复原。
+func TestOTPPeerLockEscalates(t *testing.T) {
+	l := newLab(t)
+	cfg := OTPConfig{PeerFails: 2, PeerLock: 10 * time.Minute, PeerLockMax: 35 * time.Minute, TotalFails: 1000}
+	l.b.book.SetOTP(otpSeed, cfg)
+	l.b.book.SetPendingTTL(MaxPendingTTL)
+	_, raw := l.submit(l.a, l.b, "tcp", 22)
+	strike := func() time.Duration {
+		t.Helper()
+		l.otp(l.a, l.b, raw, l.wrong())
+		res := l.otp(l.a, l.b, raw, l.wrong())
+		if res.Locked == 0 {
+			t.Fatal("应当锁定")
+		}
+		d := time.Unix(res.Locked, 0).Sub(l.clk.Now())
+		l.clk.Advance(d)
+		return d
+	}
+	for i, want := range []time.Duration{10 * time.Minute, 20 * time.Minute, 35 * time.Minute, 35 * time.Minute} {
+		if i == 2 {
+			l.b.reopen() // 次数写在库里，重启不清零
+			l.b.book.SetOTP(otpSeed, cfg)
+		}
+		if got := strike(); got != want {
+			t.Fatalf("第 %d 次锁定 %s，应为 %s", i+1, got, want)
+		}
+	}
+	if !l.otp(l.a, l.b, raw, l.code()).Approved {
+		t.Fatal("锁定期满后正确的码应当可用")
+	}
+	_, raw2 := l.submit(l.a, l.b, "tcp", 443)
+	l.clk.Advance(time.Minute)
+	l.otp(l.a, l.b, raw2, l.wrong())
+	if res := l.otp(l.a, l.b, raw2, l.wrong()); time.Unix(res.Locked, 0).Sub(l.clk.Now()) != 10*time.Minute {
+		t.Fatalf("成功之后应当从第一档重新算：%+v", res)
+	}
+}
+
 func TestOTPTotalLock(t *testing.T) {
 	l := newLab(t)
 	l.b.book.SetOTP(otpSeed, OTPConfig{PeerFails: 100, TotalFails: 4, TotalWindow: time.Hour})
@@ -288,4 +340,30 @@ func TestOTPCodeNotStored(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+// “连续输错”隔了 PeerLockMax 才从头计：零星手误不攒几个月，也不能靠隔一会儿猜几次躲开锁定；锁定的是对端还是整机，结果里分得清。
+func TestOTPFailsDecayAndLockScope(t *testing.T) {
+	l := newLab(t)
+	l.b.book.SetOTP(otpSeed, OTPConfig{PeerFails: 3, PeerLock: 10 * time.Minute, PeerLockMax: 2 * time.Hour, TotalFails: 4, TotalWindow: time.Hour})
+	l.b.book.SetPendingTTL(MaxPendingTTL)
+	_, raw := l.submit(l.a, l.b, "tcp", 22)
+	l.otp(l.a, l.b, raw, l.wrong())
+	l.otp(l.a, l.b, raw, l.wrong())
+	l.clk.Advance(2*time.Hour + time.Second)
+	if res := l.otp(l.a, l.b, raw, l.wrong()); res.Locked != 0 {
+		t.Fatalf("很久之前的输错不应再算进连续次数：%+v", res)
+	}
+	l.clk.Advance(time.Hour + time.Second) // 不到 PeerLockMax：接着计
+	l.otp(l.a, l.b, raw, l.wrong())
+	res := l.otp(l.a, l.b, raw, l.wrong())
+	if res.Locked == 0 || res.LockedAll {
+		t.Fatalf("窗口内连续 3 次应当只锁这个对端：%+v", res)
+	}
+	// 另一个对端再错两次，这个窗口里整机到 4 次：锁的是整机。
+	_, rawC := l.submit(l.c, l.b, "tcp", 22)
+	l.otp(l.c, l.b, rawC, l.wrong())
+	if res := l.otp(l.c, l.b, rawC, l.wrong()); res.Locked == 0 || !res.LockedAll {
+		t.Fatalf("整机到上限应当标明是整机锁定：%+v", res)
+	}
 }

@@ -24,7 +24,10 @@ import (
 //   - 默认拒绝：未启用、锁定中、码不对、读写库失败，都是“没有凭动态码批准”，申请留在待处理，仍可由人批准。
 //
 // 六位码只有一百万种可能，所以失败要计数：同一对端连续失败到上限即锁定一段时间，整机在一个窗口内的失败总数
-// 到上限也锁定。计数与“已用过的时间步”都写进库，重启不清零。锁定只关掉动态码这条路，不影响人工批准。
+// 到上限也锁定。同一对端每再被锁定一次，锁定时长翻倍，到 PeerLockMax 为止，它凭动态码批准成功一次才复原：
+// 否则一台有规则的成员设备可以按“每个锁定期猜几次”一直猜下去，按默认值一年里猜中的期望约为 0.5 次；
+// 翻倍之后长期只剩每天几次（约每年千分之五）。
+// 计数与“已用过的时间步”都写进库，重启不清零。锁定只关掉动态码这条路，不影响人工批准。
 // 码不进签名对象、待发队列、审计与日志。
 
 // 批准方式。
@@ -37,7 +40,8 @@ const (
 const (
 	DefaultOTPSkew        = 1                // 允许相邻 1 步的时钟偏差，与 WEB-03 相同
 	DefaultOTPPeerFails   = 5                // 同一对端连续失败这么多次即锁定
-	DefaultOTPPeerLock    = 15 * time.Minute // 锁定多久
+	DefaultOTPPeerLock    = 15 * time.Minute // 第一次锁定多久；之后每次翻倍
+	DefaultOTPPeerLockMax = 24 * time.Hour   // 翻倍到这里为止
 	DefaultOTPTotalFails  = 20               // 整机在一个窗口内失败这么多次即锁定到窗口结束
 	DefaultOTPTotalWindow = time.Hour
 )
@@ -48,6 +52,7 @@ type OTPConfig struct {
 	SkewSet     bool
 	PeerFails   int
 	PeerLock    time.Duration
+	PeerLockMax time.Duration
 	TotalFails  int
 	TotalWindow time.Duration
 	// MaxSeconds 是凭动态码批准的时长上限；0 = 不另设上限（仍受申请时长与中央上限约束）。
@@ -63,6 +68,9 @@ func (c OTPConfig) withDefaults() OTPConfig {
 	}
 	if c.PeerLock <= 0 {
 		c.PeerLock = DefaultOTPPeerLock
+	}
+	if c.PeerLockMax < c.PeerLock {
+		c.PeerLockMax = max(DefaultOTPPeerLockMax, c.PeerLock)
 	}
 	if c.TotalFails <= 0 {
 		c.TotalFails = DefaultOTPTotalFails
@@ -116,7 +124,9 @@ type OTPResult struct {
 	Approved  bool
 	RequestID string
 	// Locked 非 0：这次失败使动态码途径被锁定到这个时刻（Unix 秒），供调用方记一条本机事件。
-	Locked int64
+	// LockedAll 为真时锁定的是整机（所有对端），否则只是这个对端。
+	Locked    int64
+	LockedAll bool
 }
 
 // HandleRequestOTP 处理对端送来的“申请 + 动态码”。申请本身与 Handle(KindRequest) 完全一样地处理；
@@ -136,8 +146,8 @@ func (b *Book) HandleRequestOTP(ctx context.Context, w *World, from string, raw 
 		return reply, replyKind, changed, res, nil // handleRequest 刚验过，到不了这里；到了也只是不批准
 	}
 	res.RequestID = req.RequestID
-	ok, locked, aerr := b.approveByOTP(ctx, w, from, &req, raw, code)
-	res.Locked = locked
+	ok, locked, all, aerr := b.approveByOTP(ctx, w, from, &req, raw, code)
+	res.Locked, res.LockedAll = locked, all
 	if aerr != nil || !ok {
 		return reply, replyKind, changed, res, nil // 默认拒绝：任何失败都只是“没有凭动态码批准”
 	}
@@ -146,23 +156,23 @@ func (b *Book) HandleRequestOTP(ctx context.Context, w *World, from string, raw 
 	return nil, 0, true, res, nil
 }
 
-func (b *Book) approveByOTP(ctx context.Context, w *World, from string, req *core.AccessRequest, raw []byte, code string) (ok bool, locked int64, err error) {
+func (b *Book) approveByOTP(ctx context.Context, w *World, from string, req *core.AccessRequest, raw []byte, code string) (ok bool, locked int64, lockedAll bool, err error) {
 	b.otp.mu.Lock()
 	seed, cfg := b.otp.seed, b.otp.cfg
 	b.otp.mu.Unlock()
-	if b.signer == nil || len(seed) == 0 || req.Cancelled {
-		return false, 0, nil
+	if b.signer == nil || len(seed) == 0 || req.Cancelled || code == "" {
+		return false, 0, false, nil // 空码 = 调用方决定这次不验码（例如业务暂停期间）：不批准，也不计为输错
 	}
 	// 只批准具体端口：全部端口须有人看着卡片批准（ADR 0016）。
 	if (req.Proto != "tcp" && req.Proto != "udp") || req.Port == 0 {
-		return false, 0, nil
+		return false, 0, false, nil
 	}
 	if b.isHeld(heldKey{id: req.RequestID}) {
-		return false, 0, nil // 操作者的拒绝还没写进库：不替他改主意
+		return false, 0, false, nil // 操作者的拒绝还没写进库：不替他改主意
 	}
 	now := b.now()
 	t := now.Unix()
-	peerFail, peerLock := "otp_fail:"+from, "otp_lock:"+from
+	peerFail, peerLock, peerStrike, peerFailAt := "otp_fail:"+from, "otp_lock:"+from, "otp_strike:"+from, "otp_failat:"+from
 	err = b.db.Update(ctx, func(tx *sql.Tx) error {
 		r, err := getRow(tx, "inbound", req.RequestID)
 		if err != nil {
@@ -203,9 +213,33 @@ func (b *Book) approveByOTP(ctx context.Context, w *World, from string, req *cor
 			if err != nil {
 				return err
 			}
+			// “连续”有时间范围：上一次输错已是 PeerLockMax 之前的事，就从头计（零星的手误不该攒几个月）。
+			// 取 PeerLockMax 而不是更短：否则每隔一小段时间猜 PeerFails-1 次、永不触发锁定，比老实被锁猜得还多。
+			lastAt, err := metaInt(tx, peerFailAt)
+			if err != nil {
+				return err
+			}
+			if t-lastAt >= int64(cfg.PeerLockMax/time.Second) {
+				n = 0
+			}
+			if err := metaPut(tx, peerFailAt, t); err != nil {
+				return err
+			}
 			if n++; n >= int64(cfg.PeerFails) {
-				n, locked = 0, t+int64(cfg.PeerLock/time.Second)
+				// 第 k 次连续被锁定：PeerLock × 2^(k-1)，不超过 PeerLockMax。
+				strikes, err := metaInt(tx, peerStrike)
+				if err != nil {
+					return err
+				}
+				lock := cfg.PeerLock
+				for i := int64(0); i < strikes && lock < cfg.PeerLockMax; i++ {
+					lock *= 2
+				}
+				n, locked = 0, t+int64(min(lock, cfg.PeerLockMax)/time.Second)
 				if err := metaPut(tx, peerLock, locked); err != nil {
+					return err
+				}
+				if err := metaPut(tx, peerStrike, strikes+1); err != nil {
 					return err
 				}
 			}
@@ -225,9 +259,7 @@ func (b *Book) approveByOTP(ctx context.Context, w *World, from string, req *cor
 			}
 			if total++; total >= int64(cfg.TotalFails) {
 				until := start + int64(cfg.TotalWindow/time.Second)
-				if until > locked {
-					locked = until
-				}
+				locked, lockedAll = max(locked, until), true
 				if err := metaPut(tx, "otp_lock", until); err != nil {
 					return err
 				}
@@ -244,6 +276,9 @@ func (b *Book) approveByOTP(ctx context.Context, w *World, from string, req *cor
 		if err := metaPut(tx, peerFail, 0); err != nil {
 			return err
 		}
+		if err := metaPut(tx, peerStrike, 0); err != nil {
+			return err
+		}
 		if err := b.approveTx(tx, w, r, cfg.MaxSeconds, ViaOTP, now); err != nil {
 			return err
 		}
@@ -251,7 +286,7 @@ func (b *Book) approveByOTP(ctx context.Context, w *World, from string, req *cor
 		return nil
 	})
 	if err != nil {
-		return false, 0, err
+		return false, 0, false, err
 	}
-	return ok, locked, nil
+	return ok, locked, lockedAll, nil
 }

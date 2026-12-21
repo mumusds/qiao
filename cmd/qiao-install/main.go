@@ -625,18 +625,21 @@ func runClient(c *clientFlags) (int, error) {
 	case endpoint.PhaseEnrolled:
 		fmt.Printf("本机已入网（已注册待激活）。\n  名称：%s\n  组网地址：%s\n  设备编号：%s\n", st.Name, st.VirtualIP, st.DeviceID)
 		fmt.Printf("对本机的影响：qiaod 运行时新增隧道接口 %s 与一条 %s 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变。\n", c.tun, boot.Trust.Overlay)
+		// 界面只在默认安装位置处理：给了别的状态目录的是测试或同机多实例，不动系统目录。
+		if c.dir == cli.DefaultClientDir {
+			if code, err := applyUI(c.ui, "/", desktopui.DefaultPython); err != nil || code != cli.ExitOK {
+				return code, err
+			}
+		}
+		// 凭动态码批准放在最后：它失败（例如不在终端上，种子没法显示）不影响入网与界面，之后可单独启用。
 		if c.otp {
 			if _, err := os.Lstat(filepath.Join(c.dir, keystore.OTPFileName)); err == nil {
 				fmt.Println("凭动态码批准：已启用（换绑用 qiao-install otp enroll --replace）。")
 			} else if code, err := enrollOTP(c.dir, c.unlockFile, "", false); err != nil {
-				return code, fmt.Errorf("本机已入网，但没能启用凭动态码批准（可稍后运行 qiao-install otp enroll）：%w", err)
+				return code, fmt.Errorf("本机已入网，其余步骤都已完成，只是没能启用凭动态码批准（稍后运行 qiao-install otp enroll；无人值守时加 --seed-out）：%w", err)
 			}
 		}
-		// 界面只在默认安装位置处理：给了别的状态目录的是测试或同机多实例，不动系统目录。
-		if c.dir != cli.DefaultClientDir {
-			return cli.ExitOK, nil
-		}
-		return applyUI(c.ui, "/", desktopui.DefaultPython)
+		return cli.ExitOK, nil
 	case endpoint.PhasePending:
 		fmt.Printf("入网申请已提交，等待签发端批准。\n  名称：%s\n  申请编号：%s\n  本机指纹：%s\n", st.Name, st.EnrollmentID, st.Fingerprint)
 		fmt.Println("请把上面的指纹经另一条途径（当面、电话）告诉管理员核对；批准后再次运行本命令即可完成。")
