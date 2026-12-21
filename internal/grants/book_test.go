@@ -2548,3 +2548,80 @@ func TestPendingTTLConfigurable(t *testing.T) {
 		t.Fatal("0 没有取默认值")
 	}
 }
+
+// 终态行的清理：终结、最后改动、待处理截止都早于保留期才删；永久放行着的行不删；
+// 删掉之后旧申请再送来按过期拒收，不会变成新的待处理申请；设为 0 不清理。
+func TestPruneHistory(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	live, _ := l.establish(a, b, "tcp", 22, 0, 0) // 永久
+	id := l.request(a, b, "udp", 53, h8)
+	raw := append([]byte(nil), a.out(id).requestRaw...)
+	if len(raw) == 0 {
+		t.Fatal("取不到申请原文")
+	}
+	gone := func(d *dev, in bool, id string) bool {
+		var err error
+		if in {
+			_, err = d.book.InRow(bg, id)
+		} else {
+			_, err = d.book.OutRow(bg, id)
+		}
+		return errors.Is(err, ErrNotFound)
+	}
+	l.clk.Advance(DefaultPendingTTL)
+	noErr(t, a.book.Sweep(bg))
+	noErr(t, b.book.Sweep(bg))
+	if a.out(id).State != StExpired || b.in(id).State != StExpired {
+		t.Fatal("申请应已过期")
+	}
+	// 保留期内：还在。
+	l.clk.Advance(DefaultHistoryKeep - time.Hour)
+	noErr(t, a.book.Sweep(bg))
+	noErr(t, b.book.Sweep(bg))
+	if gone(a, false, id) || gone(b, true, id) {
+		t.Fatal("保留期内就删了")
+	}
+	// 过了保留期：终态行删掉，放行着的不动。
+	l.clk.Advance(2 * time.Hour)
+	noErr(t, a.book.Sweep(bg))
+	noErr(t, b.book.Sweep(bg))
+	if !gone(a, false, id) || !gone(b, true, id) {
+		t.Fatal("过了保留期没有删")
+	}
+	if a.out(live).State != StAllowed || b.in(live).State != StApproved {
+		t.Fatal("放行着的行被动了")
+	}
+	// 旧申请原文再送来：按过期拒收，不成为新的待处理申请。
+	if _, err := b.recv(a, KindRequest, raw); !errors.Is(err, ErrStale) {
+		t.Fatalf("删行后重送旧申请：%v", err)
+	}
+	if !gone(b, true, id) {
+		t.Fatal("旧申请被当成了新申请")
+	}
+
+	// 设为 0：不清理。
+	l2 := newLab(t)
+	l2.a.book.SetHistoryKeep(0)
+	id2 := l2.request(l2.a, l2.b, "udp", 53, h8)
+	l2.clk.Advance(DefaultPendingTTL)
+	noErr(t, l2.a.book.Sweep(bg))
+	l2.clk.Advance(10 * DefaultHistoryKeep)
+	noErr(t, l2.a.book.Sweep(bg))
+	if gone(l2.a, false, id2) {
+		t.Fatal("--history-keep 0 时不应清理")
+	}
+}
+
+// 待处理期限超过 MaxPendingTTL 的申请不收。
+func TestRequestTTLTooLong(t *testing.T) {
+	l := newLab(t)
+	a, b := l.a, l.b
+	a.book.SetPendingTTL(MaxPendingTTL + time.Hour)
+	id, err := a.book.Draft(bg, b.id, "tcp", 22, h8)
+	noErr(t, err)
+	noErr(t, a.book.Submit(bg, a.w, id))
+	if _, err := b.recv(a, KindRequest, a.out(id).requestRaw); !errors.Is(err, ErrStale) {
+		t.Fatalf("期限过长的申请：%v", err)
+	}
+}

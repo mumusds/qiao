@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -260,6 +261,10 @@ type Book struct {
 	maxPending int
 	// pendingTTL 是本机发出的申请等待批准的期限；0 = DefaultPendingTTL。
 	pendingTTL time.Duration
+	// historyKeep 是终态行的保留时长（historySet 为假时取 DefaultHistoryKeep；0 = 不清理）；pruned 是上次清理的时刻。
+	historyKeep time.Duration
+	historySet  bool
+	pruned      int64
 	// held 记录“本机已在数据面封住、但拒绝、撤回或取消还没能写进库”的申请（见 heldKey；值是操作者所见的修订号，0 = 不核对）。
 	// 在写成功之前判定一律不放行（规格 L279“持久写入……失败时维持阻断并明确提示‘未完成’”）。只在内存：
 	// 服务重启后库里仍是原状态，调用方须如实告诉操作者重启前要再操作一次。
@@ -405,12 +410,22 @@ func getRow(tx *sql.Tx, table, id string) (*Row, error) {
 	return r, err
 }
 
-func listRows(tx *sql.Tx, table string) ([]Row, error) {
+// listRows 读一张表的行。给了 states 时只读这些状态的：每秒都要走的路径（Evaluate、Rebind）只关心还没终结的行，
+// 终态的申请行会一直攒着，不该让它们拖慢主循环。
+func listRows(tx *sql.Tx, table string, states ...string) ([]Row, error) {
 	q := `SELECT ` + rowCols
 	if table == "inbound" {
 		q += `, applied, notice_at`
 	}
-	rows, err := tx.Query(q + ` FROM ` + table + ` ORDER BY created, request_id`)
+	q += ` FROM ` + table
+	args := make([]any, len(states))
+	if len(states) > 0 {
+		q += ` WHERE state IN (?` + strings.Repeat(`,?`, len(states)-1) + `)`
+		for i, st := range states {
+			args[i] = st
+		}
+	}
+	rows, err := tx.Query(q+` ORDER BY created, request_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +641,7 @@ func (b *Book) Rebind(ctx context.Context, w *World) (int, error) {
 		return 0, nil
 	}
 	var rows []Row
-	err := b.db.View(ctx, func(tx *sql.Tx) (err error) { rows, err = listRows(tx, "outbound"); return })
+	err := b.db.View(ctx, func(tx *sql.Tx) (err error) { rows, err = listRows(tx, "outbound", StRequested); return })
 	if err != nil {
 		return 0, err
 	}
@@ -1217,6 +1232,11 @@ func (b *Book) handleRequest(ctx context.Context, w *World, from string, raw []b
 	if req.IssuedAt > now.Add(clockSkew).Unix() {
 		return nil, 0, false, ErrStale
 	}
+	// 待处理期限最长 MaxPendingTTL（发出方的 --request-ttl 也限在这个范围内）。更长的不收：
+	// 一是不让申请挂上几年；二是终态行的清理（pruneHistory）靠“签名里的截止时间已过”保证旧修订不会被当成新申请。
+	if req.ExpiresAt-req.IssuedAt > int64(MaxPendingTTL/time.Second) {
+		return nil, 0, false, ErrStale
+	}
 	err = b.db.Update(ctx, func(tx *sql.Tx) error {
 		cur, err := getRow(tx, "inbound", req.RequestID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -1693,10 +1713,11 @@ func proofAssumed(w *World, now time.Time) *World {
 func (b *Book) Evaluate(ctx context.Context, w *World, now time.Time) (in, out, keepIn, keepOut []Effective, err error) {
 	var ins, outs []Row
 	err = b.db.View(ctx, func(tx *sql.Tx) error {
-		if ins, err = listRows(tx, "inbound"); err != nil {
+		// 只有已批准的入口行、已生效的出口行可能放行（JudgeIn、judgeOut 对其他状态一律不放行）。
+		if ins, err = listRows(tx, "inbound", StApproved); err != nil {
 			return err
 		}
-		outs, err = listRows(tx, "outbound")
+		outs, err = listRows(tx, "outbound", StAllowed)
 		return err
 	})
 	if err != nil {
@@ -1775,7 +1796,7 @@ func (b *Book) Sweep(ctx context.Context) error {
 	return b.db.Update(ctx, func(tx *sql.Tx) error {
 		// 先记下哪些行到期（与状态变化同一事务），再改状态。
 		for _, t := range []struct{ table, dir, waiting, granted string }{{"inbound", "in", StPending, StApproved}, {"outbound", "out", StRequested, StAllowed}} {
-			rows, err := listRows(tx, t.table)
+			rows, err := listRows(tx, t.table, t.waiting, t.granted)
 			if err != nil {
 				return err
 			}
@@ -1796,10 +1817,58 @@ func (b *Book) Sweep(ctx context.Context) error {
 			StExpired, now, StPending, now, StApproved, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE outbound SET state=?, updated=? WHERE (state=? AND expires<=?) OR (state=? AND not_after<>0 AND not_after<=?)`,
-			StExpired, now, StRequested, now, StAllowed, now)
-		return err
+		if _, err := tx.Exec(`UPDATE outbound SET state=?, updated=? WHERE (state=? AND expires<=?) OR (state=? AND not_after<>0 AND not_after<=?)`,
+			StExpired, now, StRequested, now, StAllowed, now); err != nil {
+			return err
+		}
+		return b.pruneHistory(tx, now)
 	})
+}
+
+// DefaultHistoryKeep 是终态的申请行（已拒绝、已撤回、已取消、已过期）在本机保留多久；MinHistoryKeep 是可设的下限。
+// 规格没有给数；可用 qiaod --history-keep 改，0 表示不清理（docs/dev/10）。
+const (
+	DefaultHistoryKeep = 30 * 24 * time.Hour
+	MinHistoryKeep     = 24 * time.Hour
+)
+
+// SetHistoryKeep 设置终态行的保留时长；0 表示不清理。范围由调用方核对。
+func (b *Book) SetHistoryKeep(d time.Duration) {
+	b.mu.Lock()
+	b.historyKeep, b.historySet = d, true
+	b.mu.Unlock()
+}
+
+// pruneHistory 删掉终结已久的申请行，一小时至多做一次。条件是三样都早于保留期：行已终结、最后一次改动、
+// 申请的待处理截止。最后一条保证删行不削弱防重放：行里的修订号是水位，删掉之后同一份旧申请若再送来，
+// 它签名里的截止时间早已过去，照样按过期拒收（待处理期限最长 MaxPendingTTL，见 Handle）。
+// 这些行的经过都在审计日志里，删的只是界面上的历史。
+func (b *Book) pruneHistory(tx *sql.Tx, now int64) error {
+	b.mu.Lock()
+	keep, set, last := b.historyKeep, b.historySet, b.pruned
+	if !set {
+		keep = DefaultHistoryKeep
+	}
+	due := keep > 0 && now-last >= 3600
+	if due {
+		b.pruned = now
+	}
+	b.mu.Unlock()
+	if !due {
+		return nil
+	}
+	cut := now - int64(keep/time.Second)
+	if _, err := tx.Exec(`DELETE FROM audit_meta WHERE k IN (SELECT 'delivered:' || request_id FROM outbound
+		WHERE state IN (?,?,?,?) AND updated <= ? AND expires <= ?)`, StDenied, StWithdrawn, StCancelled, StExpired, cut, cut); err != nil {
+		return err
+	}
+	for _, table := range []string{"inbound", "outbound"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE state IN (?,?,?,?) AND updated <= ? AND expires <= ?`,
+			StDenied, StWithdrawn, StCancelled, StExpired, cut, cut); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // InRow / OutRow 取单行（给调用方在收紧前定位范围用）。

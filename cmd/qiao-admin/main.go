@@ -219,6 +219,10 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(cli.ExitUsage)
 	}
+	// 状态目录归签名服务的专用账户时，把这次以 root 新建的文件交还给它（deploy/systemd/qiao-signer.service）。
+	if herr := cli.HandBack(*c.dir); herr != nil {
+		fmt.Fprintf(os.Stderr, "%s：没能把状态目录里的新文件交还给目录属主（%v）：签名服务可能读写不了，请手工 chown -R\n", program, herr)
+	}
 	if err != nil {
 		// 错误信息里可能带着网关给的文字：过滤终端控制字符后再打印。参数错误的退出码是 ExitUsage。
 		code := cli.ExitFailed

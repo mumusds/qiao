@@ -166,6 +166,37 @@ func (a *Admin) signStateStep(ctx context.Context, tx *sql.Tx, desired *[]core.R
 	if err := rows.Close(); err != nil {
 		return nil, 0, err
 	}
+	// 被撤销设备续证之前的证书：隧道密钥续证不换，旧证书到期前仍是根证书签过的有效证书，设备拿它照样能完成握手。
+	// 把还没到期的一并列入（到期后多留 revokedCertGrace，容忍各端时钟偏差）；到期的不列，免得名单只增不减地占签名对象的上限。
+	seenFP := map[string]bool{}
+	for _, fp := range revFPs {
+		seenFP[fp] = true
+	}
+	for _, id := range revIDs {
+		old, err := tx.QueryContext(ctx, `select binding from device_history where device_id = ? and change = 'renew'`, id)
+		if err != nil {
+			return nil, 0, err
+		}
+		for old.Next() {
+			var raw []byte
+			if err := old.Scan(&raw); err != nil {
+				old.Close()
+				return nil, 0, err
+			}
+			var b core.DeviceBinding
+			if err := core.Verify(raw, a.Trust.NetworkID, a.Trust.Resolver(), &b); err != nil {
+				old.Close()
+				return nil, 0, fmt.Errorf("admin: 设备历史里的绑定验证失败: %w", err)
+			}
+			if b.DeviceID == id && !seenFP[b.CertFingerprint] && now < b.NotAfter+int64(revokedCertGrace/time.Second) {
+				seenFP[b.CertFingerprint] = true
+				revFPs = append(revFPs, b.CertFingerprint)
+			}
+		}
+		if err := old.Close(); err != nil {
+			return nil, 0, err
+		}
+	}
 	sort.Strings(revFPs)
 
 	// 3. 成员快照。
@@ -371,6 +402,9 @@ func currentStateTx(ctx context.Context, tx *sql.Tx) (*State, error) {
 
 // CurrentState 返回当前的三份对象；尚未签过时各项为 nil。
 func (a *Admin) CurrentState(ctx context.Context) (*State, error) { return currentState(ctx, a.db) }
+
+// revokedCertGrace：被撤销设备的旧证书到期之后，还在撤销名单里多留这么久。
+const revokedCertGrace = 24 * time.Hour
 
 // 成员快照与撤销状态都是单个签名对象，受 core.MaxObjectSize（64 KiB）限制：
 // 成员快照每台在网设备一条，约 973 台到顶；撤销状态记着本信任世代撤销过的全部设备，只增不减，

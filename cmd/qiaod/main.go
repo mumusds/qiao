@@ -50,6 +50,7 @@ type options struct {
 	auditMax                     int64
 	maxPending                   int
 	requestTTL                   time.Duration
+	historyKeep                  time.Duration
 	auditKeep                    time.Duration
 	linksMax                     int
 	staleAfter                   time.Duration
@@ -58,6 +59,7 @@ type options struct {
 	promoteCool, promoteMax      time.Duration
 	retryMax                     time.Duration
 	relayResetAfter              time.Duration
+	relayResetSlow               time.Duration
 	tunBuf                       int
 	guardEvery                   time.Duration
 }
@@ -85,6 +87,7 @@ func main() {
 	fs.DurationVar(&o.staleAfter, "stale-after", 0, "对端最近一次同步早于这么久即显示“状态陈旧”；0 取同步间隔的 3 倍（presence.stale_after）")
 	fs.DurationVar(&o.alertAfter, "alert-after", time.Minute, "到对端持续没有数据路径多久后记为异常事件；身份不符要在这段时间内不再出现才记为已恢复（OPS-04）")
 	fs.DurationVar(&o.requestTTL, "request-ttl", grants.DefaultPendingTTL, "本机发出的申请等待批准的期限，过了对方就不能再批准（UX-06；范围 1h～168h）")
+	fs.DurationVar(&o.historyKeep, "history-keep", grants.DefaultHistoryKeep, "已终结的申请（已拒绝、已撤回、已取消、已过期）在本机列表里保留多久，过后删除（经过仍在授权日志里）；0 = 不删；否则不少于 24h")
 	fs.IntVar(&o.maxPending, "max-pending-per-peer", grants.DefaultMaxPendingPerPeer, "同一对端之间待处理申请的条数上限：本机发出的超出时不提交，对方发来的超出时先不收、对方稍后重送（UX-03）。0 = 不限")
 	fs.Int64Var(&o.auditMax, "audit-max-bytes", grants.DefaultAuditMaxBytes, "本机审计队列的字节上限；满了以后在日志传到网关之前拒绝新建申请与批准，已生效的授权、拒绝与撤回不受影响（AUD-04）。0 = 不限")
 	fs.DurationVar(&o.auditKeep, "audit-keep", grants.DefaultAuditKeep, "网关已确认的审计批次在本机再保留多久（AUD-04）")
@@ -94,7 +97,8 @@ func main() {
 	fs.DurationVar(&o.promoteCool, "promote-cooldown", tunnel.DefaultPromoteCooldown, "直连失效后这么久之内不探测直连、留在中继上（NET-01 回切冷却）")
 	fs.DurationVar(&o.promoteMax, "promote-interval-max", tunnel.DefaultPromoteIntervalMax, "冷却之后探测直连的间隔上限：从 5 秒（不超过上限）起每次翻倍（NET-01、规格“限制探测频率”）")
 	fs.DurationVar(&o.retryMax, "retry-interval-max", 8*time.Second, "到对端没有可用数据路径时自动重试的间隔上限：从 --probe-interval 起每次翻倍（规格 L328 退避重试；受 NFR-04 网络恢复后 10 秒内重连约束）")
-	fs.DurationVar(&o.relayResetAfter, "relay-reset-after", 30*time.Second, "到对端持续这么久没有数据路径、而网关连着、中继开着、网关报它在线且到它的隧道连着时，重建本机到网关的会话再试（建中继卡死的兜底；连续重建的间隔每次翻倍，到 8 倍为止）；0 = 关闭")
+	fs.DurationVar(&o.relayResetAfter, "relay-reset-after", 30*time.Second, "到对端持续这么久没有数据路径、而网关连着、中继开着、网关报它在线且到它的隧道连着时，重建本机到网关的会话再试（建中继卡死的兜底；连续重建的间隔每次翻倍，到 8 倍为止，之后降到 --relay-reset-slow）；0 = 关闭")
+	fs.DurationVar(&o.relayResetSlow, "relay-reset-slow", 30*time.Minute, "兜底连续重建 4 次（间隔翻倍到 8 倍）仍没有让中继建起来之后，改用的重建间隔；不小于 --relay-reset-after 的 8 倍")
 	fs.DurationVar(&o.guardEvery, "guard-interval", 10*time.Second, "每隔多久从内核读回一次出站保护，被别的工具清掉时重装；装不回去则暂停全部业务（CL-04；范围 1s～60s）")
 	fs.IntVar(&o.tunBuf, "tunnel-buffer", tunnel.DefaultSocketBuffer, "隧道 UDP 套接字的收、发缓冲各多少字节，接住突发（NFR-05）；0 = 用系统默认")
 	fs.Parse(os.Args[1:])
@@ -116,6 +120,9 @@ func main() {
 	if o.probeEvery > time.Minute {
 		cli.Die(program, cli.ExitUsage, errors.New("--probe-interval 不能超过 1 分钟"))
 	}
+	if o.relayResetSlow < 8*o.relayResetAfter {
+		cli.Die(program, cli.ExitUsage, errors.New("--relay-reset-slow 不能小于 --relay-reset-after 的 8 倍"))
+	}
 	if o.relayResetAfter != 0 && o.relayResetAfter < 5*time.Second {
 		cli.Die(program, cli.ExitUsage, errors.New("--relay-reset-after 须为 0（关闭）或不少于 5 秒"))
 	}
@@ -136,6 +143,9 @@ func main() {
 	}
 	if o.tunBuf == 0 {
 		o.tunBuf = -1 // 不设，用系统默认
+	}
+	if o.historyKeep != 0 && o.historyKeep < grants.MinHistoryKeep {
+		cli.Die(program, cli.ExitUsage, fmt.Errorf("--history-keep 须为 0（不删）或不少于 %s（现为 %s）", grants.MinHistoryKeep, o.historyKeep))
 	}
 	if o.requestTTL < grants.MinPendingTTL || o.requestTTL > grants.MaxPendingTTL {
 		cli.Die(program, cli.ExitUsage, fmt.Errorf("--request-ttl 须在 %s～%s 之间（现为 %s）", grants.MinPendingTTL, grants.MaxPendingTTL, o.requestTTL))
@@ -245,6 +255,7 @@ func run(o options) error {
 	book.SetAuditLimit(o.auditMax)
 	book.SetPendingLimit(o.maxPending)
 	book.SetPendingTTL(o.requestTTL)
+	book.SetHistoryKeep(o.historyKeep)
 	bootID := make([]byte, 8)
 	if _, err := rand.Read(bootID); err != nil {
 		return err

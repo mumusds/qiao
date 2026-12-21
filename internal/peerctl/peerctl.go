@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 )
 
@@ -30,6 +31,13 @@ const (
 	IOTimeout = 5 * time.Second
 	// MaxConcurrent 是同时处理的连接数上限；超过的连接直接关闭，对方稍后重送。
 	MaxConcurrent = 16
+	// MaxPerPeer 是同一个对端地址同时处理的连接数上限。没有它，一台成员（默认的通配规则下全网每台都连得到这个端口）
+	// 占满 MaxConcurrent，别的对端的申请、拒绝与撤回通知就都进不来。
+	MaxPerPeer = 2
+	// PeerBurst、PeerRefill：同一个对端地址的连接按令牌桶限频，攒满 PeerBurst 个，每 PeerRefill 补一个。
+	// 正常往来远低于此（重连后的整批重送也就几十份）；超过的连接直接关闭，对方稍后重送。
+	PeerBurst  = 64
+	PeerRefill = 500 * time.Millisecond
 )
 
 // 应答状态。
@@ -47,6 +55,7 @@ type Handler func(ctx context.Context, from netip.Addr, kind int, raw []byte) (s
 // Serve 接受连接直到 ctx 结束或监听器关闭。
 func Serve(ctx context.Context, ln net.Listener, h Handler) error {
 	sem := make(chan struct{}, MaxConcurrent)
+	lim := &peerLimiter{peers: map[netip.Addr]*peerState{}}
 	go func() { <-ctx.Done(); ln.Close() }()
 	for {
 		c, err := ln.Accept()
@@ -65,14 +74,21 @@ func Serve(ctx context.Context, ln net.Listener, h Handler) error {
 			}
 			continue
 		}
+		ap, perr := netip.ParseAddrPort(c.RemoteAddr().String())
+		if perr != nil || !lim.enter(ap.Addr().Unmap(), time.Now()) {
+			c.Close()
+			continue
+		}
+		from := ap.Addr().Unmap()
 		select {
 		case sem <- struct{}{}:
 		default:
+			lim.leave(from)
 			c.Close()
 			continue
 		}
 		go func() {
-			defer func() { <-sem; c.Close() }()
+			defer func() { <-sem; lim.leave(from); c.Close() }()
 			serveConn(ctx, c, h)
 		}()
 	}
@@ -146,4 +162,52 @@ func Send(c net.Conn, kind int, raw []byte) (status int, reply []byte, replyKind
 		}
 	}
 	return int(hdr[0]), reply, int(hdr[1]), nil
+}
+
+// peerLimiter 按对端地址限并发与频率。
+type peerLimiter struct {
+	mu    sync.Mutex
+	peers map[netip.Addr]*peerState
+}
+
+type peerState struct {
+	inflight int
+	tokens   float64
+	at       time.Time
+}
+
+// enter 报告这个对端此刻能不能再进一条连接；能进则占一个并发名额、用掉一个令牌。
+func (l *peerLimiter) enter(from netip.Addr, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p := l.peers[from]
+	if p == nil {
+		if len(l.peers) >= 4096 { // 地址表不无限长：清掉没有在途连接、令牌已攒满的
+			for a, q := range l.peers {
+				if q.inflight == 0 && now.Sub(q.at) >= PeerBurst*PeerRefill {
+					delete(l.peers, a)
+				}
+			}
+		}
+		p = &peerState{tokens: PeerBurst, at: now}
+		l.peers[from] = p
+	}
+	if d := now.Sub(p.at); d > 0 {
+		p.tokens = min(PeerBurst, p.tokens+float64(d)/float64(PeerRefill))
+		p.at = now
+	}
+	if p.inflight >= MaxPerPeer || p.tokens < 1 {
+		return false
+	}
+	p.inflight++
+	p.tokens--
+	return true
+}
+
+func (l *peerLimiter) leave(from netip.Addr) {
+	l.mu.Lock()
+	if p := l.peers[from]; p != nil && p.inflight > 0 {
+		p.inflight--
+	}
+	l.mu.Unlock()
 }

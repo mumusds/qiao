@@ -139,3 +139,42 @@ func TestRename(t *testing.T) {
 		t.Errorf("撤销的设备改名: %v", err)
 	}
 }
+
+// 撤销一台续过证的设备：续证前、还没到期的旧证书指纹也进撤销名单（POL-07、T07）；
+// 旧证书到期后不再列，最后一张始终保留。
+func TestRevocationListsUnexpiredOldCerts(t *testing.T) {
+	f := newFixture(t)
+	iss := f.approve("推理机", "10.77.0.5")
+	fps := []string{binding(t, f, iss.Binding).CertFingerprint}
+	for i := 0; i < 2; i++ {
+		f.now = f.now.Add(24 * time.Hour)
+		ren, err := f.adm.Renew(ctx, iss.DeviceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fps = append(fps, binding(t, f, ren.Binding).CertFingerprint)
+	}
+	if err := f.adm.Revoke(ctx, iss.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	got := f.state().rev.RevokedCertFingerprints
+	if len(got) != 3 {
+		t.Fatalf("撤销名单里的证书 %d 张，应为 3 张（当前一张加两张未到期的旧证书）：%v", len(got), got)
+	}
+	for _, fp := range fps {
+		found := false
+		for _, g := range got {
+			found = found || g == fp
+		}
+		if !found {
+			t.Errorf("证书 %s 不在撤销名单里", fp)
+		}
+	}
+	// 全部到期并过了宽限之后，下一次重签只留最后一张。
+	f.now = f.now.Add(40 * 24 * time.Hour)
+	f.approve("另一台", "10.77.0.6")
+	got = f.state().rev.RevokedCertFingerprints
+	if len(got) != 1 || got[0] != fps[2] {
+		t.Fatalf("旧证书到期后撤销名单应只留最后一张：%v", got)
+	}
+}

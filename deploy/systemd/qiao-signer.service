@@ -1,6 +1,12 @@
 # 状态签名器（POL-05）。运行在可信管理端所在的主机上，必须不是网关主机。
 # 它停止后，全网业务访问在最近一份证明的截止时间（默认至多 15 分钟）停止；恢复后自动恢复。
 # 尚待内网真机验证：本单元在带 systemd 的主机上的行为（开发容器没有 systemd）。
+#
+# 服务账户：本单元以 qiao-signer 账户运行，不以 root 运行（它只读写自己的状态目录、只连网关的控制接口）。先建账户并交出目录：
+#   useradd --system --no-create-home --shell /usr/sbin/nologin qiao-signer
+#   chown -R qiao-signer:qiao-signer /var/lib/qiao/admin
+# 之后管理员仍以 root 运行 qiao-admin 的各条命令：目录属主不是 root 时，命令结束会把新建的文件交还给属主。
+# 换账户时把下面的 User=、Group= 改成一致。检查点目录（--checkpoint-dir）放在别处的，也要让这个账户可写，并加进 ReadWritePaths。
 [Unit]
 Description=qiao state signer
 Documentation=https://github.com/mumusds/qiao
@@ -11,6 +17,8 @@ ConditionPathExists=!/var/lib/qiao/gateway/gateway.json
 
 [Service]
 Type=simple
+User=qiao-signer
+Group=qiao-signer
 # 解锁秘密经 systemd 凭据交给服务，不进参数与环境变量（见 docs/dev/10 第 1 节）。
 LoadCredential=unlock:/etc/qiao/admin.unlock
 ExecStart=/usr/local/bin/qiao-admin signer --dir /var/lib/qiao/admin --unlock-file %d/unlock

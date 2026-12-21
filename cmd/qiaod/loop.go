@@ -99,6 +99,8 @@ type daemon struct {
 	revokedErr bool
 	// rebindErr：最近一次重新签发申请的错误文字；相同的不重复告警。
 	rebindErr string
+	// rejectLog：各对端最近一次记拒收日志的时刻与其后没记的次数。
+	rejectLog map[string]rejectNote
 	// storageBad 非空：启动时本机库写不进，无法保证此前的拒绝已落盘，业务全部暂停，恢复可写后自动放开（规格 L279）。
 	storageBad string
 	// 运行中的网段冲突（规格 L220、CL-02）：overlay 是组网网段；netKey 是本机接口地址与路由的摘要，变了才重查；
@@ -138,29 +140,54 @@ type retryState struct {
 }
 
 // gwReset 是“中继本该能通却一直不通”时重建到网关会话的兜底（--relay-reset-after）。
-// 连续重建的间隔每次翻倍，到 gwResetMaxFactor 倍为止；没有卡住的对端时归零。
+// 连续重建的间隔每次翻倍，到 gwResetMaxFactor 倍为止；翻到头仍不通（连续 gwResetTries 次之后）就降到
+// --relay-reset-slow 的慢节奏：重建会打断本机经网关到其他对端的中继，一个对端建不起来不该让别的对端每几分钟抖一次。
+// 没有卡住的对端持续满 after 才归零：重建之后到网关的会话要重新握手，那一两秒里“网关没连着”会让卡住的计时
+// 暂时清零，不能因此把退避也清掉。
 type gwReset struct {
 	next  time.Time
 	every time.Duration
+	n     int       // 连续重建了几次
+	calm  time.Time // 从何时起没有卡住的对端；零值 = 眼下有
 }
 
-const gwResetMaxFactor = 8
+const (
+	gwResetMaxFactor = 8
+	gwResetTries     = 4
+)
 
-// due 判断现在该不该重建：oldest 是卡得最久的对端从何时起卡住（零值 = 没有），after 是 --relay-reset-after（0 = 关闭）。
-// 返回 true 时已把下一次排好。
-func (g *gwReset) due(oldest, now time.Time, after time.Duration) bool {
-	if oldest.IsZero() || after <= 0 {
-		g.every = 0
-		g.next = time.Time{}
+// due 判断现在该不该重建：oldest 是卡得最久的对端从何时起卡住（零值 = 没有），after 是 --relay-reset-after（0 = 关闭），
+// slow 是降频后的间隔。返回 true 时已把下一次排好。
+func (g *gwReset) due(oldest, now time.Time, after, slow time.Duration) bool {
+	if after <= 0 {
+		*g = gwReset{}
 		return false
 	}
+	if oldest.IsZero() {
+		if g.calm.IsZero() {
+			g.calm = now
+		}
+		if now.Sub(g.calm) >= after {
+			*g = gwReset{calm: g.calm}
+		}
+		return false
+	}
+	g.calm = time.Time{}
 	if now.Sub(oldest) < after || now.Before(g.next) {
 		return false
 	}
-	g.every = backoff(g.every, after, gwResetMaxFactor*after)
+	g.n++
+	if g.n > gwResetTries {
+		g.every = max(slow, gwResetMaxFactor*after)
+	} else {
+		g.every = backoff(g.every, after, gwResetMaxFactor*after)
+	}
 	g.next = now.Add(g.every)
 	return true
 }
+
+// slowed 报告兜底是否已降到慢节奏。
+func (g *gwReset) slowed() bool { return g.n > gwResetTries }
 
 // controlOfflineAfter：连续这么多次同步失败即判“控制面离线”，与同步失败事件同一个阈值。
 const controlOfflineAfter = 3
@@ -489,7 +516,19 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 	}
 	reply, rk, changed, err := d.book.Handle(ctx, d.world(), id, m.kind, m.raw)
 	if err != nil {
-		d.log.Info("未采用对端送来的对象", "peer", id, "kind", m.kind, "error", err)
+		// 同一对端的拒收一分钟只记一条，其间的次数并在下一条里：不让一台对端反复送坏对象把日志写满。
+		now := time.Now()
+		r := d.rejectLog[id]
+		if now.Sub(r.at) >= time.Minute {
+			d.log.Info("未采用对端送来的对象", "peer", id, "kind", m.kind, "error", err, "suppressed", r.n)
+			r = rejectNote{at: now}
+		} else {
+			r.n++
+		}
+		if d.rejectLog == nil {
+			d.rejectLog = map[string]rejectNote{}
+		}
+		d.rejectLog[id] = r
 		m.resp <- peerResp{status: rejectStatus(err)}
 		return
 	}
@@ -502,6 +541,11 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 	if m.kind == grants.KindRequest {
 		d.noteRequests(ctx) // 新申请不改变数据面（changed 为假），但要让操作者知道
 	}
+}
+
+type rejectNote struct {
+	at time.Time
+	n  int
 }
 
 var kindText = map[int]string{grants.KindRequest: "申请", grants.KindDecision: "拒绝或撤回", grants.KindReceipt: "生效回执"}
@@ -1054,10 +1098,14 @@ func (d *daemon) resetGatewayIfStuck(now time.Time) {
 			oldest = s.stuck
 		}
 	}
-	if !d.gwReset.due(oldest, now, d.o.relayResetAfter) {
+	was := d.gwReset.slowed()
+	if !d.gwReset.due(oldest, now, d.o.relayResetAfter, d.o.relayResetSlow) {
 		return
 	}
 	d.log.Warn("到对端持续没有路径而经网关中继本该能通：重建到网关的会话", "stuck_for", now.Sub(oldest).Round(time.Second).String(), "next_after", d.gwReset.every.String())
+	if d.gwReset.slowed() && !was {
+		d.log.Warn("连续重建到网关的会话都没有让中继建起来：改为低频重试，免得反复打断经网关到其他对端的中继", "tries", gwResetTries, "every", d.gwReset.every.String())
+	}
 	d.tn.ResetGateway()
 	for _, s := range d.retry {
 		if !s.stuck.IsZero() {

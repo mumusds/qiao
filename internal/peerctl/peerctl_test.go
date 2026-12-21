@@ -78,3 +78,45 @@ func TestLimits(t *testing.T) {
 		t.Fatal("超长帧不应到达处理函数")
 	}
 }
+
+// 按对端限并发与频率：一个地址占不满全部名额，别的地址照常进；令牌用完后要等补充。
+func TestPeerLimiter(t *testing.T) {
+	l := &peerLimiter{peers: map[netip.Addr]*peerState{}}
+	a, b := netip.MustParseAddr("10.77.0.2"), netip.MustParseAddr("10.77.0.3")
+	now := time.Unix(1700000000, 0)
+	for i := 0; i < MaxPerPeer; i++ {
+		if !l.enter(a, now) {
+			t.Fatalf("第 %d 条应能进", i+1)
+		}
+	}
+	if l.enter(a, now) {
+		t.Fatal("同一对端超过并发上限仍能进")
+	}
+	if !l.enter(b, now) {
+		t.Fatal("别的对端被连累")
+	}
+	l.leave(a)
+	l.leave(a)
+	l.leave(b)
+	// 频率：一口气用完令牌。
+	n := 0
+	for l.enter(a, now) {
+		l.leave(a)
+		n++
+		if n > 2*PeerBurst {
+			break
+		}
+	}
+	if n != PeerBurst-MaxPerPeer {
+		t.Fatalf("令牌桶放行 %d 条，应为 %d", n, PeerBurst-MaxPerPeer)
+	}
+	if !l.enter(b, now) {
+		t.Fatal("a 的令牌用完不该影响 b")
+	}
+	if l.enter(a, now.Add(PeerRefill/2)) {
+		t.Fatal("令牌没补上就放行了")
+	}
+	if !l.enter(a, now.Add(2*PeerRefill)) {
+		t.Fatal("令牌补上后应放行")
+	}
+}

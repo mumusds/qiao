@@ -198,34 +198,48 @@ func TestAuditState(t *testing.T) {
 
 // 建中继卡死的兜底：卡满时长才重建，连续重建的间隔翻倍到 8 倍为止，没有卡住的对端或关闭时不重建并归零。
 func TestGwResetDue(t *testing.T) {
-	const after = 30 * time.Second
+	const after, slow = 30 * time.Second, 30 * time.Minute
 	t0 := time.Unix(1_700_000_000, 0)
 	var g gwReset
-	if g.due(time.Time{}, t0, after) {
+	if g.due(time.Time{}, t0, after, slow) {
 		t.Fatal("没有卡住的对端也重建了")
 	}
-	if g.due(t0, t0.Add(29*time.Second), after) {
+	if g.due(t0, t0.Add(29*time.Second), after, slow) {
 		t.Fatal("没卡满时长就重建了")
 	}
-	if g.due(t0, t0.Add(time.Hour), 0) {
+	if g.due(t0, t0.Add(time.Hour), 0, slow) {
 		t.Fatal("关闭时也重建了")
 	}
-	// 每次重建后调用方把起点挪到当下；这里照做，看间隔。
+	// 每次重建后调用方把起点挪到当下；这里照做，看间隔。重建后的两秒里没有卡住的对端（到网关的会话在重新握手），
+	// 退避不能因此归零。
 	now, since := t0.Add(after), t0
 	var gaps []time.Duration
 	last := now
-	for i := 0; i < 6; i++ {
-		for !g.due(since, now, after) {
+	for i := 0; i < 7; i++ {
+		for !g.due(since, now, after, slow) {
 			now = now.Add(time.Second)
 		}
 		gaps = append(gaps, now.Sub(last))
 		last, since = now, now
+		for j := 0; j < 2; j++ {
+			if g.due(time.Time{}, now.Add(time.Duration(j)*time.Second), after, slow) {
+				t.Fatal("没有卡住的对端也重建了")
+			}
+		}
 	}
-	want := []time.Duration{0, 30 * time.Second, 60 * time.Second, 120 * time.Second, 240 * time.Second, 240 * time.Second}
+	want := []time.Duration{0, 30 * time.Second, 60 * time.Second, 120 * time.Second, 240 * time.Second, slow, slow}
 	if !slices.Equal(gaps, want) {
 		t.Fatalf("重建间隔 = %v，应为 %v", gaps, want)
 	}
-	if g.due(time.Time{}, now, after); g.every != 0 || !g.next.IsZero() {
+	if !g.slowed() {
+		t.Fatal("连续重建无效后没有降频")
+	}
+	// 没有卡住的对端满 after 之后才归零。
+	g.due(time.Time{}, now, after, slow)
+	if g.due(time.Time{}, now.Add(after-time.Second), after, slow); g.every == 0 {
+		t.Fatal("平静没满时长就归零了")
+	}
+	if g.due(time.Time{}, now.Add(after), after, slow); g.every != 0 || !g.next.IsZero() || g.n != 0 {
 		t.Fatal("对端恢复后间隔没有归零")
 	}
 }
