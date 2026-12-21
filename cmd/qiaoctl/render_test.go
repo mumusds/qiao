@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -352,6 +353,23 @@ func TestParseWhen(t *testing.T) {
 	for _, bad := range []string{"1x", "-2h", "0d", "yesterday"} {
 		if _, err := parseWhen("--since", bad, now); err == nil {
 			t.Errorf("%q 应报错", bad)
+		}
+	}
+}
+
+// status 的阶段文字：激活以到网关的握手为准；问不到 qiaod 时不说“待激活”也不说“可用”（规格 L335 的状态名）。
+func TestEnrolledText(t *testing.T) {
+	for _, c := range []struct {
+		live *ipc.Status
+		err  error
+		want string
+	}{
+		{&ipc.Status{Gateway: "connected"}, nil, "已激活，可用"},
+		{&ipc.Status{Gateway: "unreachable"}, nil, "已注册待激活"},
+		{nil, errors.New("x"), "无法确认是否已激活"},
+	} {
+		if got := enrolledText(c.live, c.err); !strings.Contains(got, c.want) {
+			t.Errorf("%+v：得到 %q，应含 %q", c.live, got, c.want)
 		}
 	}
 }

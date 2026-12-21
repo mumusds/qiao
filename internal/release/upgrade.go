@@ -21,11 +21,9 @@ import (
 // 状态目录与快照在哪、进行到哪一步。进程中途被杀时，下次运行安装器先按日志回到旧版本：切回 current、
 // 恢复快照、启动服务，然后删掉日志。成功的升级最后删掉日志。
 
-// 升级的阶段。
-const (
-	PhaseStopped  = "stopped"  // 服务已停，快照已完整写出；current 与状态目录都还没动
-	PhaseSwitched = "switched" // current 已切到新版本；新程序可能已经启动并改了状态目录
-)
+// 升级的阶段。日志在切换 current 之前就按“可能已切换”写下（进程在两步之间被杀也按已切换回退），所以只有这一个值；
+// 别的值一律按日志损坏拒绝。
+const PhaseSwitched = "switched" // current 可能已切到新版本；新程序可能已经启动并改了状态目录
 
 // SnapshotsDir 存放升级前的状态快照（相对安装根），只有 root 可读。
 const SnapshotsDir = TrustDir + "/snapshots"
@@ -62,7 +60,7 @@ func LoadJournal(root, component string) (*Journal, error) {
 	if err := decodeStrict(raw, &j); err != nil {
 		return nil, fmt.Errorf("升级日志：%w", err)
 	}
-	if j.Component != component || (j.Phase != PhaseStopped && j.Phase != PhaseSwitched) || !ValidVersion(j.To) || (j.From != "" && !ValidVersion(j.From)) {
+	if j.Component != component || j.Phase != PhaseSwitched || !ValidVersion(j.To) || (j.From != "" && !ValidVersion(j.From)) {
 		return nil, fmt.Errorf("%w：升级日志内容不对", ErrBadMeta)
 	}
 	return &j, nil

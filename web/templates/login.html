@@ -80,6 +80,18 @@
 </main>
 {{template "foot" .}}{{end}}
 
+{{define "draftlost"}}{{template "head" .}}
+<main class="narrow">
+<h1>{{.Title}}</h1>
+<div class="note bad" role="alert"><b>草稿没有保存：</b>会话已失效。下面是你刚才填写的内容，请先复制到别处，重新登录后在策略页粘贴再提交。</div>
+<label for="body">刚才填写的规则列表</label>
+<textarea id="body" rows="14" class="mono" spellcheck="false" readonly>{{.Body}}</textarea>
+{{if .Note}}<label for="note">修改说明</label>
+<input id="note" type="text" value="{{.Note}}" readonly>{{end}}
+<div class="row"><a href="/login">去登录</a></div>
+</main>
+{{template "foot" .}}{{end}}
+
 {{define "message"}}{{template "head" .}}
 <main class="narrow">
 <div class="card">

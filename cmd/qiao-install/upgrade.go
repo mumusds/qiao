@@ -383,10 +383,6 @@ func (u *upgrader) rollback(ctx context.Context, j *release.Journal) error {
 		fmt.Printf("已回到 %s：升级前的版本在当前状态上运行正常，状态目录没有换回快照（新版本运行期间本机的变化都保留）。\n", j.From)
 		return j.Done(u.root)
 	}
-	if j.Phase != release.PhaseSwitched {
-		fmt.Printf("注意：回退后的 %s 健康检查没通过：%v\n", j.From, herr)
-		return j.Done(u.root)
-	}
 	fmt.Printf("升级前的版本 %s 在当前状态上没通过健康检查（%v），可能是新版本改过的状态它用不了：用快照换回状态目录再试……\n", j.From, herr)
 	if err := u.svc.Stop(ctx, j.Unit); err != nil {
 		return err
@@ -412,9 +408,9 @@ func (u *upgrader) recoverPending(ctx context.Context) error {
 	if err != nil || j == nil {
 		return err
 	}
-	fmt.Printf("发现上次没有完成的升级（%s → %s，%s 开始，进行到 %s）\n",
-		j.From, j.To, time.Unix(j.Started, 0).Format(time.RFC3339), j.Phase)
-	if j.WasActive && j.Phase == release.PhaseSwitched && release.CurrentVersion(u.root, j.Component) == j.To {
+	fmt.Printf("发现上次没有完成的升级（%s → %s，%s 开始）\n",
+		j.From, j.To, time.Unix(j.Started, 0).Format(time.RFC3339))
+	if j.WasActive && release.CurrentVersion(u.root, j.Component) == j.To {
 		if ok, err := u.svc.Active(ctx, j.Unit); err == nil && ok {
 			if err := u.health(ctx, j.To, release.CompareVersions(j.To, j.From) < 0); err == nil {
 				for _, unit := range j.Enabled {

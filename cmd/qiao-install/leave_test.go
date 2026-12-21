@@ -199,7 +199,7 @@ func TestUninstallCommand(t *testing.T) {
 	// 有没做完的升级：拒绝，什么都不删
 	install("v1.0.1")
 	(&release.Journal{Component: "qiao-client", From: "v1.0.0", To: "v1.0.1", Unit: "qiaod.service", StateDir: state,
-		Snapshot: "x", Phase: release.PhaseStopped}).Save(root)
+		Snapshot: "x", Phase: release.PhaseSwitched}).Save(root)
 	if code, err := uninstall(args); err == nil || code == cli.ExitOK {
 		t.Fatal("有没做完的升级时应当拒绝")
 	}
