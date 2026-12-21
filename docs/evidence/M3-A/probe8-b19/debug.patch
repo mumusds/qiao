@@ -1,0 +1,5 @@
+调试用的两行日志（只在 run3 的构建里，没有提交）：
+--- third_party/nebula/hostmap.go（TryPromoteBest，allow 返回真之后）
++			ifce.l.Warn("QIAODEBUG promote round", "vpnAddr", i.vpnAddrs[0], "direct", remote.IsValid(), "candidates", i.remotes.Len(preferredRanges), "localIndex", i.localIndexId)
+--- third_party/nebula/outside.go（closeTunnel，DeleteVpnAddrs 之前）
++	f.l.Warn("QIAODEBUG closeTunnel evicts lighthouse cache", "vpnAddrs", hostInfo.vpnAddrs, "localIndex", hostInfo.localIndexId)

@@ -46,7 +46,7 @@ const (
 func leave(args []string) (int, error) {
 	fs := cli.NewFlagSet(program, "leave", "[--dir 状态目录] [--unlock-file 文件] [--wait-revoke 时长 | --no-wait] [--yes]")
 	root := fs.String("root", "/", "安装根；实验网指向暂存目录")
-	dir := fs.String("dir", "", "客户端状态目录；默认 /var/lib/qiao/client（在安装根下）")
+	dir := fs.String("dir", "", "客户端状态目录；默认取安装时 --state-dir 记下的目录，没有则 /var/lib/qiao/client（在安装根下）")
 	unlockFile := fs.String("unlock-file", "", "解锁秘密文件（与 qiaod 的相同）；用 --unlock-local 安装的不用给")
 	systemctl := fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
@@ -57,9 +57,9 @@ func leave(args []string) (int, error) {
 	if *timeout <= 0 || *waitRevoke <= 0 {
 		return cli.ExitUsage, errors.New("--notify-timeout 与 --wait-revoke 须为正的时长，如 15s、10m")
 	}
-	d := filepath.Clean(*dir)
-	if *dir == "" {
-		d = filepath.Join(*root, cli.DefaultClientDir)
+	d, err := stateDirOr(*dir, *root, "qiao-client", cli.DefaultClientDir)
+	if err != nil {
+		return cli.ExitFailed, err
 	}
 	// 先认清目录：退网要擦除并删掉整个目录，给错了（例如网关的状态目录）不能照删。
 	if err := checkClientDir(d); err != nil {
@@ -424,7 +424,7 @@ func uninstall(args []string) (int, error) {
 	fs := cli.NewFlagSet(program, "uninstall", "--component 组件 [--yes]")
 	root := fs.String("root", "/", "安装根；实验网指向暂存目录")
 	component := fs.String("component", "", "要卸载的组件："+strings.Join(release.Components, "、"))
-	stateDir := fs.String("dir", "", "组件的状态目录（只用来提示是否保留）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	stateDir := fs.String("dir", "", "组件的状态目录（只用来提示是否保留）；默认取安装时 --state-dir 记下的目录，没有则按组件取 /var/lib/qiao/{client,gateway,admin}")
 	fs.StringVar(stateDir, "state-dir", "", "同 --dir（旧名）")
 	systemctl := fs.String("systemctl", hostnet.DefaultSystemctl, "systemctl 的路径")
 	yes := fs.Bool("yes", false, "不再询问（非交互时必须给出）")
@@ -433,9 +433,9 @@ func uninstall(args []string) (int, error) {
 	if err != nil {
 		return cli.ExitUsage, err
 	}
-	sd := filepath.Clean(*stateDir)
-	if *stateDir == "" {
-		sd = filepath.Join(*root, info.stateDir)
+	sd, err := stateDirOr(*stateDir, *root, *component, info.stateDir)
+	if err != nil {
+		return cli.ExitFailed, err
 	}
 	// 没装就到此为止，不在安装根下新建任何东西。
 	cur := release.CurrentVersion(*root, *component)

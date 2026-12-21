@@ -1,0 +1,53 @@
+systemd-analyze verify（systemd 255 (255.4-1ubuntu8.18)）：用当前源码的 qiao-install 把候选包 rc.4 的三个组件装进临时根，状态目录分别给 /data/qiao/client、/srv/qiao/gw、/data/qiao/admin；
+命令桩放到单元写的路径，/usr/lib/systemd/system 取自本机。
+  systemd-analyze verify --root=<临时根> qiaod.service qiao-gateway.service qiao-signer.service qiao-guard.service
+退出码 0
+
+== /etc/systemd/system/qiao-guard.service.d/10-qiao-state-dir.conf
+# 由 qiao-install 生成：状态目录不在默认位置时，重写单元里提到默认目录的指令。
+# 不要手改；换目录用 qiao-install install --state-dir 重新生成。升级与回退时按新单元重新生成。
+# qiao-state-dir: /data/qiao/client
+[Unit]
+RequiresMountsFor=/data/qiao/client
+ConditionPathExists=
+ConditionPathExists=/data/qiao/client/guard.nft
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/nft -f /data/qiao/client/guard.nft
+== /etc/systemd/system/qiaod.service.d/10-qiao-state-dir.conf
+# 由 qiao-install 生成：状态目录不在默认位置时，重写单元里提到默认目录的指令。
+# 不要手改；换目录用 qiao-install install --state-dir 重新生成。升级与回退时按新单元重新生成。
+# qiao-state-dir: /data/qiao/client
+[Unit]
+ConditionPathExists=
+ConditionPathExists=/data/qiao/client/state.json
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/qiaod --dir /data/qiao/client --tun qiao0 --unlock-file %d/unlock
+ReadWritePaths=
+ReadWritePaths=/data/qiao/client
+== /etc/systemd/system/qiao-gateway.service.d/10-qiao-state-dir.conf
+# 由 qiao-install 生成：状态目录不在默认位置时，重写单元里提到默认目录的指令。
+# 不要手改；换目录用 qiao-install install --state-dir 重新生成。升级与回退时按新单元重新生成。
+# qiao-state-dir: /srv/qiao/gw
+[Unit]
+ConditionPathExists=
+ConditionPathExists=/srv/qiao/gw/gateway.json
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/qiao-gateway serve --dir /srv/qiao/gw --unlock-file %d/unlock
+ReadWritePaths=
+ReadWritePaths=/srv/qiao/gw
+== /etc/systemd/system/qiao-signer.service.d/10-qiao-state-dir.conf
+# 由 qiao-install 生成：状态目录不在默认位置时，重写单元里提到默认目录的指令。
+# 不要手改；换目录用 qiao-install install --state-dir 重新生成。升级与回退时按新单元重新生成。
+# qiao-state-dir: /data/qiao/admin
+[Unit]
+ConditionPathExists=
+ConditionPathExists=/data/qiao/admin/trust.json
+ConditionPathExists=!/var/lib/qiao/gateway/gateway.json
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/qiao-admin signer --dir /data/qiao/admin --unlock-file %d/unlock
+ReadWritePaths=
+ReadWritePaths=/data/qiao/admin

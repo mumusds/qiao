@@ -1,0 +1,1 @@
+{"t": 1797190624.415056, "done": true, "tx": {"tcp": {"s": 8640840, "b": 71500}, "udp": {"s": 8640840, "b": 71500}}, "rx": {"10.77.0.37": {"tcp": {"s": 8640840, "b": 71500}, "udp": {"s": 8640840, "b": 71500}}}, "tcp_connects": 10, "tcp_disconnects": 0, "tcp_connect_fail": 0, "tcp_seq_err": 0, "udp_dup": 0, "udp_reorder": 0, "max_lag_ms": 272.4}

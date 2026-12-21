@@ -73,7 +73,7 @@ func upgradeRelease(args []string) (int, error) {
 	r := newReleaseFlags("upgrade", "发行目录 --component 组件 [--health-timeout 时长] [--keep-snapshots 份数]")
 	component := r.fs.String("component", "", "要升级的组件："+strings.Join(release.Components, "、"))
 	platform := r.fs.String("platform", "linux-"+runtime.GOARCH, "平台")
-	stateDir := r.fs.String("dir", "", "组件的状态目录（快照与恢复的对象）；默认按组件取 /var/lib/qiao/{client,gateway,admin}")
+	stateDir := r.fs.String("dir", "", "组件的状态目录（快照与恢复的对象）；默认取安装时 --state-dir 记下的目录，没有则按组件取 /var/lib/qiao/{client,gateway,admin}")
 	r.fs.StringVar(stateDir, "state-dir", "", "同 --dir（旧名）")
 	healthURL := r.fs.String("health-url", "", "qiao-gateway：健康检查访问控制接口用的地址（https://主机:端口），证书仍按引导文件里的指纹核对；默认用引导文件里端点访问网关的地址，网关主机自己到不了那个地址时改用本机地址")
 	socket := r.fs.String("socket", "", "qiao-client：qiaod 本机接口的套接字（健康检查用）；默认按状态目录推定")
@@ -96,9 +96,8 @@ func upgradeRelease(args []string) (int, error) {
 	}
 	u := &upgrader{root: *r.root, socket: *socket, component: *component, info: info, svc: hostnet.Services{Systemctl: *systemctl},
 		healthTimeout: *timeout, stableFor: signerStableFor, keep: *keep, fp: r.checkFP, healthURL: *healthURL}
-	u.stateDir = filepath.Clean(*stateDir)
-	if *stateDir == "" {
-		u.stateDir = filepath.Join(u.root, info.stateDir)
+	if u.stateDir, err = stateDirOr(*stateDir, u.root, *component, info.stateDir); err != nil {
+		return cli.ExitFailed, err
 	}
 	if err := r.lock(); err != nil {
 		return cli.ExitFailed, err
@@ -439,4 +438,20 @@ func (u *upgrader) recoverPending(ctx context.Context) error {
 		return fmt.Errorf("回退上次中断的升级：%w", err)
 	}
 	return nil
+}
+
+// stateDirOr 定出组件的状态目录：命令行给了就用；否则取安装时 --state-dir 记在单元覆盖文件里的目录
+// （release.InstalledStateDir）；再否则取默认目录 def。后两种都在安装根 root 之下。
+func stateDirOr(given, root, component, def string) (string, error) {
+	if given != "" {
+		return given, nil
+	}
+	d, err := release.InstalledStateDir(root, component)
+	if err != nil {
+		return "", err
+	}
+	if d == "" {
+		d = def
+	}
+	return filepath.Join(root, d), nil
 }

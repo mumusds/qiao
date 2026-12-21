@@ -1,0 +1,6 @@
+a fake-peer: 
+a tamper-view: endpoint: 策略视图验证失败: 签名无效
+a other-view: endpoint: 策略视图的信任世代或适用设备不符
+b full-policy: endpoint: 策略视图验证失败: 消息类型与预期不符: 收到 "application/qiao.policy-snapshot.v1+cbor"，预期 "qiao.policy-view.v1"
+c rollback: endpoint: 网关给出的策略版本低于本机已接受的版本
+a no-state: endpoint: 网关没有给出本机的状态证明与策略视图，本机沿用已接受的状态

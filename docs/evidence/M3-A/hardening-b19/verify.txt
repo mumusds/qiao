@@ -1,0 +1,6 @@
+systemd-analyze verify（systemd 255），四个系统单元放进临时根目录的 /etc/systemd/system，
+命令放到单元写的路径（占位的可执行文件），/usr/lib/systemd/system 取自本机：
+  systemd-analyze verify --root=<临时根> qiaod.service qiao-gateway.service qiao-signer.service qiao-guard.service
+退出码 0，没有任何输出。
+
+暴露分数：systemd-analyze security --offline=yes <单元文件>，输出见 security-after.txt；改前的见 ../hardening-b16/security-after.txt。

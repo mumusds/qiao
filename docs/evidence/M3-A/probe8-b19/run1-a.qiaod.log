@@ -1,0 +1,47 @@
+time=2026-12-12T15:35:14.742Z level=INFO msg=端点已就绪 device=dev-9ddcbb870aa2da50852d1890 name=node-a addr=10.77.0.2 overlay=10.77.0.0/24 tun=qiao0
+time=2026-12-12T15:35:15.621Z level=INFO msg=规则已更新 peers=2 in=0 out=0
+time=2026-12-12T15:35:15.750Z level=INFO msg=本机网络变化：重新通告地址，重查组网网段冲突
+time=2026-12-12T15:35:15.862Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=none to=direct
+time=2026-12-12T15:35:15.862Z level=INFO msg=数据路径变化 peer=dev-b9503d1841a676b9f579e6a1 from=none to=direct
+time=2026-12-12T15:35:16.742Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-12T15:35:16.814Z level=INFO msg=规则已更新 peers=2 in=0 out=1
+time=2026-12-12T15:35:16.814Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-834d50eb9fbdcbae3ccfcd45 kind=生效回执
+time=2026-12-12T15:35:16.840Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-12T15:35:16.922Z level=INFO msg=规则已更新 peers=2 in=0 out=2
+time=2026-12-12T15:35:16.922Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-834d50eb9fbdcbae3ccfcd45 kind=生效回执
+time=2026-12-12T15:35:17.050Z level=INFO msg=本机操作 uid=0 kind=request request="" ok=true
+time=2026-12-12T15:35:17.132Z level=INFO msg=规则已更新 peers=2 in=0 out=3
+time=2026-12-12T15:35:17.132Z level=INFO msg=已采用对端送来的对象，本机数据面已跟上 peer=dev-b9503d1841a676b9f579e6a1 kind=生效回执
+time=2026-12-12T15:35:17.233Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-12T15:35:17.234Z level=INFO msg=入站授权已生效并签发回执 request=req-fee3c9a8d0dd6bee1ecf9614 peer=dev-834d50eb9fbdcbae3ccfcd45 proto=tcp port=7203
+time=2026-12-12T15:35:17.234Z level=INFO msg=本机操作 uid=0 kind=approve request=req-fee3c9a8d0dd6bee1ecf9614 ok=true
+time=2026-12-12T15:35:30.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:37:15.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:37:30.750Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:39:15.691Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:39:29.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:41:15.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:41:29.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:43:14.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:43:28.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=none
+time=2026-12-12T15:43:29.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=none to=relay
+time=2026-12-12T15:43:29.750Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-12T15:43:29.753Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-12T15:45:14.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:45:28.750Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:47:14.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:47:28.750Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=none
+time=2026-12-12T15:47:29.451Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=none to=relay
+time=2026-12-12T15:47:29.452Z level=INFO msg=规则已更新 peers=2 in=1 out=1
+time=2026-12-12T15:47:29.455Z level=INFO msg=规则已更新 peers=2 in=1 out=3
+time=2026-12-12T15:49:14.750Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:49:28.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:51:14.587Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:51:29.308Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:53:14.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:53:28.357Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:55:13.750Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:55:27.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:57:13.320Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct
+time=2026-12-12T15:57:28.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=direct to=relay
+time=2026-12-12T15:59:13.749Z level=INFO msg=数据路径变化 peer=dev-834d50eb9fbdcbae3ccfcd45 from=relay to=direct

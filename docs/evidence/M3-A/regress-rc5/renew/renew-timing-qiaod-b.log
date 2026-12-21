@@ -1,0 +1,4 @@
+time=2026-12-12T11:40:04.284Z level=INFO msg=已领到续证后的新证书，等对端得知新指纹后换上 binding_version=2 cert=ee7041a716697d9cd1c26ec3989372a65434e590db098f9c5bc381f76e90d3d5
+time=2026-12-12T11:40:05.522Z level=INFO msg=隧道证书已换成续证后的新证书 binding_version=2 cert=ee7041a716697d9cd1c26ec3989372a65434e590db098f9c5bc381f76e90d3d5 not_after=2026-12-12T12:09:04Z
+time=2026-12-12T11:41:35.789Z level=INFO msg=已领到续证后的新证书，等对端得知新指纹后换上 binding_version=3 cert=7120585e5f4dfcf13550c1d19e11007afe34108c5bb1e2e6dd8fa5d7109aff6f
+time=2026-12-12T11:41:41.737Z level=INFO msg=隧道证书已换成续证后的新证书 binding_version=3 cert=7120585e5f4dfcf13550c1d19e11007afe34108c5bb1e2e6dd8fa5d7109aff6f not_after=2026-12-12T12:10:35Z

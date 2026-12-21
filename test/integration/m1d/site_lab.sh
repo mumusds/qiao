@@ -93,7 +93,7 @@ wait_state b "应用失败" 30 && note "C 已停止（离线）；B 的规则下
 D1='{"rules":[{"src":"node-a","dst":"node-b","proto":"tcp","port":9000,"max":"8h"},{"src":"node-a","dst":"node-b","proto":"tcp","port":9001,"max":"1h"}]}'
 D2='{"rules":[{"src":"node-a","dst":"node-b","proto":"tcp","port":9000,"max":"8h"},{"src":"node-b","dst":"node-a","proto":"udp","port":5353}]}'   # 两份草稿都不涉及 C：谁先到都不改变 C 与别人的关系
 page adm /policy >"$W/p-adm.html"; page op /policy >"$W/p-op.html"
-H1="$(sed -n 's/.*name="head" value="\([^"]*\)".*/\1/p' "$W/p-adm.html")"; H2="$(sed -n 's/.*name="head" value="\([^"]*\)".*/\1/p' "$W/p-op.html")"
+H1="$(sed -n 's/.*name="head" value="\([^"]*\)".*/\1/p' "$W/p-adm.html" | head -1)"; H2="$(sed -n 's/.*name="head" value="\([^"]*\)".*/\1/p' "$W/p-op.html" | head -1)"
 [ "$H1" = "$V1:0" ] && [ "$H2" = "$V1:0" ] && ok "两人打开页面时看到的是同一状态（版本 $V1，没有待处理草稿）" || bad "页面状态：$H1 / $H2"
 sub() { # 浏览器 页面文件 状态 正文 说明 → “状态码 去向”，应答在 $W/resp.<浏览器>.html
   local t; t="$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$2" | head -1)"
@@ -108,7 +108,7 @@ if [ "${ra%% *}" = 303 ] && [ "${ro_%% *}" = 409 ]; then WIN=adm; LOSE=op; LBODY
 grep -q "没有保存" "$W/resp.$LOSE.html" && grep -q "^- \|^+ " "$W/resp.$LOSE.html" && ok "被拒的一方看到对方是谁以及两份内容的差异" || bad "冲突页没有差异"
 python3 -c 'import re,sys,html
 m=re.search(r"<pre class=\"diff\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)).strip())' "$W/resp.$LOSE.html" | tee "$OUT/draft-conflict.txt" >>"$LOG"
-H3="$(sed -n 's/.*name="head" value="\([^"]*\)".*/\1/p' "$W/resp.$LOSE.html")"
+H3="$(sed -n 's/.*name="head" value="\([^"]*\)".*/\1/p' "$W/resp.$LOSE.html" | head -1)"
 grep -q "9001\|5353" "$W/resp.$LOSE.html" && [ "$H3" = "$V1:1" ] && ok "冲突页保留了提交者的内容，并把基线换成最新状态（$H3）" || bad "冲突页的表单：$H3"
 "${ADM[@]}" policy drafts "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --json >"$W/drafts.json"
 [ "$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["drafts"]))' "$W/drafts.json")" = 1 ] && ok "网关上只保存了一份草稿" || bad "草稿数不对"

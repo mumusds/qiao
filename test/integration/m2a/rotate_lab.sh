@@ -14,6 +14,9 @@
 #   7 各端 --rejoin（不加时提示；qiaod 运行时拒绝；名称沿用；新密钥）；重新批准、重新申请后业务恢复
 #   8 旧世代的材料一律不认：没轮换的 C2 同步不上、谁也连不到；第 1 世代的引导文件装不上；
 #     第 1 世代签发端签的状态包与管理请求，新网关一律拒收
+#   8a 管理端主机失陷（M3-A 第十九批）：第 2 世代的管理端主机不再可信。在另一台干净主机（节点 C，另一份解锁秘密）上
+#     建第 3 世代，--from 目录里只有拷来的 trust.json 与 default-policy；网关 --rotate、新主机起签名器、
+#     各端 --rejoin、重新批准后业务恢复。失陷主机手里的第 2 世代密钥、它自己另建的“第 3 世代”，新网关与设备都不认
 #   9 秘密
 #
 # 用法：test/integration/m2a/rotate_lab.sh [证据输出目录]
@@ -234,6 +237,87 @@ OLDADM=("${ADM[@]}")
   && ok "第 1 世代签发端签的状态包推给第 2 世代网关：拒收（$(tail -1 "$W/last.out" | sed 's/^.*交给网关失败：//' | trunc 100)）" || bad "第 1 世代的状态包：$(cat "$W/last.out")"
 [ "$(rc "${OLDADM[@]}" pending --dir "$W/s" --unlock-file "$W/unlock" --bootstrap "$W/hybrid.json")" != 0 ] && ok "第 1 世代签发端的管理请求：拒绝（$(tail -1 "$W/last.out" | sed 's/^qiao-admin：//' | trunc 100)）" || bad "第 1 世代签发端还能拉申请"
 wait_ssh a2 5 && ok "以上尝试之后第 2 世代业务照常" || bad "第 2 世代业务受了影响"
+
+say "== 8a 管理端主机失陷：在另一台干净主机上建第 3 世代（--from 只带 trust.json 与 default-policy）"
+# 失陷的是 S 上的第 2 世代管理端（$W/s2）。干净主机用节点 C：先停掉上面没轮换的 C2，新目录 $W/s3，解锁秘密另起一份。
+stop_on c2
+cp "$W/g/bootstrap.json" "$W/g2-bootstrap.json"; PIN2="$(jget gateway_tls_pin <"$W/g2-bootstrap.json")"
+FPB2="$(ctl b status --json | jget fingerprint)"
+stop_signer; T0=$(ms)
+for _ in $(seq 60); do ssh_ok a2 || break; sleep 1; done
+! ssh_ok a2 && ok "停掉失陷主机上的签名器后，各端在证明到期时停止业务：A2→B SSH 不通（停后 $(( ($(ms) - T0) / 1000 )) 秒）" || bad "旧证明到期后 A2→B 仍通"
+mkdir -m 700 "$W/from3"
+cp "$W/s2/trust.json" "$W/s2/default-policy" "$W/from3/"
+sums() { (cd "$1" && sha256sum ./* | sort); }
+FROMH="$(sums "$W/from3")"
+[ "$(ls -A "$W/from3" | tr '\n' ' ')" = "default-policy trust.json " ] && ok "拷到干净主机的只有两个文件：$(ls -A "$W/from3" | tr '\n' ' ')（都不是秘密；没有 admin.db，没有任何角色密钥）" || bad "--from 目录里有别的东西：$(ls -A "$W/from3" | tr '\n' ' ')"
+printf 'unlock3-%s' "$(head -c 12 /dev/urandom | base64)" >"$W/unlock3"; chmod 600 "$W/unlock3"
+ADM3=(in_ns "$C" "$BIN/qiao-admin"); AF3=(--dir "$W/s3" --unlock-file "$W/unlock3")
+[ "$(rc "${ADM3[@]}" init --next-generation --from "$W/from3" "${AF3[@]}")" = 0 ] && ok "干净主机上 qiao-admin init --next-generation --from（只有那两个文件的目录）成功" || bad "建第 3 世代失败：$(cat "$W/last.out")"
+cp "$W/last.out" "$OUT/rotate-clean-init.txt"
+FP3="$(sed -n 's/^新信任根指纹：//p' "$OUT/rotate-clean-init.txt")"
+grep -q "第 2 世代 → 第 3 世代" "$OUT/rotate-clean-init.txt" && [ -n "$FP3" ] && [ "$FP3" != "$FP2" ] && [ "$FP3" != "$FP1" ] && ok "同一网络第 3 世代，新信任根指纹 ${FP3:0:24}…（与前两个世代都不同）" || bad "建第 3 世代的输出：$(cat "$OUT/rotate-clean-init.txt")"
+[ "$FROMH" = "$(sums "$W/from3")" ] && cmp -s "$W/s2/default-policy" "$W/s3/default-policy" && ok "--from 目录没有被改动；默认策略带到了新目录（$(cat "$W/s3/default-policy")）" || bad "--from 目录被改动，或默认策略没有带过去"
+python3 "$LIB/trustdiff.py" "$W/s2/trust.json" "$W/s3/trust.json" 3 && ok "新信任根：网络编号与网段不变，世代为 3，里面的公钥没有一把与第 2 世代相同" || bad "新信任根沿用了第 2 世代的公钥，或网络编号、网段变了"
+[ "$(rc "${ADM3[@]}" devices "${AF3[@]}")" = 0 ] && ! grep -q "dev-" "$W/last.out" && ok "新登记簿是空的：第 2 世代的设备、授权、状态一样也没带过来" || bad "新登记簿里有旧设备：$(cat "$W/last.out")"
+# 网关主机没有失陷，沿用它自己的解锁秘密。
+stop_gw
+[ "$(rc "${GWI2[@]}" --rotate --trust "$W/s3/trust.json" --trust-fingerprint "$FP3")" = 0 ] && ok "网关换到第 3 世代（qiao-install gateway --rotate，核对干净主机报来的新指纹）" || bad "网关 --rotate：$(cat "$W/last.out")"
+cp "$W/last.out" "$OUT/rotate-clean-gateway.txt"
+"${ADM3[@]}" gateway-cert "${AF3[@]}" --pub "$W/g/gateway-tunnel.pub" --out "$W/gw3.crt" >/dev/null
+[ "$(rc "${GWI2[@]}" --tunnel-cert "$W/gw3.crt")" = 0 ] && grep -q "隧道身份：已就绪" "$W/last.out" && ok "干净主机为网关的新隧道密钥签证书并装上" || bad "网关证书：$(cat "$W/last.out")"
+start_gw; web_wait
+[ "$(jget trust.generation <"$W/g/bootstrap.json")" = 3 ] && [ "$(jget gateway_tls_pin <"$W/g/bootstrap.json")" != "$PIN2" ] && ok "新引导文件：第 3 世代，网关 TLS 指纹又换了一次" || bad "新引导文件不对"
+# 新签名器起在干净主机上；检查点目录也换新的（手册第 4 步）。
+S2ADM=("${ADM[@]}")   # 失陷主机上的 qiao-admin（节点 S），下面用它做反面核对
+S="$C"; ADM=("${ADM3[@]}"); AF=("${AF3[@]}"); FP="$FP3"
+SIGNER_ARGS+=(--checkpoint-dir "$W/cp3"); start_signer
+sleep 2
+kill -0 "$SIGPID" 2>/dev/null && ok "干净主机上的状态签名器在运行（解锁秘密是新的一份）" || bad "新签名器没有起来：$(tail -2 "$W/signer.log")"
+"${GW[@]}" account list "${GD[@]}" >"$W/accounts3.txt"
+grep -q "admin@corp.test" "$W/accounts3.txt" && [ "$(login adm3 admin@corp.test)" = "303 $URL/overview" ] && ok "网页账号迁入新库，同一账号重新登录" || bad "轮换后不能登录"
+page adm3 /audit >"$W/page.html"
+grep -q "第 2 世代 → 第 3 世代" "$W/page.html" && ok "网站操作记录：信任世代轮换 第 2 世代 → 第 3 世代" || bad "操作记录里没有这次轮换"
+stop_on b; stop_on a2
+for n in b a2; do
+  newinvite "$n"
+  [ "$(qinstall "$n" --rejoin --bootstrap "$W/g/bootstrap.json" --trust-fingerprint "$FP3" --invite-file "$W/$n.invite")" = 3 ] || { bad "$n --rejoin 到第 3 世代"; cat "$W/last.out"; }
+  cp "$W/last.out" "$OUT/rotate-clean-rejoin-$n.txt"
+  ST="$(ctl "$n" status --json || true)"
+  "${ADM[@]}" approve "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --id "$(echo "$ST" | jget enrollment_id)" --fingerprint "$(echo "$ST" | jget fingerprint)" >/dev/null || bad "干净主机批准 $n 失败"
+  [ "$(qinstall "$n")" = 0 ] || { bad "$n 领取第 3 世代身份"; cat "$W/last.out"; }
+  learn "$n"; start_on "$n"
+done
+NFB3="$(ctl b status --json | jget fingerprint)"
+[ "$(ctl b status --json | jget name)" = node-b ] && [ "$(ctl a2 status --json | jget name)" = node-a ] && [ -n "$NFB3" ] && [ "$NFB3" != "$FPB2" ] && [ "$NFB3" != "$FPB1" ] \
+  && ok "B、A2 用新密钥重新入网，由干净主机批准；名称沿用，指纹又换了（B ${FPB2:7:19}… → ${NFB3:7:19}…）" || bad "重新入网后的名称或指纹不对"
+wait_proof b && wait_proof a2 && ok "两台都拿到干净主机签发的第 3 世代状态证明" || bad "第 3 世代的状态证明没有到：$(problem b)"
+stop_sshd; start_sshd
+! ssh_ok a2 && ok "第 3 世代里没有沿用任何授权：A2→B tcp/22 不通" || bad "第 3 世代没申请就能登录"
+grant a2 b 22 >/dev/null && wait_ssh a2 10 && ok "重新申请、B 重新批准后 A2 经 SSH 登录 B：业务恢复" || bad "第 3 世代业务没有恢复"
+"${ADM[@]}" devices "${AF[@]}" >"$OUT/rotate-clean-devices.txt"
+[ "$(grep -c "dev-" "$OUT/rotate-clean-devices.txt")" = 2 ] && ok "干净主机的登记簿里只有重新入网的两台" || bad "登记簿：$(cat "$OUT/rotate-clean-devices.txt")"
+# 反面：失陷主机（节点 S）手里有第 2 世代的全部角色密钥与旧解锁秘密。
+python3 "$LIB/trustdiff.py" --graft "$W/g2-bootstrap.json" "$W/g/bootstrap.json" "$W/hybrid2.json"   # 第 2 世代的信任根，第 3 世代网关的地址与 TLS 指纹
+[ "$(rc "${S2ADM[@]}" signer --dir "$W/s2" --unlock-file "$W/unlock" --bootstrap "$W/hybrid2.json" --once --checkpoint-dir "$W/old-cp2")" != 0 ] && grep -q "交给网关失败" "$W/last.out" \
+  && ok "失陷主机用第 2 世代的密钥签状态包推给新网关：拒收（$(tail -1 "$W/last.out" | sed 's/^.*交给网关失败：//' | trunc 100)）" || bad "第 2 世代的状态包：$(cat "$W/last.out")"
+[ "$(rc "${S2ADM[@]}" pending --dir "$W/s2" --unlock-file "$W/unlock" --bootstrap "$W/hybrid2.json")" != 0 ] && ok "失陷主机的管理请求：拒绝（$(tail -1 "$W/last.out" | sed 's/^qiao-admin：//' | trunc 100)）" || bad "失陷主机还能拉申请"
+# 失陷主机也能自己运行 init --next-generation，得到另一个“第 3 世代”：指纹不同，谁也不认。
+[ "$(rc "${S2ADM[@]}" init --next-generation --from "$W/s2" --dir "$W/s3evil" --unlock-file "$W/unlock")" = 0 ] || bad "失陷主机另建世代的准备步骤失败：$(cat "$W/last.out")"
+FPEVIL="$(sed -n 's/^新信任根指纹：//p' "$W/last.out")"
+[ -n "$FPEVIL" ] && [ "$FPEVIL" != "$FP3" ] && ok "失陷主机自己另建的“第 3 世代”指纹不同（${FPEVIL:0:24}…）：指纹经另一条途径交接，冒不了名" || bad "另建的世代指纹与干净主机的相同"
+python3 "$LIB/trustdiff.py" --graft "$W/s3evil/trust.json" "$W/g/bootstrap.json" "$W/hybrid3.json"   # 冒名世代的信任根，第 3 世代网关的地址与 TLS 指纹
+printf '{"rules":[{"src":"*","dst":"*","proto":"any","port":"*"}]}\n' >"$W/p-evil.json"
+RP="$(rc "${S2ADM[@]}" policy --dir "$W/s3evil" --unlock-file "$W/unlock" --bootstrap "$W/hybrid3.json" --file "$W/p-evil.json")"; MP="$(tail -1 "$W/last.out" | sed 's/^qiao-admin：//' | trunc 100)"   # 先签一版策略，签名器才有东西可推
+RS="$(rc "${S2ADM[@]}" signer --dir "$W/s3evil" --unlock-file "$W/unlock" --bootstrap "$W/hybrid3.json" --once --checkpoint-dir "$W/evil-cp")"; MS="$(tail -1 "$W/last.out" | sed 's/^qiao-admin：//' | trunc 140)"
+[ "$RS" != 0 ] && grep -q "交给网关失败" "$W/last.out" && ok "它签策略并把状态包（世代号同为 3）推给新网关：拒收（发布策略退出码 ${RP}：${MP}；签名器：${MS}）" || bad "冒名世代的状态包：发布策略退出码 ${RP}：${MP}；签名器退出码 ${RS}：${MS}"
+[ "$(rc "${S2ADM[@]}" pending --dir "$W/s3evil" --unlock-file "$W/unlock" --bootstrap "$W/hybrid3.json")" != 0 ] && ok "它的管理请求：拒绝（$(tail -1 "$W/last.out" | sed 's/^qiao-admin：//' | trunc 100)）" || bad "冒名世代还能拉申请"
+newinvite x
+[ "$(qinstall x --bootstrap "$W/hybrid3.json" --trust-fingerprint "$FP3" --invite-file "$W/x.invite" --name node-x)" != 0 ] && grep -q "指纹" "$W/last.out" && ok "拿它的信任根配干净主机的指纹装设备：拒绝" || bad "冒名的信任根装上了：$(cat "$W/last.out")"
+rm -rf "${W:?}/x"
+sleep 6
+wait_ssh a2 5 && [ -z "$(problem b)$(problem a2)" ] && ok "以上尝试之后第 3 世代业务照常，B、A2 的证明有效" || bad "第 3 世代业务受了影响：$(problem b)"
+grep -rqF "$(cat "$W/unlock3")" "$W"/*.log "$OUT"/rotate* 2>/dev/null && bad "新解锁秘密出现在日志或证据里" || ok "干净主机的解锁秘密不在服务日志与证据里"
 
 say "== 9 秘密"
 UNLOCK="$(cat "$W/unlock")"

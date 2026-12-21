@@ -1,0 +1,7 @@
+		ip saddr 10.88.0.0/16 tcp dport 9100 counter packets 0 bytes 0 jump NETAVARK-HOSTPORT-SETMARK
+		ip saddr 127.0.0.1 tcp dport 9100 counter packets 0 bytes 0 jump NETAVARK-HOSTPORT-SETMARK
+		tcp dport 9100 counter packets 2 bytes 120 dnat to 10.88.0.22:80
+		tcp dport 9100  counter packets 2 bytes 120 jump NETAVARK-DN-1D8721804F16F
+		type nat hook prerouting priority dstnat; policy accept;
+		type nat hook output priority dstnat; policy accept;
+		type filter hook output priority filter - 10; policy accept;

@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# M2-B 第 2 批：路径切换、回切冷却、控制面失联与诊断（NET-01、故障表 L385～391、T26、T32、T23；PRIV-01 L326～328）。
+# 需要 root 与已启动的实验网（make lab-up）。S 管理端兼状态签名器，G 网关，A、B、C 端点；全部用编译出的命令操作。
+# 业务用真实 SSH（A→B:22，会话里每 20 毫秒一行）与模型 API（B→C:8443，HTTPS，每 50 毫秒一次），另有 A→B、A→C 的 TCP 长连接。
+# 底层直连的“断开”放在接收一侧的入口丢弃，发出的包仍在物理口上看得见（第 8 步要数）。
+#
+# 核对：
+#   1 直连 → 中继 → 冷却后回切，ROUNDS 轮（默认 20）：A↔B、B↔C 同时断直连；记转入中继、业务中断、回切的时刻，给 P50、P95；
+#     四个方向都转入中继并稳 2 秒后才恢复底层；回切不早于冷却（默认 30 秒）；第 1 轮在中继上撤回再批准，撤回照样有效；记下中继时 peers 的显示
+#   2 直连抖动：断 8 秒、通 4 秒，共 72 秒；切回直连的次数受冷却约束（不超过 3 次）；结束后 10 秒内隧道可用，
+#     同一个 SSH 会话 130 秒内续上（TCP 重传退避上限 120 秒），记 B 端的重传状态
+#   3 只停中继（G 的隧道端口不通，控制服务照常）：已建直连 A↔B 继续，只靠中继的 A↔C 中断；分别显示业务路径与中继健康；
+#     网关按配置不提供中继时显示“网关没有开启中继”
+#   4 G 整机断开并超过证明寿命：截止前直连业务继续、B 能直接发出撤回；显示“控制面离线”与安全截止；到截止停流；G 恢复后自动补取，
+#     同一个 SSH 会话续上（证明过期期间只在闸门上封住，上游保留规则）
+#   5 签名器停机：显示“签名器可能停机”与剩余时间；到期停流；恢复后已撤回的授权不复活，同一个 SSH 会话续上
+#   6 只通 HTTPS（A 的物理口丢弃全部 UDP）：诊断“没有可用数据路径”，控制面显示在线，本机撤回可用，任何地方都不显示已连接；
+#     放开后重连；再做 R6 轮（默认 10）“只通 HTTPS 20～28 秒 → 放开”，重连 P95 ≤ 10 秒（NFR-04）
+#   7 T23 只走中继：CLI 卡片与托盘的显示模型都写“经自有网关中继”与来源“本机观察”
+#   8 探测频率：A↔B 直连断开 100 秒，在 A 的物理口上数发往 B 候选地址的测试包与握手包：冷却期内没有测试包，之后按 5→20 秒退避
+#   10 重新连上、与对端核对完之前（POL-04）：A→B:22 停在“尚未与对端核对最新决定”，B 在输出也一行不交付；核对完成后同一个 SSH 会话续上
+#   11 只有 A 的证明过期（A 到 G 的控制通路断开超过证明寿命，A↔B 直连照常、B 的证明有效）：A 到截止停流；取得新证明后同一个 SSH 会话续上
+#
+# 执行顺序是 1、8、2、7、3、6、5、4、10、11（第 3 步接着用第 7 步断开的 A↔C，第 4 步结束时 G 恢复）。
+# 证明寿命用 2 分钟（签名器每 30 秒续签）：第 4、5 步要等它到期。
+# 用法：test/integration/m2b/failover_lab.sh [证据输出目录]
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+OUT="${1:-docs/evidence/M2-B/lab}"
+mkdir -p "$OUT"
+LOG="$OUT/failover_lab.txt"
+: >"$LOG"
+ROUNDS="${ROUNDS:-20}"
+R6="${R6:-10}"   # 第 6 步“只通 HTTPS → 放开”重连的轮数（NFR-04）
+COOL=30   # qiaod --promote-cooldown 的默认值（秒）
+source test/integration/lib/lab.sh
+SIGNER_ARGS=(--lifetime 2m --interval 30s)
+cleanup() {
+  lab_cleanup
+  for ns in "$A" "$B" "$C" "$G"; do in_ns "$ns" nft delete table inet fo_block 2>/dev/null || true; done
+  in_ns "$A" nft delete table inet fo_https 2>/dev/null || true
+  in_ns "$A" nft delete table inet fo_ctl 2>/dev/null || true
+  in_ns "$A" nft delete table inet fo_nosync 2>/dev/null || true
+  ip link set qlab-g up 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# ---------- 小工具 ----------
+sfield() { ctl "$1" peers --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin); v=d.get(sys.argv[1], "")
+print(str(v).lower() if isinstance(v, bool) else v)' "$2" 2>/dev/null || true; }   # 节点 字段
+peerf() { ctl "$1" peers --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+print(next((str(p.get(sys.argv[2], "")) for p in d["peers"] if p["ip"]==sys.argv[1]), ""))' "$2" "$3" 2>/dev/null || true; }   # 节点 对端地址 字段
+wait_field() { for _ in $(seq $(( $4 * 5 ))); do [ "$(sfield "$1" "$2")" = "$3" ] && return 0; sleep 0.2; done; return 1; }   # 节点 字段 期望 最长秒
+wait_proof() { for _ in $(seq 300); do [ "$(sfield "$1" proof_valid_until)" != 0 ] && [ -z "$(sfield "$1" proof_problem)" ] && return 0; sleep 0.2; done; return 1; }
+# 底层直连：两台之间的隧道 UDP 在双方入口丢弃。
+fo_init() {
+  for n in a b c; do in_ns "${NSOF[$n]}" nft -f - <<NFT
+table inet fo_block {
+  set peers { type ipv4_addr; }
+  chain in { type filter hook input priority -10; ip saddr @peers udp sport 4242 drop; }
+}
+NFT
+  done
+}
+block() { in_ns "${NSOF[$1]}" nft add element inet fo_block peers "{ $(lab_ip "$2") }"; in_ns "${NSOF[$2]}" nft add element inet fo_block peers "{ $(lab_ip "$1") }"; }
+unblock() { in_ns "${NSOF[$1]}" nft delete element inet fo_block peers "{ $(lab_ip "$2") }"; in_ns "${NSOF[$2]}" nft delete element inet fo_block peers "{ $(lab_ip "$1") }"; }
+gap() { # 记录文件 起 止（毫秒） [200]：该时段内最长的中断（毫秒）。带 200 时只算结果码为 200 的行
+  python3 - "$@" <<'PY'
+import sys
+f, t0, t1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+only200 = len(sys.argv) > 4
+ts = []
+for l in open(f):
+    p = l.split()
+    if p and (not only200 or (len(p) > 1 and p[1] == "200")):
+        ts.append(int(p[0]))
+before = [x for x in ts if x < t0]
+pts = ([before[-1]] if before else [t0]) + [x for x in ts if t0 <= x <= t1] + [t1]
+print(max(b - a for a, b in zip(pts, pts[1:])))
+PY
+}
+last_ts() { tail -n 1 "$1" 2>/dev/null | awk '{print $1}'; }
+rel() { if [ "$1" -lt 0 ]; then echo "比截止时刻早 $(( -$1 ))ms"; else echo "比截止时刻晚 $1ms"; fi; }
+grew() { local n0; n0=$(wc -l <"$1"); sleep "$2"; [ "$(wc -l <"$1")" -gt "$n0" ]; }   # 文件 秒：这段时间里有新行
+api_ok() { local t; t=$(ms); sleep "$1"; [ "$(awk -v t="$t" '$1>t && $2==200' "$W/api-client.log" | wc -l)" -gt 0 ]; }   # 秒：这段时间里模型 API 有成功应答
+tray() { # 节点 Python 表达式（status 为状态，model 为托盘显示模型）：打印结果
+  ctl "$1" peers --json >"$W/tray-status.json"
+  (cd desktop && python3 -c 'import json,sys
+from qiao_tray import model
+status=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$W/tray-status.json" "$2")
+}
+
+say "== 0 搭建：建网、网关、三台设备、状态签名器（证明寿命 2 分钟）；真实 SSH、模型 API 与 TCP 长连接"
+lab_setup
+enroll a; enroll b; enroll c
+start_qiaod a; start_qiaod b; start_qiaod c
+start_signer
+fo_init
+python3 - "${DEV[a]}" "${DEV[b]}" "${DEV[c]}" >"$W/policy.json" <<'PY'
+import json,sys
+a,b,c=sys.argv[1:4]
+print(json.dumps({"rules":[{"src":a,"dst":b,"proto":"tcp","port":22},{"src":a,"dst":b,"proto":"tcp","port":7201},
+  {"src":b,"dst":c,"proto":"tcp","port":8443},{"src":a,"dst":c,"proto":"tcp","port":7202},{"src":b,"dst":a,"proto":"tcp","port":7203}]}))
+PY
+pv() { ctl "$1" rules --json | jget policy_version; }
+v="$("${ADM[@]}" policy "${AF[@]}" --bootstrap "$W/g/bootstrap.json" --file "$W/policy.json" | tee -a "$LOG" | sed -n 's/^策略第 \([0-9]*\) 版已签署.*/\1/p')"
+for _ in $(seq 150); do [ "$(pv a)" = "$v" ] && [ "$(pv b)" = "$v" ] && [ "$(pv c)" = "$v" ] && [ "$(sfield a proof_valid_until)" != 0 ] && [ "$(sfield b proof_valid_until)" != 0 ] && [ "$(sfield c proof_valid_until)" != 0 ] && break; sleep 0.2; done
+chmod 755 "$W" "$BIN"
+mkdir -p "$W/ssh" /run/sshd; chmod 755 "$W/ssh"
+ssh-keygen -q -t ed25519 -N '' -f "$W/ssh/host"; ssh-keygen -q -t ed25519 -N '' -f "$W/ssh/id"
+cp "$W/ssh/id.pub" "$W/ssh/authorized_keys"; chmod 644 "$W/ssh/authorized_keys"
+ip netns exec "$B" /usr/sbin/sshd -D -e -p 22 -o "ListenAddress=${VIP[b]}" -h "$W/ssh/host" -o "AuthorizedKeysFile=$W/ssh/authorized_keys" \
+  -o PidFile=none -o UsePAM=no -o StrictModes=no -o PasswordAuthentication=no -o ClientAliveInterval=0 2>>"$W/sshd.log" & PIDS+=($!)
+SSH=(in_ns "$A" ssh -i "$W/ssh/id" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=3 -o LogLevel=ERROR -o ServerAliveInterval=0 "root@${VIP[b]}")
+ssh_stream() { # 名称：A→B 的 SSH 会话每 20 毫秒输出一行，A 上逐行记下收到的毫秒时刻
+  : >"$W/ssh-$1.log"
+  ( "${SSH[@]}" 'while :; do echo t; sleep 0.02; done' 2>/dev/null | python3 -u -c 'import sys,time
+for l in sys.stdin: print(int(time.time()*1000), flush=True)' >>"$W/ssh-$1.log" ) & PIDS+=($!)
+  for _ in $(seq 50); do [ "$(wc -l <"$W/ssh-$1.log")" -ge 5 ] && return 0; sleep 0.1; done; return 1
+}
+TOKEN="lab-token-$(head -c 15 /dev/urandom | base64 | tr -d '/+=')"
+printf '%s' "$TOKEN" >"$W/api.token"; chmod 600 "$W/api.token"
+ip netns exec "$C" python3 "$LIB/modelapi.py" api "${VIP[c]}" 8443 "$W/api-cert" "$W/api.token" "$W/api-access.log" 2>>"$W/api.err" & PIDS+=($!)
+for _ in $(seq 50); do [ -s "$W/api-cert/api.crt" ] && in_ns "$C" ss -ltn "sport = :8443" | grep -q LISTEN && break; sleep 0.1; done
+ip netns exec "$B" python3 "$LIB/flow.py" serve "${VIP[b]}" 7201 "$W/ts-7201.log" & PIDS+=($!)
+ip netns exec "$C" python3 "$LIB/flow.py" serve "${VIP[c]}" 7202 "$W/ts-7202.log" & PIDS+=($!)
+ip netns exec "$A" python3 "$LIB/tcp.py" serve "${VIP[a]}" 7203 & PIDS+=($!)
+ID22="$(grant a b 22 permanent)" || bad "A→B:22 授权失败"
+ID01="$(grant a b 7201 permanent)" || bad "A→B:7201 授权失败"
+IDBC="$(grant b c 8443 permanent)" || bad "B→C:8443 授权失败"
+ID02="$(grant a c 7202 permanent)" || bad "A→C:7202 授权失败"
+ID03="$(grant b a 7203 permanent)" || bad "B→A:7203 授权失败"
+ssh_stream main || bad "A→B:22 的 SSH 会话没有建立"
+ip netns exec "$B" python3 "$LIB/modelapi.py" client "${VIP[c]}" 8443 "$W/api-cert/api.crt" "$W/api.token" 0.05 "$W/api-client.log" & PIDS+=($!)
+ip netns exec "$A" python3 "$LIB/flow.py" pump "${VIP[b]}" 7201 0.02 "$W/tp-7201.state" & PIDS+=($!)
+ip netns exec "$A" python3 "$LIB/flow.py" pump "${VIP[c]}" 7202 0.05 "$W/tp-7202.state" & PIDS+=($!)
+tcount() { awk '{print $2}' "$W/ts-$1.log" 2>/dev/null || echo 0; }
+tflowing() { local t0; t0=$(tcount "$1"); for _ in $(seq $(( $2 * 10 ))); do [ "$(tcount "$1")" != "$t0" ] && return 0; sleep 0.1; done; return 1; }   # 端口 最长秒
+tsilent() { local t0; t0=$(tcount "$1"); sleep "$2"; [ "$(tcount "$1")" = "$t0" ]; }
+ssh_bk() { in_ns "$B" ss -tnio state established '( sport = :22 )' | grep -o 'rto:[0-9]*\|backoff:[0-9]*\|unacked:[0-9]*' | tr '\n' ' '; }   # B 端各 SSH 连接的重传状态
+ssh_back() { # 会话名 起点毫秒 说明：同一个 SSH 会话 130 秒内续上（TCP 重传退避上限 120 秒）
+  local ok=0; for _ in $(seq 65); do grew "$W/ssh-$1.log" 2 && { ok=1; break; }; done
+  [ "$ok" = 1 ] && ok "同一个 SSH 会话在$3 $(( $(ms) - $2 ))ms 续上：上游没有删掉这条连接的状态跟踪" || bad "$3同一个 SSH 会话 130 秒内没有续上（B 端：$(ssh_bk)）"
+}
+for p in "${VIP[b]} a" "${VIP[c]} b" "${VIP[c]} a"; do set -- $p; wait_path "$2" "$1" direct 20 >/dev/null || bad "$2 到 $1 没有直连"; done
+api_ok 2 && tflowing 7201 5 && tflowing 7202 5 && grew "$W/ssh-main.log" 1 && ok "四种业务都在跑，三对设备都是直连" || bad "业务没有都跑起来"
+[ "$(sfield a control)" = online ] && [ "$(sfield a relay)" = available ] && [ "$(sfield a signer)" = ok ] && ok "A 显示：控制面在线、可经网关中继、签名器正常" \
+  || bad "A 的健康项：control=$(sfield a control) relay=$(sfield a relay) signer=$(sfield a signer)"
+
+# ---- 调试：只重复第 8 步 ----
+K="${K:-12}"
+ip netns exec "$A" python3 "$LIB/probewatch.py" eth0 "$AIP" "$BIP" 4242 "$W/probes.log" & PIDS+=($!)
+ip netns exec "$A" python3 "$LIB/probewatch.py" eth0 "$AIP" "$(lab_ip g)" 4242 "$W/tog.log" & PIDS+=($!)
+trap 'cp "$W"/a.qiaod.log "$W"/b.qiaod.log "$W"/probes.log "$W"/tog.log "$OUT"/ 2>/dev/null; cleanup' EXIT
+for k in $(seq "$K"); do
+  sleep 1; tb=$(ms); block a b
+  wait_path a "${VIP[b]}" relay 20 >/dev/null || say "  第 $k 遍：A 没有转入中继"
+  tr=$(ms); sleep 100; unblock a b
+  rounds="$(awk -v tr="$tr" '$2=="test" && $1>=tr {printf "%.1f ", ($1-tr)/1000}' "$W/probes.log")"
+  say "  第 $k 遍 tb=$tb tr=$tr 测试包（秒）：$rounds"
+  wait_path a "${VIP[b]}" direct 60 >/dev/null || say "  第 $k 遍：没有回直连"
+  sleep "${GAPS:-5}"
+done

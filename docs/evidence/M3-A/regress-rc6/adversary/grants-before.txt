@@ -1,0 +1,8 @@
+a request req-8f48ff9b8356fce873994f9b withdrawn False
+a request req-b56185ead983380e69242007 allowed True
+a request req-f832c14a930cf544cc60ec4b allowed True
+b inbox req-7ccb7d749ea38e60dc5ce894 approved False
+b inbox req-8f48ff9b8356fce873994f9b withdrawn False
+b inbox req-b56185ead983380e69242007 approved True
+b inbox req-f832c14a930cf544cc60ec4b approved True
+c request req-7ccb7d749ea38e60dc5ce894 allowed False

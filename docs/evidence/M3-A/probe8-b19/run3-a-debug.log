@@ -1,0 +1,38 @@
+time=2026-12-12T16:01:15.295Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=none to=direct
+time=2026-12-12T16:01:15.295Z level=INFO msg=数据路径变化 peer=dev-8fb8c75d04d9c94ce213a4cd from=none to=direct
+time=2026-12-12T16:01:30.145Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=direct to=relay
+time=2026-12-12T16:01:59.444Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=369456056
+time=2026-12-12T16:02:04.464Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=369456056
+time=2026-12-12T16:02:14.505Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=369456056
+time=2026-12-12T16:02:34.535Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=369456056
+time=2026-12-12T16:02:54.686Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=369456056
+time=2026-12-12T16:03:15.145Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=relay to=direct
+time=2026-12-12T16:03:30.140Z level=WARN msg="QIAODEBUG closeTunnel evicts lighthouse cache" vpnAddrs=[10.77.0.3] localIndex=369456056
+time=2026-12-12T16:03:30.145Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=direct to=none
+time=2026-12-12T16:03:31.145Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=none to=relay
+time=2026-12-12T16:04:00.246Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=1646798642
+time=2026-12-12T16:04:05.274Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=1646798642
+time=2026-12-12T16:04:15.357Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=1646798642
+time=2026-12-12T16:04:35.491Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=1646798642
+time=2026-12-12T16:04:55.658Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=1646798642
+time=2026-12-12T16:05:15.663Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=1646798642
+time=2026-12-12T16:05:16.145Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=relay to=direct
+time=2026-12-12T16:05:30.140Z level=WARN msg="QIAODEBUG closeTunnel evicts lighthouse cache" vpnAddrs=[10.77.0.3] localIndex=1646798642
+time=2026-12-12T16:05:30.146Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=direct to=none
+time=2026-12-12T16:05:30.871Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=none to=relay
+time=2026-12-12T16:06:00.244Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=3477242852
+time=2026-12-12T16:06:05.286Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=3477242852
+time=2026-12-12T16:06:15.388Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=3477242852
+time=2026-12-12T16:06:35.551Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=3477242852
+time=2026-12-12T16:06:55.696Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=3477242852
+time=2026-12-12T16:07:15.841Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=3477242852
+time=2026-12-12T16:07:15.889Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=relay to=direct
+time=2026-12-12T16:07:30.639Z level=WARN msg="QIAODEBUG closeTunnel evicts lighthouse cache" vpnAddrs=[10.77.0.3] localIndex=3477242852
+time=2026-12-12T16:07:30.970Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=direct to=relay
+time=2026-12-12T16:08:00.760Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=0 localIndex=4138354299
+time=2026-12-12T16:08:05.811Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=0 localIndex=4138354299
+time=2026-12-12T16:08:15.913Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=0 localIndex=4138354299
+time=2026-12-12T16:08:35.968Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=4138354299
+time=2026-12-12T16:08:56.032Z level=WARN msg="QIAODEBUG promote round" vpnAddr=10.77.0.3 direct=false candidates=1 localIndex=4138354299
+time=2026-12-12T16:09:16.146Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=relay to=direct
+time=2026-12-12T16:09:31.146Z level=INFO msg=数据路径变化 peer=dev-96e18e97b287c1e41ea1014e from=direct to=relay

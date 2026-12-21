@@ -144,7 +144,13 @@ func installRelease(args []string) (int, error) {
 	r := newReleaseFlags("install", "发行目录 --component 组件 [--release-root-fingerprint 指纹]")
 	component := r.fs.String("component", "", "要装的组件："+strings.Join(release.Components, "、"))
 	platform := r.fs.String("platform", "linux-"+runtime.GOARCH, "平台")
+	stateDir := r.fs.String("state-dir", "", "组件的状态目录不在默认位置（/var/lib/qiao/{client,gateway,admin}）时给出：为提到默认目录的服务单元生成覆盖文件（<单元>.d/"+release.DropinName+"），升级与回退时自动跟着重新生成；给默认目录则删掉覆盖文件；不给则保持原样")
 	pos := cli.ParseFlags(r.fs, args, 1)
+	if *stateDir != "" {
+		if err := release.ValidStateDir(*stateDir); err != nil {
+			return cli.ExitUsage, err
+		}
+	}
 	if _, err := componentOf(*component); err != nil {
 		return cli.ExitUsage, err
 	}
@@ -193,6 +199,18 @@ func installRelease(args []string) (int, error) {
 		fmt.Printf("注意：替换了原有的 %s\n", p)
 	}
 	printKept(*r.root, res.KeptUnits)
+	if *stateDir != "" {
+		wrote, err := release.SetStateDir(*r.root, res, *stateDir)
+		if err != nil {
+			return cli.ExitFailed, fmt.Errorf("程序已装好，但生成状态目录的单元覆盖文件失败：%w", err)
+		}
+		if len(wrote) > 0 {
+			fmt.Printf("状态目录 %s：已为 %s 生成覆盖文件（/%s/<单元>.d/%s）。运行各命令时也要给同一个目录（--dir）。\n",
+				*stateDir, strings.Join(wrote, "、"), release.UnitDir, release.DropinName)
+		} else if *stateDir == release.DefaultStateDirs[res.Component] {
+			fmt.Printf("状态目录 %s 是默认位置：单元不需要覆盖文件。\n", *stateDir)
+		}
+	}
 	next := map[string]string{
 		"qiao-gateway": "qiao-install gateway（登记信任根、建库、输出引导文件）",
 		"qiao-client":  "qiao-install client（入网），再 systemctl enable --now qiao-guard.service qiaod.service（qiao-guard 在开机时、网络上线之前装入出站保护）",

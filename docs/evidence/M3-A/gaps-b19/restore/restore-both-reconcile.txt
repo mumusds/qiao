@@ -1,0 +1,6 @@
+✓ 证据  /var/tmp/qiao-regress-gap/restore/tmp.3Of824gVhu/cp/latest.json（最新确认记录）
+基准    /var/tmp/qiao-regress-gap/restore/tmp.3Of824gVhu/cp/latest.json：状态序号 106；策略 108、成员 106、撤销 102
+登记簿  活跃 4 台、已撤销 1 台；补登 2 台、更新 0 台
+新的一版  状态序号 206；策略 208、成员 206、撤销 202
+管理端已解除恢复模式。
+→ 重新启动状态签名器（qiao-admin signer），由它发布新的一版。

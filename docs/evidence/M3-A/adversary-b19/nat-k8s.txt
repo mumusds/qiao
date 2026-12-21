@@ -1,0 +1,9 @@
+-A PREROUTING -m comment --comment "kubernetes service portals" -j KUBE-SERVICES
+-A PREROUTING -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+-A OUTPUT -m comment --comment "kubernetes service portals" -j KUBE-SERVICES
+-A OUTPUT -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT
+-A CNI-DN-99387386ee9a3d1c6676b -s 10.42.0.0/24 -p tcp -m tcp --dport 9102 -j CNI-HOSTPORT-SETMARK
+-A CNI-DN-99387386ee9a3d1c6676b -s 127.0.0.1/32 -p tcp -m tcp --dport 9102 -j CNI-HOSTPORT-SETMARK
+-A CNI-DN-99387386ee9a3d1c6676b -p tcp -m tcp --dport 9102 -j DNAT --to-destination 10.42.0.2:80
+-A KUBE-NODEPORTS -d 127.0.0.0/8 -p tcp -m comment --comment "default/web" -m tcp --dport 30100 -m nfacct --nfacct-name  localhost_nps_accepted_pkts -j KUBE-EXT-LOLE4ISW44XBNF3G
+-A KUBE-NODEPORTS -p tcp -m comment --comment "default/web" -m tcp --dport 30100 -j KUBE-EXT-LOLE4ISW44XBNF3G

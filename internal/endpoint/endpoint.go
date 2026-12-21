@@ -24,6 +24,15 @@ import (
 	"github.com/mumusds/qiao/internal/keystore"
 )
 
+// 客户端状态目录里数据库之外的文件（本包与 freshness、hostnet 写的 .json、.cbor、guard.nft）的格式版本，
+// 记在 format.json（store.CheckFormat；ADR 0028“限度”）。改这些文件的格式时：
+//   - 只加旧程序会忽略的内容、旧程序照样读得对：StateFormat 加一，StateFormatMinReader 不动；
+//   - 旧程序会读错：两个都抬到新版本，并在 ADR 0028 写明回退时要换回快照。
+const (
+	StateFormat          = 1
+	StateFormatMinReader = 1
+)
+
 const (
 	fileBootstrap = "bootstrap.json"
 	fileAuth      = "auth.key"

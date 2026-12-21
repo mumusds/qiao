@@ -348,10 +348,21 @@ func Activate(root string, res *Installed) error {
 		return err
 	}
 	res.KeptUnits = nil
+	// 状态目录不在默认位置的安装（statedir.go）：覆盖文件跟着这个版本的单元重新生成。
+	stateDir, err := componentStateDir(root, res.Units)
+	if err != nil {
+		return err
+	}
 	for _, u := range res.Units {
 		data, err := os.ReadFile(filepath.Join(root, res.Dir, "systemd", u))
 		if err != nil {
 			return err
+		}
+		// 覆盖文件对每个单元都重新生成，不管单元文件本身这次换不换（没变、或管理员改过而保留）。
+		if stateDir != "" {
+			if _, err := writeDropin(root, res.Component, u, data, stateDir); err != nil {
+				return err
+			}
 		}
 		p := filepath.Join(units, u)
 		have, err := os.ReadFile(p)

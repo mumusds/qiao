@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -642,4 +643,103 @@ func TestMaintenancePage(t *testing.T) {
 	s.net.backup = &gwsync.BackupRecord{MadeAt: s.clock().Unix(), StateSeq: 43, Detail: "解密：<b>秘密不对</b>"}
 	_, page, _ = adm.get("/maintenance")
 	want(t, page, "读不出本机的发布信任：权限不够 &lt;x&gt;", `<span class="chip bad">没通过</span> 解密：&lt;b&gt;秘密不对&lt;/b&gt;`)
+}
+
+// 表单式规则编辑（ADR 0014 修订）：一行一条规则，无脚本；与 JSON 文本框写成同一种草稿、走同一条提交路径。
+func TestRuleFormEditor(t *testing.T) {
+	s := newSite(t)
+	seed(s)
+	op := s.user("op@x.test", auth.RoleOperator)
+	_, page, _ := op.get("/policy")
+	// 现有规则摆成一行（来源、目的选中，端口与上限填好），后面有空行；JSON 文本框仍在。
+	want(t, page, `name="mode" value="form"`, `<option value="dev-a" selected>开发笔记本 · 10.77.0.2</option>`,
+		`<option value="dev-b" selected>推理机 · 10.77.0.3</option>`, `name="port" type="text" inputmode="numeric" maxlength="5" size="6" value="22"`,
+		`value="1h"`, `name="del" value="1"`, `name="del" value="5"`, `<textarea id="body" name="body"`, "再加几行")
+	if strings.Contains(page, `name="del" value="6"`) {
+		t.Error("空行多于 4 行")
+	}
+	if strings.Contains(page, "<script") {
+		t.Error("策略页出现了脚本")
+	}
+	// 设备名里的标记被转义（evilName 在下拉里）
+	if strings.Contains(page, evilName) {
+		t.Error("设备名没有转义")
+	}
+	form := func(rows [][5]string, extra url.Values) url.Values {
+		v := url.Values{"head": {"3:0"}, "mode": {"form"}}
+		for _, r := range rows {
+			v.Add("src", r[0])
+			v.Add("dst", r[1])
+			v.Add("proto", r[2])
+			v.Add("port", r[3])
+			v.Add("max", r[4])
+		}
+		for k, x := range extra {
+			v[k] = x
+		}
+		return v
+	}
+	rows := [][5]string{{"dev-a", "dev-b", "tcp", "22", "1h"}, {"dev-a", "dev-b", "tcp", "8080", ""}, {"*", "*", "any", "", ""},
+		{"dev-b", "dev-a", "udp", "*", "permanent"}, {"", "", "tcp", "", ""}}
+
+	// “再加几行”：不保存，填过的行原样回来，后面多出空行。
+	code, page, _ := op.post("/policy", "/policy/drafts", form(rows, url.Values{"more": {"1"}, "note": {"加 8080"}}))
+	if code != 200 || len(s.net.drafts) != 0 {
+		t.Fatalf("再加几行不该保存：%d，草稿 %d 份", code, len(s.net.drafts))
+	}
+	want(t, page, `value="8080"`, `name="del" value="9"`, "加 8080", `<details class="card fold" open>`)
+	if strings.Contains(page, `name="del" value="10"`) {
+		t.Error("再加几行加多了")
+	}
+
+	// 一行填错：400，说明第几行，填过的内容都留着，不保存。
+	bad := append([][5]string{}, rows...)
+	bad[1][3] = "99999"
+	code, page, _ = op.post("/policy", "/policy/drafts", form(bad, nil))
+	if code != 400 || len(s.net.drafts) != 0 {
+		t.Fatalf("端口填错：%d", code)
+	}
+	want(t, page, "没有保存", "第 2 行：端口须在 1～65535", `value="99999"`)
+	half := append([][5]string{}, rows...)
+	half[4] = [5]string{"dev-a", "", "tcp", "80", ""}
+	if code, page, _ = op.post("/policy", "/policy/drafts", form(half, nil)); code != 400 || !strings.Contains(page, "第 5 行：来源与目的都要选") {
+		t.Errorf("只选了来源：%d", code)
+	}
+	// 字段个数对不上：拒绝。
+	v := form(rows, nil)
+	v["max"] = v["max"][:2]
+	if code, _, _ = op.post("/policy", "/policy/drafts", v); code != 400 {
+		t.Errorf("字段个数对不上：%d", code)
+	}
+
+	// 勾掉第 1 行，其余提交：空行不算；any 的端口留空即 *；写成的草稿与 JSON 填法相同。
+	code, _, loc := op.post("/policy", "/policy/drafts", form(rows, url.Values{"del": {"1"}, "note": {"去掉 22，加 8080"}}))
+	if code != 303 || loc != "/policy?submitted=1" {
+		t.Fatalf("表单提交：%d %s", code, loc)
+	}
+	got := s.net.drafts[0]
+	wantRules := []control.DraftRule{{Src: "dev-a", Dst: "dev-b", Proto: "tcp", Port: 8080}, {Src: "*", Dst: "*", Proto: "any", Port: core.RulePortAny},
+		{Src: "dev-b", Dst: "dev-a", Proto: "udp", Port: core.RulePortAny, Max: "permanent"}}
+	if !reflect.DeepEqual(got.Rules, wantRules) || got.Note != "去掉 22，加 8080" || got.Author != "op@x.test" {
+		t.Fatalf("草稿内容不对：%+v", got)
+	}
+	if s.net.signed != 0 {
+		t.Error("网站触发了签署")
+	}
+	// Head 核对照旧：基于旧状态再提交得到 409，行内容留着。
+	code, page, _ = op.post("/policy", "/policy/drafts", form(rows, nil))
+	if code != 409 || !strings.Contains(page, "没有保存") || !strings.Contains(page, `value="8080"`) {
+		t.Errorf("冲突：%d", code)
+	}
+	// 只读角色不能用表单提交。
+	ro := s.user("ro@x.test", auth.RoleAuditor)
+	if code, _, _ := ro.post("/account", "/policy/drafts", form(rows, url.Values{"head": {"3:1"}})); code != 403 {
+		t.Errorf("只读提交：%d", code)
+	}
+	// 规则里有已不在册的设备：下拉里原样留一个选项，不悄悄换成别的。
+	s.net.mu.Lock()
+	s.net.policy.Rules = append(s.net.policy.Rules, gwsync.RuleView{SrcID: "dev-gone", DstID: "dev-b", Proto: "udp", Port: 0})
+	s.net.mu.Unlock()
+	_, page, _ = op.get("/policy")
+	want(t, page, `<option value="dev-gone" selected>不在册：dev-gone</option>`, `value="*"`)
 }

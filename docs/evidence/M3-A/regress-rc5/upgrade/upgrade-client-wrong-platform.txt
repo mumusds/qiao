@@ -1,0 +1,6 @@
+发行：v1.0.0-rc.1（序号 2，提交 082782e4694448bc4dd6b3e52614da77f90fbd93）
+签名：发布根第 1 版的发布密钥，1 把里至少 1 把
+清单到期：2027-12-12T13:01:22Z；最低安全版本：v0.9.0
+发布根指纹（本机保存）：
+  SHA256:b8083a612475391c6bcdd4c63fc2c200742eb22bc10997b648029b21c566fea3
+qiao-install：新版本自检不过，没有停服务，什么都没改：qiaod version：fork/exec /var/tmp/qiao-regress-rc5/upgrade/tmp.VlTANvKBud/root-a/opt/qiao/qiao-client/releases/v1.0.0-rc.1/bin/qiaod: exec format error

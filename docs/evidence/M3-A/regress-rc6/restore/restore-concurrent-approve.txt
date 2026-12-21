@@ -1,0 +1,2 @@
+qiao-admin：网关上没有编号为 enr-32ecdf6cbe2841b8ed0c0b0e 的待批申请
+{"device_id":"dev-cc1677a533118f158a92f0aa","enrollment_id":"enr-32ecdf6cbe2841b8ed0c0b0e"}
