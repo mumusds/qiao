@@ -82,7 +82,10 @@ func (c OTPConfig) withDefaults() OTPConfig {
 }
 
 // migrationOTP：入口行记批准方式。失败计数与已用时间步放在 meta（键以 otp 开头）。
-var migrationOTP = store.Migration{Version: 7, SQL: `
+//
+// 只增不改（store.Migration.Additive；ADR 0028“限度”）：via 只是给人看的标注，判定不读它；不认识它的上一版程序
+// 照原样读写入口行。回退到上一版期间重新批准的行不会改这一列，标注可能停在旧值，不影响放行与否。
+var migrationOTP = store.Migration{Version: 7, Additive: true, SQL: `
 ALTER TABLE inbound ADD COLUMN via TEXT NOT NULL DEFAULT '';
 `}
 
