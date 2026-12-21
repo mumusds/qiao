@@ -18,6 +18,7 @@ import (
 	"github.com/mumusds/qiao/internal/core"
 	"github.com/mumusds/qiao/internal/grants"
 	"github.com/mumusds/qiao/internal/ipc"
+	"github.com/mumusds/qiao/internal/keystore"
 )
 
 // 授权相关的命令不持有密钥，也不直接读写状态目录：全部经 qiaod 的本机受限接口（Unix 套接字）。
@@ -417,7 +418,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 	// 没登记的保持零值（下面统一按零值判断），所以用变量而不是各处判空指针。
 	var id, dur, portArg, to, subm, edit, cancel, direction, peer, expect, fromFile, note string
 	proto, filter, limit := "tcp", "all", 50
-	var nonInteractive, draft, yes, del, follow bool
+	var nonInteractive, draft, yes, del, follow, otp bool
+	var otpFile string
 	withID := func() { fs.StringVar(&id, "id", "", "申请编号") }
 	withFor := func(text string) { fs.StringVar(&dur, "for", "", text) }
 	withScope := func() {
@@ -436,6 +438,8 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 		fs.StringVar(&cancel, "cancel", "", "撤回这条申请（草稿则取消）")
 		fs.StringVar(&filter, "filter", "all", "不带其他选项时列出出口策略：all、pending、allowed 或 ended")
 		fs.StringVar(&note, "note", "", "申请说明：写给对方的一句话，至多 200 个字符（可选；--edit 时给空串表示删除）")
+		fs.BoolVar(&otp, "otp", false, "附上目的设备的六位动态码（在终端上隐藏输入）：对方已启用凭动态码批准时不必等人点接受；只限具体端口")
+		fs.StringVar(&otpFile, "otp-file", "", "同 --otp，但从一个仅属主可读的文件读动态码（脚本用）")
 	case "out", "inbox", "in":
 		fs.StringVar(&filter, "filter", "all", "all、pending、allowed 或 ended")
 	case "show", "check":
@@ -555,11 +559,73 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 		wantProto, wantPort, err = parsePort(proto, portArg)
 		return err
 	}
+	// withOTP 给一次提交附上目的设备的动态码（勘误 D4），提交后等几秒看对方是否已凭它批准。
+	// 动态码不从命令行参数读（OPS-01）：终端上隐藏输入，或从仅属主可读的文件读。
+	withOTP := func(op ipc.Op) error {
+		if !otp && otpFile == "" {
+			return do(op)
+		}
+		if op.Kind == ipc.OpDraft {
+			return usageErr("草稿不发出，不能带动态码；提交时再给")
+		}
+		var code []byte
+		var err error
+		if otpFile != "" {
+			code, err = keystore.ReadSecretFile(otpFile)
+		} else {
+			code, err = cli.ReadHidden("目的设备的六位动态码（输入时不显示）：")
+		}
+		if err != nil {
+			return err
+		}
+		op.OTP = strings.TrimSpace(string(code))
+		// 记下此刻的事件序号：之后出现的“没有凭动态码通过”才是这一次的。
+		var seq int64
+		if evs, err := c.Events(ctx, 0, 0); err == nil {
+			for _, e := range evs {
+				seq = max(seq, e.Seq)
+			}
+		}
+		res, err := c.Do(ctx, op)
+		if err := done(res, err); err != nil {
+			return err
+		}
+		// 等结果：对方批准（来源端验到生效回执）、对方没有凭码批准，或码过期前一直没送到（qiaod 留它 60 秒）。
+		refused := false
+		for deadline := time.Now().Add(70 * time.Second); !refused && time.Now().Before(deadline); {
+			time.Sleep(300 * time.Millisecond)
+			st, err := c.Status(ctx)
+			if err != nil {
+				return err
+			}
+			r := findRow(st.Outbound, res.RequestID)
+			if r != nil && r.State == grants.StAllowed {
+				if !*asJSON {
+					fmt.Println("对方已凭动态码批准，现在可以访问。")
+					next := "用完后取消，对方随即去掉这条规则：qiaoctl request --cancel " + res.RequestID
+					if sty := cli.StyleFor(os.Stdout); sty.On {
+						next = sty.Dim("→ " + next)
+					}
+					fmt.Println(next)
+				}
+				return nil
+			}
+			if r == nil || r.State != grants.StRequested {
+				break // 已被拒绝、取消或改动：不再等
+			}
+			if evs, err := c.Events(ctx, seq, 0); err == nil {
+				for _, e := range evs {
+					refused = refused || (e.Kind == grants.EvOTPRefused && e.Subject == res.RequestID)
+				}
+			}
+		}
+		return ipc.Errf(ipc.CodeFailed, "申请已发出，但没有凭动态码通过。可能的原因：码不对或已过期；这个码刚用过（同一个码只能用一次，等认证器换下一个）；对方没有启用；一直没送到；对方已暂时锁定动态码。申请仍在等对方处理；要再试，先取消这条（qiaoctl request --cancel %s）再带新的动态码申请", res.RequestID)
+	}
 	switch cmd {
 	case "request", "out":
 		switch {
 		case subm != "":
-			return do(ipc.Op{Kind: ipc.OpSubmit, ID: subm})
+			return withOTP(ipc.Op{Kind: ipc.OpSubmit, ID: subm})
 		case cancel != "":
 			return do(ipc.Op{Kind: ipc.OpCancel, ID: cancel})
 		case edit != "":
@@ -594,7 +660,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 					op.Port = int(r.Port) // 只改协议：端口照旧
 				}
 			}
-			return do(op)
+			return withOTP(op)
 		case to != "":
 			if err := scopeArgs(); err != nil {
 				return err
@@ -607,7 +673,7 @@ func grantCmd(cmd string, fs *flag.FlagSet, parse func(int) []string, cl func() 
 			if note != "" {
 				op.Note = &note
 			}
-			return do(op)
+			return withOTP(op)
 		}
 		st, err := c.Status(ctx)
 		if err != nil {

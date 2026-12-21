@@ -24,6 +24,7 @@ import (
 	"github.com/mumusds/qiao/internal/peerctl"
 	"github.com/mumusds/qiao/internal/preflight"
 	"github.com/mumusds/qiao/internal/store"
+	"github.com/mumusds/qiao/internal/totp"
 	"github.com/mumusds/qiao/internal/tunnel"
 )
 
@@ -127,7 +128,20 @@ type daemon struct {
 	sendBusy bool
 	sendMore bool
 	gwReset  gwReset
+	// otpOnce：操作者随申请给出的目的设备动态码（勘误 D4），键是申请编号。只在内存，随这份申请送给对端：
+	// 对端收下（无论结果）即丢掉；连不上时留着随下一轮重送再带，过了 otpKeep 还没送到也丢掉（码已过期）。
+	// 不进待发队列、不进日志。
+	otpOnce map[string]otpOnce
 }
+
+type otpOnce struct {
+	code string
+	rev  uint64
+	at   time.Time
+}
+
+// otpKeep 是动态码在内存里等待送出的最长时间：一个时间步加一步偏差之后它必然失效。
+const otpKeep = 60 * time.Second
 
 // retryState 是到一个对端的退避重试（规格 L328）：间隔从探测周期起每次翻倍，到 --retry-interval-max 为止。
 type retryState struct {
@@ -216,7 +230,10 @@ type peerResp struct {
 }
 
 type sendResult struct {
-	o         grants.Outgoing
+	o grants.Outgoing
+	// otp 非空：这份申请带着这个动态码；dialed：已连上对端（码可能已被对方收到并用掉）。只在内存，不写日志。
+	otp       string
+	dialed    bool
 	status    int
 	reply     []byte
 	replyKind int
@@ -514,6 +531,10 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 		m.resp <- peerResp{status: peerctl.StatusRetry} // 可能只是本机还没同步到新策略
 		return
 	}
+	if m.kind == grants.KindRequestOTP {
+		d.onRequestOTP(ctx, id, m)
+		return
+	}
 	reply, rk, changed, err := d.book.Handle(ctx, d.world(), id, m.kind, m.raw)
 	if err != nil {
 		// 同一对端的拒收一分钟只记一条，其间的次数并在下一条里：不让一台对端反复送坏对象把日志写满。
@@ -543,6 +564,59 @@ func (d *daemon) onPeerMsg(ctx context.Context, m peerMsg) {
 	}
 }
 
+// onRequestOTP 处理对端送来的“申请 + 动态码”（勘误 D4、ADR 0030）。申请照常收下；码正确且条件齐备时由本机批准，
+// 之后与操作者批准走同一条路：下发、读回、签回执。应答里带回执（已生效）或“没有凭动态码批准”（不说原因）。
+// 动态码不写日志。
+func (d *daemon) onRequestOTP(ctx context.Context, id string, m peerMsg) {
+	if len(m.raw) <= totp.Digits {
+		m.resp <- peerResp{status: peerctl.StatusReject}
+		return
+	}
+	code, raw := string(m.raw[:totp.Digits]), m.raw[totp.Digits:]
+	if d.halt() != "" {
+		// 时钟失信或本机库写不进，业务全部暂停：动态码按时间算，这时不验码也不批准。申请照常收下，留给人处理。
+		code = ""
+	}
+	reply, rk, changed, res, err := d.book.HandleRequestOTP(ctx, d.world(), id, raw, code)
+	if err != nil {
+		d.log.Info("未采用对端送来的对象", "peer", id, "kind", grants.KindRequest, "error", err)
+		m.resp <- peerResp{status: rejectStatus(err)}
+		return
+	}
+	_, ip, _ := d.peerInfo(id)
+	if res.Locked != 0 {
+		d.log.Warn("动态码连续输错，凭动态码批准已暂时锁定；人工批准不受影响", "peer", id, "until", time.Unix(res.Locked, 0).Format(time.RFC3339))
+		until := time.Unix(res.Locked, 0).Format("01-02 15:04")
+		detail := fmt.Sprintf("%s 连续输错动态码，它的凭动态码批准已锁定到 %s；人工批准不受影响", ip, until)
+		if res.LockedAll {
+			detail = fmt.Sprintf("各设备输错动态码的总次数已到上限（最近一次来自 %s），本机对所有设备的凭动态码批准已锁定到 %s；人工批准不受影响", ip, until)
+		}
+		if _, err := d.book.AddEvent(ctx, grants.EvOTPLocked, fmt.Sprintf("otp-lock/%s/%d", id, res.Locked), id, detail, true); err != nil {
+			d.log.Warn("记录事件失败", "error", err)
+		}
+	}
+	if changed {
+		d.recompute(ctx) // 新批准在这里下发、读回并签回执；旧修订上的批准作废也在这里收紧
+	}
+	if res.Approved {
+		if r, rerr := d.book.InRow(ctx, res.RequestID); rerr == nil {
+			d.log.Info("已凭动态码批准入站申请", "request", r.RequestID, "peer", id, "proto", r.Proto, "port", r.Port, "applied", r.Applied)
+			detail := fmt.Sprintf("已凭动态码允许 %s 访问本机 %s；可随时撤回", ip, control.ScopeText(r.Proto, r.Port, false))
+			if _, err := d.book.AddEvent(ctx, grants.EvOTPApproved, fmt.Sprintf("otp/%s/%d", r.RequestID, r.Revision), r.RequestID, detail, true); err != nil {
+				d.log.Warn("记录事件失败", "error", err)
+			}
+		}
+		// 已生效的话把回执放在同一条连接的应答里：来源端立刻显示“已允许”。
+		reply, rk, _, _ = d.book.Handle(ctx, d.world(), id, grants.KindRequest, raw)
+	}
+	if len(reply) == 0 && !res.Approved {
+		rk = grants.KindOTPRefused
+	}
+	m.resp <- peerResp{status: peerctl.StatusOK, reply: reply, replyKind: rk}
+	d.kickSend(ctx)
+	d.noteRequests(ctx)
+}
+
 type rejectNote struct {
 	at time.Time
 	n  int
@@ -564,6 +638,7 @@ func rejectStatus(err error) int {
 // 拿它拨号会立即失败，通知要等到下一次路径探测才发出（M2-B 实测：撤回后约 0.4～1 秒，探测周期为 5 秒时最长 5 秒；
 // 规格 L277“在同一次阻断操作中立即触发推送”）。
 func (d *daemon) kickSend(ctx context.Context) {
+	d.otpSweep(ctx)
 	if d.sendBusy {
 		d.sendMore = true
 		return
@@ -585,6 +660,22 @@ func (d *daemon) kickSend(ctx context.Context) {
 	if len(byPeer) == 0 {
 		return
 	}
+	// 随申请送的动态码：在主循环里取一份交给发送协程。对端收下之后才从 otpOnce 里丢掉（见 onSent）；
+	// 申请已被新修订取代（改动、取消、按新规则重签）的，码不再适用，直接丢掉。
+	codes := map[int64]string{}
+	for _, list := range byPeer {
+		for _, o := range list {
+			c, ok := d.otpOnce[o.RequestID]
+			if !ok || o.Kind != grants.KindRequest {
+				continue
+			}
+			if r, err := d.book.OutRow(ctx, o.RequestID); err != nil || r.Revision != c.rev || r.State != grants.StRequested {
+				delete(d.otpOnce, o.RequestID)
+				continue
+			}
+			codes[o.ID] = c.code
+		}
+	}
 	d.sendBusy = true
 	run := d.run
 	if run == nil {
@@ -602,8 +693,13 @@ func (d *daemon) kickSend(ctx context.Context) {
 				for _, o := range list {
 					r := sendResult{o: o}
 					c, err := hostnet.DialTCPOnDevice(run, d.o.tun, d.self, to, 2*time.Second)
+					r.otp, r.dialed = codes[o.ID], err == nil
 					if err == nil {
-						r.status, r.reply, r.replyKind, err = peerctl.Send(c, o.Kind, o.Raw)
+						if code := codes[o.ID]; code != "" {
+							r.status, r.reply, r.replyKind, err = peerctl.Send(c, grants.KindRequestOTP, append([]byte(code), o.Raw...))
+						} else {
+							r.status, r.reply, r.replyKind, err = peerctl.Send(c, o.Kind, o.Raw)
+						}
 					}
 					r.err = err
 					mu.Lock()
@@ -624,6 +720,17 @@ func (d *daemon) onSent(ctx context.Context, results []sendResult) {
 	d.sendBusy = false
 	changed := false
 	for _, r := range results {
+		if r.otp != "" && r.dialed {
+			// 已连上对端：码可能已被对方收到并验过（即使应答没读回来），不再重送——重送一个错码会被再计一次输错。
+			// 只有拨号失败（确定没送出）的留着，下一轮再带，直到 otpKeep。
+			// 其间操作者若已给同一申请换了新码（重新提交），不动新的那一份。
+			if c, ok := d.otpOnce[r.o.RequestID]; ok && c.code == r.otp {
+				delete(d.otpOnce, r.o.RequestID)
+				if r.err != nil || r.status != peerctl.StatusOK || r.replyKind == grants.KindOTPRefused {
+					d.otpRefused(ctx, r.o.Peer, r.o.RequestID)
+				}
+			}
+		}
 		if r.err != nil || r.status == peerctl.StatusRetry {
 			continue
 		}
@@ -651,6 +758,34 @@ func (d *daemon) onSent(ctx context.Context, results []sendResult) {
 	if d.sendMore {
 		d.sendMore = false
 		d.kickSend(ctx)
+	}
+}
+
+// otpRefused 在来源端记一条事件：带着动态码送出的申请没有被对方凭动态码批准（没送到、对方未启用或版本较旧、
+// 码不对、范围不允许等，对方不说明原因）。申请本身仍在，等对方的人处理；码已丢掉，不会重送。
+func (d *daemon) otpRefused(ctx context.Context, peer, id string) {
+	_, ip, _ := d.peerInfo(peer)
+	rev := uint64(0)
+	if r, err := d.book.OutRow(ctx, id); err == nil {
+		rev = r.Revision
+	}
+	detail := fmt.Sprintf("对 %s 的申请没有凭动态码通过，仍在等对方处理；同一个码只能用一次，可取消后等认证器换下一个码再申请", ip)
+	if _, err := d.book.AddEvent(ctx, grants.EvOTPRefused, fmt.Sprintf("otp-refused/%s/%d", id, rev), id, detail, true); err != nil {
+		d.log.Warn("记录事件失败", "error", err)
+	}
+}
+
+// otpSweep 丢掉等了 otpKeep 还没送到对端的动态码（它已经过期），并记“没有凭动态码通过”。
+func (d *daemon) otpSweep(ctx context.Context) {
+	now := time.Now()
+	for id, c := range d.otpOnce {
+		if now.Sub(c.at) < otpKeep {
+			continue
+		}
+		delete(d.otpOnce, id)
+		if r, err := d.book.OutRow(ctx, id); err == nil && r.Revision == c.rev && r.State == grants.StRequested {
+			d.otpRefused(ctx, r.Peer, id)
+		}
 	}
 }
 

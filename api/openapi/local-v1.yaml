@@ -185,6 +185,7 @@ components:
         note: {type: string, maxLength: 800, description: "申请说明（request、draft、edit；UX-02）：至多 200 个字符，字符规则同显示名（拒绝控制字符与双向控制符，NFC 规范化）。edit 时不给表示不改，给空串表示删除"}
         expect_revision: {type: integer}
         expect_digest: {type: string, description: "Row.digest：卡片摘要（申请原文摘要与对端此刻显示名一起的 SHA-256，十六进制；ADR 0019）"}
+        otp: {type: string, pattern: "^[0-9]{6}$", description: "目的设备此刻的六位动态码（request、submit、edit；勘误 D4、ADR 0030）。只随这次提交送给目的设备一次，不落盘、不进日志；proto 为 any 时不接受。目的设备没有启用或码不对时申请照常等对方的人处理，本机记一条 otp_refused 事件"}
     Service:
       type: object
       required: [state, at]
@@ -242,6 +243,7 @@ components:
         reason: {type: string}
         applied: {type: boolean}
         notice_at: {type: integer, description: 入口行的拒绝或撤回通知被对端收下的时刻；0 = 还没送达（规格 L277）}
+        via: {type: string, enum: [operator, otp], description: "入口行这次批准的方式：本机操作者，或凭动态码（勘误 D4）。未批准时没有"}
         not_before: {type: integer}
         not_after: {type: integer, description: 0 = 永久}
         expires: {type: integer}
@@ -313,7 +315,7 @@ components:
       properties:
         id: {type: integer}
         seq: {type: integer}
-        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt, storage, audit, conflict, identity_mismatch]}
+        kind: {type: string, enum: [request_new, apply_failed, proof, sync_failed, path_down, ipc_denied, halt, storage, audit, conflict, identity_mismatch, otp_approved, otp_locked, otp_refused]}
         key: {type: string}
         subject: {type: string}
         detail: {type: string}

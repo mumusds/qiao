@@ -17,7 +17,12 @@ import (
 const (
 	PurposeWebSecret = "web-secret"      // 网站服务秘密：派生验证码摘要密钥与库内加密密钥
 	PurposeSMTP      = "smtp-credential" // SMTP 口令
+	// PurposeEndpointOTP：端点凭动态码批准访问申请用的 TOTP 种子（勘误 D4、ADR 0030）。每台设备各自一份。
+	PurposeEndpointOTP = "endpoint-otp"
 )
+
+// OTPFileName 是端点状态目录里 TOTP 种子文件的名字。文件不存在即未启用。
+const OTPFileName = "otp.key"
 
 var zeroPub = make([]byte, 32)
 

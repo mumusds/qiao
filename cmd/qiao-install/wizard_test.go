@@ -252,7 +252,7 @@ func TestClientThreeWays(t *testing.T) {
 
 	w := newClientFlags()
 	w.fs.Parse([]string{"--dir", dir})
-	wz, out := scripted(dir, "client", boot, fp, invite, "开发机", "1", unlock, "2", "nobody-such-user", "root", "yes")
+	wz, out := scripted(dir, "client", boot, fp, invite, "开发机", "1", unlock, "2", "nobody-such-user", "root", "", "yes")
 	if err := wz.client(w); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -267,14 +267,14 @@ func TestClientThreeWays(t *testing.T) {
 	dir2 := filepath.Join(base, "c2")
 	w2 := newClientFlags()
 	w2.fs.Parse([]string{"--dir", dir2})
-	wz2, out2 := scripted(dir2, "client", boot, fp, "", "SECRETINVITE234567ABCDEFGHIJKLMN", "", "2", "", "", "yes")
+	wz2, out2 := scripted(dir2, "client", boot, fp, "", "SECRETINVITE234567ABCDEFGHIJKLMN", "", "2", "", "", "y", "yes")
 	if err := wz2.client(w2); err != nil {
 		t.Fatalf("%v\n%s", err, out2)
 	}
 	if w2.invite != "SECRETINVITE234567ABCDEFGHIJKLMN" || w2.fs.Lookup("invite-file").Value.String() != "" {
 		t.Fatalf("隐藏输入的邀请码：%q", w2.invite)
 	}
-	if got := flagValues(w2.fs); got["name"] != "test-host" || got["unlock-local"] != "true" || got["ui"] != "auto" || got["operator"] != "" {
+	if got := flagValues(w2.fs); got["name"] != "test-host" || got["unlock-local"] != "true" || got["ui"] != "auto" || got["operator"] != "" || got["otp"] != "true" {
 		t.Fatalf("默认值：%v", got)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir2, fileProgress))

@@ -224,6 +224,9 @@ type Op struct {
 	// 批准必须带：操作者所见申请的修订号与摘要。拒绝、撤回与缩短可以不带（收紧不应被拦住）；带了就必须相符。
 	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 	ExpectDigest   string `json:"expect_digest,omitempty"`
+	// OTP 是目的设备此刻的六位动态码（request、submit、edit；勘误 D4）。只随这一次提交送给目的设备一次，
+	// 不落盘、不进日志。目的设备没有启用或码不对时，申请照常等对方的人处理。
+	OTP string `json:"otp,omitempty"`
 }
 
 // OpResult 是操作结果。

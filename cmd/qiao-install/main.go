@@ -45,7 +45,7 @@ import (
 
 const program = "qiao-install"
 
-const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gateway|client|ui> [选项]
+const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gateway|client|ui|otp> [选项]
 
   verify   核对一个发行目录：发布根链、清单签名、到期、回退、每个文件的大小与 SHA-256；只读
   install  核对后从发行目录安装一个组件（--component qiao-gateway|qiao-client|qiao-admin）：
@@ -64,7 +64,10 @@ const usage = `用法：qiao-install <verify|install|upgrade|leave|uninstall|gat
              --rejoin 网络换到新信任世代后重新入网（旧状态归档，全新密钥，授权不继承）
              --ui auto|cli|tray 选择操作界面：auto（默认）在有 GTK 4 的桌面上装托盘，否则只用命令行
              --operator 账户 把这个本机账户加进操作组（可批准、撤回）；组不存在时先建
+             --otp 入网完成后启用凭动态码批准访问申请，并在终端显示一次二维码与种子（见 otp；无桌面的主机同样适用）
+             --otp-seed-out 文件 同 --otp，但把种子写进仅属主可读的新文件而不显示（无人值守安装）
   ui       单独安装或移除桌面托盘：--mode auto|cli|tray（以后装了桌面，或想改回只用命令行）
+  otp      凭动态码批准访问申请（勘误 D4）：enroll 生成本机种子并显示一次二维码，disable 停用，status 查看
 
   help     显示本说明；version 显示版本
 
@@ -106,6 +109,8 @@ func main() {
 		code, err = installGateway(os.Args[2:])
 	case "client":
 		code, err = installClient(os.Args[2:])
+	case "otp":
+		code, err = installOTP(os.Args[2:])
 	case "ui":
 		code, err = installUI(os.Args[2:])
 	default:
@@ -546,8 +551,9 @@ type clientFlags struct {
 	fs                                  *flag.FlagSet
 	dir, bootPath, trustFP, inviteFile  string
 	name, unlockFile, tun, ui, operator string
+	otpSeedOut                          string
 	readGroup, opGroup, config          string
-	unlockLocal, abandon, rejoin        bool
+	unlockLocal, abandon, rejoin, otp   bool
 	invite                              string // 向导里隐藏输入的邀请码，只在内存里
 }
 
@@ -568,6 +574,8 @@ func newClientFlags() *clientFlags {
 	fs.StringVar(&c.operator, "operator", "", "把这个本机账户加进操作组（托盘与 qiaoctl 的批准、拒绝、撤回）；组不存在时先建")
 	fs.StringVar(&c.readGroup, "read-group", ipc.DefaultReadGroup, "本机接口的读取组，须与 qiaod --read-group 一致")
 	fs.StringVar(&c.opGroup, "operator-group", ipc.DefaultOperatorGroup, "本机接口的操作组，须与 qiaod --operator-group 一致")
+	fs.BoolVar(&c.otp, "otp", false, "入网完成后启用凭动态码批准访问申请：生成本机种子并在终端显示一次二维码（勘误 D4；以后可用 qiao-install otp 启用、换绑、停用）")
+	fs.StringVar(&c.otpSeedOut, "otp-seed-out", "", "同 --otp，但不在终端显示：把 otpauth 地址写进这个新文件（仅属主可读；无人值守安装用，录入认证器后请删除）")
 	fs.StringVar(&c.config, "config", "", "参数文件（YAML 或 JSON）：每行“选项名: 值”，与命令行选项一一对应；与命令行同时给出且不同时报错")
 	return c
 }
@@ -695,10 +703,20 @@ func runClient(c *clientFlags) (int, error) {
 		fmt.Printf("本机已入网（已注册待激活）。\n  名称：%s\n  组网地址：%s\n  设备编号：%s\n", st.Name, st.VirtualIP, st.DeviceID)
 		fmt.Printf("对本机的影响：qiaod 运行时新增隧道接口 %s 与一条 %s 路由，并装入针对该网段的出站保护；默认路由、DNS 与其他流量不变。\n", c.tun, boot.Trust.Overlay)
 		// 界面只在默认安装位置处理：给了别的状态目录的是测试或同机多实例，不动系统目录。
-		if c.dir != cli.DefaultClientDir {
-			return cli.ExitOK, nil
+		if c.dir == cli.DefaultClientDir {
+			if code, err := applyUI(c.ui, "/", desktopui.DefaultPython); err != nil || code != cli.ExitOK {
+				return code, err
+			}
 		}
-		return applyUI(c.ui, "/", desktopui.DefaultPython)
+		// 凭动态码批准放在最后：它失败（例如不在终端上，种子没法显示）不影响入网与界面，之后可单独启用。
+		if c.otp || c.otpSeedOut != "" {
+			if _, err := os.Lstat(filepath.Join(c.dir, keystore.OTPFileName)); err == nil {
+				fmt.Println("凭动态码批准：已启用（换绑用 qiao-install otp enroll --replace）。")
+			} else if code, err := enrollOTP(c.dir, c.unlockFile, c.otpSeedOut, false); err != nil {
+				return code, fmt.Errorf("本机已入网，其余步骤都已完成，只是没能启用凭动态码批准（稍后运行 qiao-install otp enroll）：%w", err)
+			}
+		}
+		return cli.ExitOK, nil
 	case endpoint.PhasePending:
 		fmt.Printf("入网申请已提交，等待签发端批准。\n  名称：%s\n  申请编号：%s\n  本机指纹：%s\n", st.Name, st.EnrollmentID, st.Fingerprint)
 		fmt.Println("请把上面的指纹经另一条途径（当面、电话）告诉管理员核对；批准后再次运行本命令即可完成。")

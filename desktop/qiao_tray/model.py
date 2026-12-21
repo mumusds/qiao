@@ -59,7 +59,15 @@ EVENT_TEXT = {
     "audit": "审计日志",
     "conflict": "网段冲突",
     "identity_mismatch": "身份不符",
+    "otp_approved": "凭动态码允许",
+    "otp_locked": "动态码已锁定",
+    "otp_refused": "动态码未通过",
 }
+
+# 一次性记录：发生过就记一条，没有“恢复”一说；不计入事件页签上的未处理条数。
+RECORDS = ("ipc_denied", "otp_approved", "otp_locked", "otp_refused")
+# 凭动态码批准相关、要让本机的人知道的事（勘误 D4）：不是人点的批准、动态码途径被锁定。各弹一次气泡。
+OTP_NOTIFY = ("otp_approved", "otp_locked")
 
 PENDING = ("wait_me", "wait_peer", "queued", "draft", "apply_failed")
 ALLOWED = ("allowed", "suspended", "wait_notify")
@@ -360,7 +368,10 @@ DONE_TEXT = {
 
 def done_text(op):
     """一次操作成功后在窗口里说的一句话。"""
-    return DONE_TEXT.get((op or {}).get("kind"), "已完成。")
+    op = op or {}
+    if op.get("otp") and op.get("kind") in ("request", "submit"):
+        return "申请已发出，已附动态码：通过后这一行直接变为已允许；没通过则照常等对方处理，见事件页。"
+    return DONE_TEXT.get(op.get("kind"), "已完成。")
 
 
 def check_text(result):
@@ -485,7 +496,7 @@ def inbox(events, status=None, now=None):
         kind = e.get("kind", "")
         resolved = bool(e.get("resolved"))
         tone = "off" if resolved else {"request_new": "warn", "apply_failed": "bad", "proof": "bad", "ipc_denied": "bad", "halt": "bad",
-                                       "storage": "bad", "conflict": "bad", "identity_mismatch": "bad"}.get(kind, "warn")
+                                       "storage": "bad", "conflict": "bad", "identity_mismatch": "bad", "otp_approved": "off"}.get(kind, "warn")
         detail = e.get("detail", "")
         subject = e.get("subject", "")
         open_id = ""
@@ -509,7 +520,7 @@ def inbox(events, status=None, now=None):
 
 def open_count(events, status=None):
     """收件箱里还没恢复、没处理的条数，显示在页签上。"""
-    return sum(1 for x in inbox(events, status) if not x["resolved"] and x["kind"] != "ipc_denied")
+    return sum(1 for x in inbox(events, status) if not x["resolved"] and x["kind"] not in RECORDS)
 
 
 def card(status, row, now=None):
@@ -620,7 +631,10 @@ def simple_op(kind, row):
     return op
 
 
-def request_op(peer, proto, port, key, draft=False, all_ports=False, note=""):
+OTP_DIGITS = 6
+
+
+def request_op(peer, proto, port, key, draft=False, all_ports=False, note="", otp=""):
     if all_ports:
         proto, port = PROTO_ANY, 0
     else:
@@ -643,6 +657,16 @@ def request_op(peer, proto, port, key, draft=False, all_ports=False, note=""):
         raise ValueError("说明最多 %d 个字" % NOTE_MAX)
     if note:
         op["note"] = note
+    # 目的设备的动态码（勘误 D4）：只随发出的申请送一次；全部端口须由对方的人查看后批准（ADR 0016）。
+    otp = (otp or "").strip()
+    if otp:
+        if draft:
+            raise ValueError("草稿不发出，不能带动态码；发出时再填")
+        if all_ports:
+            raise ValueError("全部端口不能凭动态码批准，须由对方查看后批准；请去掉动态码或填具体端口")
+        if len(otp) != OTP_DIGITS or not (otp.isascii() and otp.isdigit()):
+            raise ValueError("动态码须为 %d 位数字" % OTP_DIGITS)
+        op["otp"] = otp
     return op
 
 
@@ -784,7 +808,7 @@ def notification(event, status, locked):
     屏幕锁定时（或判断不了是否锁定时）只说“有待处理的组网事件”，不带对方、端口，也不带操作（OPS-04、T21）。
     """
     kind = event.get("kind")
-    if kind not in ("request_new",) + ONGOING or event.get("resolved"):
+    if kind not in ("request_new",) + ONGOING + OTP_NOTIFY or event.get("resolved"):
         return None
     if locked:
         return {"title": "有待处理的组网事件", "body": "解锁后在 qiao 里查看。", "action": None, "urgent": False}

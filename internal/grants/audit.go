@@ -61,7 +61,7 @@ CREATE TABLE audit_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `}
 
 func init() {
-	Migrations = append(Migrations, migrationAudit, migrationLinks, migrationNotice, migrationNote)
+	Migrations = append(Migrations, migrationAudit, migrationLinks, migrationNotice, migrationNote, migrationOTP)
 }
 
 // SetAuditLimit 设定审计队列的字节上限；0 表示不限。
