@@ -68,6 +68,8 @@
 | 2 | [regress-2/](regress-2/regress.tsv) | 16 | 11 | 装上 openssh、取全历史、拆掉实验网后重跑第 1 遍没过的。余下 5 个：`install`、`firstuse`、`upgrade`、`renew`（见上表）与 `tray`（工作目录在别的账户进不去的路径下，环境原因）。这 5 个只留控制台输出 |
 | 3 | [regress-3/](regress-3/regress.tsv) | 5 | 5 | 改好脚本、工作目录换到别的账户可达的路径后重跑这 5 个 |
 
+**之后又并入的一个提交**：`main` 推送之后，打磨线又推了 4b44840（16.3 第 8、12、9 项：`status` 按握手区分已激活、去掉没人写的升级阶段、会话失效时把草稿还给提交者）。用合并提交 51a4a2f 并入，没有冲突。并入后 `make all`、`make race`、`make docs-check`、`make upstream-check` 通过；它动了升级与网站，另跑了 `upgrade`、`web`、`site`、`install` 四个脚本，都通过（[regress-4/](regress-4/regress.tsv)）。其余 28 个脚本在这个提交之后没有重跑。
+
 页面截图（`pages/`）按以往做法不入库。入库的输出里查过，没有 otpauth 地址、种子与私钥。
 
 ## 尚待验证
