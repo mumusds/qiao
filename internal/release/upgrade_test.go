@@ -90,7 +90,7 @@ func TestJournal(t *testing.T) {
 	if j, err := LoadJournal(root, "qiao-client"); j != nil || err != nil {
 		t.Fatalf("没有日志：%v %v", j, err)
 	}
-	j := &Journal{Component: "qiao-client", From: "v1.0.0", To: "v1.1.0", Unit: "qiaod.service", StateDir: "var/lib/qiao/client", Snapshot: "x", Phase: PhaseStopped,
+	j := &Journal{Component: "qiao-client", From: "v1.0.0", To: "v1.1.0", Unit: "qiaod.service", StateDir: "var/lib/qiao/client", Snapshot: "x", Phase: PhaseSwitched,
 		Enabled: []string{"qiao-guard.service"}}
 	if err := j.Save(root); err != nil {
 		t.Fatal(err)

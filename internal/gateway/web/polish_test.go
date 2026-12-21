@@ -208,3 +208,36 @@ func TestLongQueryKeepsWholeRunes(t *testing.T) {
 		t.Fatalf("%d，页面里有被切坏的字符", code)
 	}
 }
+
+// 填草稿期间会话失效：内容原样还给提交者去复制，不保存；不是从本站发出的提交不回显。
+func TestDraftLostOnExpiredSession(t *testing.T) {
+	s := newSite(t)
+	seed(s)
+	u := s.user("a@x.test", auth.RoleAdmin)
+	_, page, _ := u.get("/policy")
+	m := csrfRE.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("策略页上没有防伪令牌")
+	}
+	body := `{"rules":[{"src":"开发笔记本","dst":"推理机","proto":"tcp","port":18473,"max":"1h"}]}`
+	form := url.Values{"csrf": {m[1]}, "head": {"3:0"}, "body": {body}, "note": {"<b>说明</b>"}}
+	if code, _, _ := u.post("/overview", "/v1/auth/logout", nil); code != 303 {
+		t.Fatalf("注销：%d", code)
+	}
+	code, out, _ := u.do("POST", "/policy/drafts", form, s.ts.URL)
+	if code != 401 {
+		t.Fatalf("会话失效应为 401，实际 %d", code)
+	}
+	want(t, out, "草稿没有保存", "&#34;port&#34;:18473", "&lt;b&gt;说明&lt;/b&gt;", `href="/login"`)
+	if strings.Contains(out, "<b>说明</b>") {
+		t.Error("回显的内容没有转义")
+	}
+	if code, out, _ := u.do("POST", "/policy/drafts", form, "https://evil.test"); code != 401 || strings.Contains(out, "18473") {
+		t.Errorf("别的来源的提交不应回显：%d", code)
+	}
+	u.login("a@x.test")
+	_, page, _ = u.get("/policy")
+	if strings.Contains(page, "18473") {
+		t.Error("失效会话提交的草稿不应被保存")
+	}
+}

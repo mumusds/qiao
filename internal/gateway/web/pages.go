@@ -450,6 +450,9 @@ func (s *Server) policyPage(w http.ResponseWriter, r *http.Request) {
 // draftSubmit 接收一份策略草稿。提交必须带页面上的 Head（已发布版本:最新待处理草稿）；
 // 与当前不符说明别人先动过，返回 409 与差异，由提交者看过后重新提交（X03）。
 func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
+	if se0, _ := s.session(r); se0 == nil && s.draftLost(w, r) {
+		return
+	}
 	se, _, ok := s.authed(w, r, editors...)
 	if !ok || !s.postN(w, r, se.CSRF, se.Email, draftFormLimit) {
 		return
@@ -493,6 +496,27 @@ func (s *Server) draftSubmit(w http.ResponseWriter, r *http.Request) {
 			"基于版本 "+strconv.FormatUint(d.BaseVersion, 10)+"，"+strconv.Itoa(len(d.Rules))+" 条规则；待 qiao-admin 签署")
 		redirect(w, r, "/policy?submitted="+strconv.FormatInt(d.ID, 10))
 	}
+}
+
+// draftLost：会话在填写期间失效时，把刚提交的内容原样还给提交者去复制，不保存、不解析、不留痕。
+// 页面一律 no-store、没有脚本，后退键回不到填过的表单，不这样做内容就丢了。
+// 只对从本站页面发出的提交这样做（Origin 相符）；别的情况返回 false，由调用方照常答“需要登录”。
+func (s *Server) draftLost(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Origin") != s.cfg.Origin {
+		return false
+	}
+	if s.preLimited(w, r) { // 没有登录身份的提交：先限速再读正文
+		return true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, draftFormLimit)
+	if err := r.ParseForm(); err != nil || r.PostForm.Get("body") == "" {
+		return false
+	}
+	s.render(w, http.StatusUnauthorized, "draftlost", struct {
+		page
+		Body, Note string
+	}{s.base(r, "需要登录", nil, ""), r.PostForm.Get("body"), strings.TrimSpace(r.PostForm.Get("note"))})
+	return true
 }
 
 func (s *Server) draftOf(w http.ResponseWriter, r *http.Request) (*gwsync.Draft, bool) {

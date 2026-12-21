@@ -130,7 +130,15 @@ func main() {
 		if *asJSON {
 			json.NewEncoder(os.Stdout).Encode(st)
 		} else {
-			fmt.Printf("阶段：%s\n名称：%s\n组网地址：%s\n设备编号：%s\n本机指纹：%s\n", phaseText(st.Phase), st.Name, dash(st.VirtualIP), dash(st.DeviceID), st.Fingerprint)
+			phase := phaseText(st.Phase)
+			if st.Phase == endpoint.PhaseEnrolled {
+				// 状态文件只记到“已注册”。是否已激活（到网关的认证握手已完成，dev/11 第 3 节）要问 qiaod。
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				live, lerr := client().Status(ctx)
+				cancel()
+				phase = enrolledText(live, lerr)
+			}
+			fmt.Printf("阶段：%s\n名称：%s\n组网地址：%s\n设备编号：%s\n本机指纹：%s\n", phase, st.Name, dash(st.VirtualIP), dash(st.DeviceID), st.Fingerprint)
 		}
 		if st.Phase == endpoint.PhasePending {
 			os.Exit(cli.ExitPending)
@@ -344,4 +352,15 @@ func phaseText(p endpoint.Phase) string {
 		return "申请被拒绝"
 	}
 	return "尚未入网"
+}
+
+// enrolledText 是已注册设备的阶段文字。激活以到网关的认证握手为准（本机观察），问不到 qiaod 时不猜。
+func enrolledText(live *ipc.Status, err error) string {
+	switch {
+	case err != nil:
+		return "已注册（问不到 qiaod，无法确认是否已激活；查看：qiaoctl doctor）"
+	case live.Gateway == "connected":
+		return "已激活，可用（到网关的认证握手已完成，本机观察）"
+	}
+	return "已注册待激活（到网关的隧道还没有连上；查看：qiaoctl doctor）"
 }
