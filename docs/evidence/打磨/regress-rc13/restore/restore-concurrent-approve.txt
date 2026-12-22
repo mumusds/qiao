@@ -1,0 +1,2 @@
+qiao-admin：网关上没有编号为 enr-6ada9e6aad9498c4935ca549 的待批申请
+{"device_id":"dev-1e6f0ce3c5b07fa04735835d","enrollment_id":"enr-6ada9e6aad9498c4935ca549"}

@@ -1,0 +1,9 @@
+发行：v1.0.0-rc.1（序号 2，提交 62f85fe29b59a3c511b0262aa03e306b01614735）
+签名：发布根第 1 版的发布密钥，1 把里至少 1 把
+清单到期：2027-12-22T00:28:58Z；最低安全版本：v0.9.0
+发布根指纹（本机保存）：
+  SHA256:865e6b32394d8c136730d5c309a0eb1d0be99490d3d6f2a552136343cd165052
+自检通过：qiaod v1.0.0-rc.1
+新增的单元 qiao-guard.service 已设为开机启动
+已升级：qiao-client v0.9.0 → v1.0.0-rc.1；旧版本留在 /opt/qiao/qiao-client/releases，状态快照在 /var/lib/qiao/installed/snapshots/qiao-client-v0.9.0-1797899415450929174
+服务 qiaod.service 从停止到健康检查通过用了 2.6 秒

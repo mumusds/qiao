@@ -1,0 +1,2 @@
+策略第 5 版，1 条规则：
+  r-728900790fabb17b  dev-e84cb515e41b1239573bc3c4 → dev-24ae4b3bc07db6f5cba372dc  tcp/9000  上限 永久  授权世代 1
